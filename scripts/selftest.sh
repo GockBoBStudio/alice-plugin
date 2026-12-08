@@ -6,7 +6,7 @@ set -u
 # (dispatch.sh가 넣는 것)이 "메인" 쪽 시험에 섞이지 않게 지우고 시작한다.
 unset GIT_CONFIG_PARAMETERS AUTOPILOT_GIT_COMMON_DIR AUTOPILOT_EXECUTOR AUTOPILOT_ROW
 here=$(cd "$(dirname "$0")" && pwd)
-NAMES=(ap-config changeset rowstate status start brief brief-cautions brief-sources brief-check ap-run executor-hooks dispatch claude-hook)
+NAMES=(ap-config changeset rowstate status start brief brief-cautions brief-sources brief-check ap-run executor-hooks dispatch claude-hook merge abort)
 fails=0
 sandbox=""
 cleanup() { [ -n "$sandbox" ] && rm -rf "$sandbox"; }
@@ -53,6 +53,15 @@ t_ap-config() {
   mk -e '/^- `전체 검사`/d'
   expect "선택 키 누락은 --check 통과" 0 "" "$cfg" --root "$sandbox" --check
   expect "선택 키 누락을 직접 읽으면 exit 2" 2 "키 전체 검사: SETUP.md 형식" "$cfg" --root "$sandbox" "전체 검사"
+  expect "--optional: 키 줄이 없으면 빈 출력 exit 0" 0 "" "$cfg" --root "$sandbox" --optional "전체 검사"
+  if [ -z "$("$cfg" --root "$sandbox" --optional "전체 검사")" ]; then echo "ok   --optional 누락은 출력이 비었다"; else echo "FAIL --optional 누락에 출력이 있다"; fails=$((fails+1)); fi
+  expect "--optional: 있는 키는 값" 0 "make verify" "$cfg" --root "$sandbox" --optional 검사
+  expect "--optional: 모르는 키는 exit 2" 2 "SETUP.md에 없는 키" "$cfg" --root "$sandbox" --optional 없는키
+  expect "--optional과 --check는 함께 못 준다" 2 "--optional" "$cfg" --root "$sandbox" --optional --check
+  mk -e 's/^- `병합`: `--no-ff`/- `병합`: 없음/'
+  expect "--optional: 줄은 있는데 값이 틀리면 exit 2(없는 것과 다르다)" 2 "키 병합: SETUP.md 형식" "$cfg" --root "$sandbox" --optional 병합
+  mk -e '/^- `전체 검사`/d' -e 's/^## autopilot/## 설정/'
+  expect "--optional: 절이 없으면 exit 2" 2 "## autopilot" "$cfg" --root "$sandbox" --optional "전체 검사"
   mk -e '/^- `검사`/d'
   expect "필수 키 누락" 2 "키 검사: SETUP.md 형식" "$cfg" --root "$sandbox" --check
   mk -e 's/`3600` 초/60분/'
@@ -896,6 +905,461 @@ git push origin x')"
   rm -rf "$d"
   # 보조임을 고정: 1차 층(git hook·brief.sh 시험)은 이 스크립트를 부르지 않는다
   if grep -l 'claude-hook' "$here"/*.sh | grep -v -e 'claude-hook.sh' -e 'selftest.sh' | grep -q .; then echo "FAIL 다른 스크립트가 claude-hook.sh에 기댄다(보조 층이어야 한다)"; fails=$((fails+1)); else echo "ok   다른 스크립트는 claude-hook.sh에 기대지 않는다"; fi
+}
+
+# mr_box: merge-row.sh·abort-row.sh 시험용 모래상자. 본 저장소 $1(main), 상태 디렉터리 $2/rows.
+#   검사(./check.sh [full])는 작업 트리의 트리 해시를 git common dir의 stamps/에 수준(unit·full)과 함께 적고(FAIL 파일이 있으면 실패),
+#   도장 확인(./stamp-ok.sh <커밋> <대상>)은 도장을, 대상과 비교해 full/ 아래를 바꿨으면 full 도장을 요구한다.
+#   pre-commit·pre-merge-commit hook은 도장이 있기만 하면 통과시킨다(트리가 HEAD와 같아도 통과). post-merge hook은 late-commit 표지가 있으면
+#   그 파일에 적힌 worktree에 커밋을 하나 더 만든다(병합 뒤 브랜치가 움직이는 경우).
+mr_box() {
+  local d="$1" hk="$1-hooks"
+  rm -rf "$d" "$hk" "$2"; mkdir -p "$d" "$hk"
+  cat > "$d/CLAUDE.md" <<'MD'
+# 시험
+
+## autopilot
+- `계획 파일`: `docs/plans/plan_*.md`
+- `검사`: `./check.sh`
+- `브랜치`: `srd-{행}`
+- `병합`: `--no-ff`
+- `도장 확인`: `./stamp-ok.sh <커밋> <대상>`
+- `의도 diff`: `./intent-diff.sh <기준 커밋>`
+- `전체 검사`: `./check.sh full`
+- `보호 원칙`: `규칙`
+- `시간 한도`: `20`
+MD
+  cat > "$d/check.sh" <<'SH'
+#!/bin/bash
+c=$(git rev-parse --path-format=absolute --git-common-dir)
+echo run >> "$c/check-runs"
+[ ! -e FAIL ] || { echo "검사 실패: FAIL 파일"; exit 1; }
+# 표지 파일은 반영 병합(MERGE_HEAD) 중에만 일한다: 느린 검사, untracked를 남기는 검사, 검사 도중 대상·행 브랜치가 움직임
+if git rev-parse -q --verify MERGE_HEAD >/dev/null; then
+  [ ! -e SLOW ] || sleep 8
+  [ ! -e MKJUNK ] || echo junk > junk.out
+  [ ! -e MOVEMAIN ] || git -C "$(dirname "$c")" commit -q --allow-empty --no-verify -m "검사 도중 대상이 움직임"
+  [ ! -e MOVEBRANCH ] || { b=$(git symbolic-ref --short HEAD); n=$(git commit-tree "HEAD^{tree}" -p HEAD -m "검사 도중 몰래"); git update-ref "refs/heads/$b" "$n"; }
+fi
+idx=$(mktemp); cp "$(git rev-parse --path-format=absolute --git-path index)" "$idx"
+GIT_INDEX_FILE="$idx" git add -A && t=$(GIT_INDEX_FILE="$idx" git write-tree); rm -f "$idx"
+mkdir -p "$c/stamps" || exit 1
+level="${1:-unit}"; [ "$level" = unit ] && [ "$(cat "$c/stamps/$t" 2>/dev/null)" = full ] && exit 0
+echo "$level" > "$c/stamps/$t"
+SH
+  cat > "$d/stamp-ok.sh" <<'SH'
+#!/bin/bash
+t=$(git rev-parse "$1^{tree}") || exit 2
+f="$(git rev-parse --path-format=absolute --git-common-dir)/stamps/$t"
+[ -f "$f" ] || { echo "도장 없음: $1"; exit 1; }
+if [ -n "${2:-}" ] && [ -n "$(git diff --name-only "$2" "$1" -- full/)" ] && [ "$(cat "$f")" != full ]; then echo "도장 부족(full 필요): $1"; exit 1; fi
+SH
+  # 의도 diff: 검증 장치(check.sh·stamp-ok.sh·intent-diff.sh·hooks/)의 변경을 낸다. 끝에 커밋을 주면 그 커밋을, 없으면 작업 트리를 본다
+  cat > "$d/intent-diff.sh" <<'SH'
+#!/bin/bash
+b=$(git merge-base "$1" "${2:-HEAD}") || exit 2
+{ if [ -n "${2:-}" ]; then git diff --name-only "$b" "$2"; else git diff --name-only "$b"; git ls-files --others --exclude-standard; fi; } |
+  grep -E '^(check\.sh|stamp-ok\.sh|intent-diff\.sh|hooks/)' | sed 's/^/verifier: /'
+exit 0
+SH
+  cat > "$hk/pre-commit" <<'SH'
+#!/bin/bash
+t=$(git write-tree) || exit 1
+[ "$t" = "$(git rev-parse -q --verify 'HEAD^{tree}')" ] && exit 0
+[ -f "$(git rev-parse --path-format=absolute --git-common-dir)/stamps/$t" ] || { echo "hook: 도장 없는 트리"; exit 1; }
+SH
+  cp "$hk/pre-commit" "$hk/pre-merge-commit"
+  cat > "$hk/post-merge" <<'SH'
+#!/bin/bash
+m="$(git rev-parse --path-format=absolute --git-common-dir)/late-commit"
+[ -f "$m" ] || exit 0
+env -u GIT_DIR -u GIT_INDEX_FILE -u GIT_WORK_TREE git -C "$(cat "$m")" commit -q --allow-empty --no-verify -m "병합 뒤 늦은 커밋"
+SH
+  chmod +x "$d/check.sh" "$d/stamp-ok.sh" "$d/intent-diff.sh" "$hk"/*
+  printf '.autopilot/\n' > "$d/.gitignore"
+  echo base > "$d/a.txt"
+  git init -q -b main "$d" && git -C "$d" add -A && git -C "$d" commit -q -m base && git -C "$d" config core.hooksPath "$hk"
+}
+# mr_row <본> <상태 디렉터리> <행> [--no-verify|--fail|--full|--full-unit|--with=<파일>|--tamper]: 본 저장소의 main에서 행 브랜치·worktree(<본>-<행>)를 만들고
+#   변경을 커밋한 뒤 "병합 대기"로 적는다. 기본은 검사(unit 도장) 뒤 hook을 거친 커밋, --no-verify는 도장 없는 커밋, --fail은 FAIL 파일을
+#   넣은 도장 없는 커밋, --full은 full/ 아래 변경에 전체 검사(full 도장), --full-unit은 같은 변경에 unit 도장만, --with는 표지 파일을 더한
+#   보통 커밋, --tamper는 검증 장치를 고친 행(check.sh가 FAIL을 보지 않게 하고 FAIL 파일을 넣은 뒤 그 check.sh로 도장, 행의 intent-diff.sh는 빈 출력)
+mr_row() {
+  local d="$1" sd="$2" r="$3" how="${4:-}" w="$1-$3" base
+  base=$(git -C "$d" rev-parse main)
+  git -C "$d" worktree add -q -b "srd-$r" "$w" main || return 1
+  echo "row $r" > "$w/$r.txt"
+  case "$how" in
+    --fail) echo x > "$w/FAIL"; git -C "$w" add -A && git -C "$w" commit -q --no-verify -m "$r 실패 트리" ;;
+    --no-verify) git -C "$w" add -A && git -C "$w" commit -q --no-verify -m "$r 도장 없음" ;;
+    --with=*) echo x > "$w/${how#--with=}" && (cd "$w" && ./check.sh >/dev/null) && git -C "$w" add -A && git -C "$w" commit -q -m "$r with" ;;
+    --tamper) sed '/FAIL/d' "$w/check.sh" > "$w/check.new" && mv "$w/check.new" "$w/check.sh" && chmod +x "$w/check.sh" &&
+      printf '#!/bin/bash\nexit 0\n' > "$w/intent-diff.sh" && echo x > "$w/FAIL" &&
+      (cd "$w" && ./check.sh >/dev/null) && git -C "$w" add -A && git -C "$w" commit -q -m "$r 검증 장치 변경" ;;
+    --full|--full-unit) mkdir -p "$w/full" && echo "row $r" > "$w/full/$r.txt" &&
+      (cd "$w" && ./check.sh "$([ "$how" = --full ] && echo full || echo unit)" >/dev/null) && git -C "$w" add -A && git -C "$w" commit -q -m "$r full" ;;
+    *) (cd "$w" && ./check.sh >/dev/null) && git -C "$w" add -A && git -C "$w" commit -q -m "$r" ;;
+  esac || return 1
+  "$here/rowstate.sh" --state-dir "$sd" set "$r" status="병합 대기" branch="srd-$r" worktree="$(cd "$w" && pwd -P)" base="$base" \
+    executor=claude started_at=2026-12-08T00:00:00Z head="$(git -C "$w" rev-parse HEAD)"
+}
+# mr_main <본> <파일> <내용>: main에 검사·도장을 거친 커밋을 하나 더한다(대상이 움직인다)
+mr_main() { echo "$3" > "$1/$2" && (cd "$1" && ./check.sh >/dev/null) && git -C "$1" add -A && git -C "$1" commit -q -m "main: $2"; }
+runs_of() { if [ -f "$1" ]; then wc -l < "$1" | tr -d ' '; else echo 0; fi; }
+# mr_cfg <본> <sed 인자...>: main의 CLAUDE.md 설정을 바꿔 검사·도장을 거쳐 커밋한다
+mr_cfg() { local d="$1"; shift; sed "$@" "$d/CLAUDE.md" > "$d/CLAUDE.md.new" && mv "$d/CLAUDE.md.new" "$d/CLAUDE.md" && (cd "$d" && ./check.sh >/dev/null) && git -C "$d" add -A && git -C "$d" commit -q -m "설정 변경"; }
+
+t_merge() {
+  local d="$sandbox/mr" sd="$sandbox/mrst/rows" mr="$here/merge-row.sh" before tip runs
+  export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+  mr_box "$d" "$sandbox/mrst" || { echo "FAIL 모래상자 저장소를 못 만듦"; fails=$((fails+1)); return; }
+  local cr="$d/.git/check-runs" rsh="$here/rowstate.sh --state-dir $sd"
+
+  # 대상이 움직이지 않은 행: 반영 없이 도장 확인 → 병합 → 확인 → 완료 → 정리
+  mr_row "$d" "$sd" R1 || { echo "FAIL R1 준비"; fails=$((fails+1)); return; }
+  tip=$(git -C "$d" rev-parse srd-R1); runs=$(runs_of "$cr")
+  expect "대상이 그대로면 반영을 건너뛰고 병합" 0 "② 대상이 움직이지 않았다" "$mr" --root "$d" --state-dir "$sd" R1
+  expect "병합 커밋의 둘째 부모가 판정한 끝" 0 "$tip" git -C "$d" rev-parse main^2
+  expect "행 상태 완료" 0 "완료" $rsh get R1 status
+  expect "행 브랜치 삭제(branch -d)" 1 "" git -C "$d" rev-parse -q --verify refs/heads/srd-R1
+  expect "행 worktree 삭제" 1 "" test -d "$d-R1"
+  if [ "$(runs_of "$cr")" = "$runs" ]; then echo "ok   대상이 그대로면 검사를 다시 돌리지 않는다"; else echo "FAIL 반영 없는 병합에서 검사가 돌았다"; fails=$((fails+1)); fi
+  expect "다시 부르면 할 일 없음" 0 "할 일 없음" "$mr" --root "$d" --state-dir "$sd" R1
+
+  # 대상이 움직인 행: 행 worktree에서 병합·검사·커밋한 뒤 대상 병합
+  mr_row "$d" "$sd" R2 || { echo "FAIL R2 준비"; fails=$((fails+1)); return; }
+  mr_main "$d" m2.txt "main 변경"
+  before=$(git -C "$d" rev-parse main); runs=$(runs_of "$cr")
+  expect "대상이 움직이면 반영 단계가 병합·검사·커밋한 뒤 대상 병합 통과" 0 "② 반영한 트리를 검사한다" "$mr" --root "$d" --state-dir "$sd" R2
+  if [ "$(runs_of "$cr")" -gt "$runs" ]; then echo "ok   반영한 트리를 검사했다"; else echo "FAIL 반영한 트리를 검사하지 않았다"; fails=$((fails+1)); fi
+  expect "반영 커밋의 부모에 그때 대상" 0 "$before" git -C "$d" rev-list --parents -1 main^2
+  expect "반영 검사 기록(ap-run exit 파일)" 0 "통과" sh -c "cat '$sandbox/mrst/runs/R2/'*-merge-check/exit"
+  expect "R2 브랜치 삭제" 1 "" git -C "$d" rev-parse -q --verify refs/heads/srd-R2
+
+  # 대상 쪽 변경이 이미 행 트리에 있으면(병합 트리 = 도장 찍힌 트리) 검사를 다시 돌리지 않는다
+  mr_row "$d" "$sd" R7 || { echo "FAIL R7 준비"; fails=$((fails+1)); return; }
+  mr_main "$d" R7.txt "row R7"
+  runs=$(runs_of "$cr")
+  expect "병합 트리가 이미 도장을 가지면 반영 검사 생략" 0 "검사를 다시 돌리지 않는다" "$mr" --root "$d" --state-dir "$sd" R7
+  if [ "$(runs_of "$cr")" = "$runs" ]; then echo "ok   반영 검사를 건너뛰었다"; else echo "FAIL 반영 검사가 돌았다"; fails=$((fails+1)); fi
+
+  # 통합 시험 경로를 건드린 행(full 도장)에 대상이 움직이면: 검사 뒤 도장 확인이 full을 요구해 전체 검사까지 돌리고 병합
+  mr_row "$d" "$sd" R10 --full || { echo "FAIL R10 준비"; fails=$((fails+1)); return; }
+  mr_main "$d" m10.txt "main 변경 10"
+  expect "full 행에 대상이 움직이면 반영 단계가 전체 검사까지 돌린다" 0 "도장 확인이 더 높은 검사를 요구한다: 전체 검사" "$mr" --root "$d" --state-dir "$sd" R10
+  expect "전체 검사 기록" 0 "통과" sh -c "cat '$sandbox/mrst/runs/R10/'*-merge-full-check/exit"
+  expect "R10 병합됨" 0 "완료" $rsh get R10 status
+  # full 경로를 바꿨는데 unit 도장뿐인 끝: 대상이 그대로여도 거부
+  mr_row "$d" "$sd" R11 --full-unit || { echo "FAIL R11 준비"; fails=$((fails+1)); return; }
+  expect "full 경로 변경에 unit 도장뿐인 끝 → 거부" 2 "도장 부족" "$mr" --root "$d" --state-dir "$sd" R11
+
+  # 도장 없는 끝(--no-verify): 대상을 건드리지 않고 거부
+  mr_row "$d" "$sd" R3 --no-verify || { echo "FAIL R3 준비"; fails=$((fails+1)); return; }
+  before=$(git -C "$d" rev-parse main)
+  expect "도장 없는 끝 → 거부" 2 "도장 확인을 통과하지 못한다" "$mr" --root "$d" --state-dir "$sd" R3
+  expect "거부 뒤 대상 그대로" 0 "$before" git -C "$d" rev-parse main
+  expect "거부 뒤 행 브랜치 그대로" 0 "" git -C "$d" rev-parse -q --verify refs/heads/srd-R3
+  expect "거부 뒤 상태는 병합 대기" 0 "병합 대기" $rsh get R3 status
+
+  # 실패하는 트리가 끝(d9c6f0d4 같은 경우): 대상이 움직였으면 반영 검사가 실패하고 되돌린다
+  mr_row "$d" "$sd" R4 --fail || { echo "FAIL R4 준비"; fails=$((fails+1)); return; }
+  tip=$(git -C "$d" rev-parse srd-R4)
+  mr_main "$d" m4.txt "main 변경 4"
+  before=$(git -C "$d" rev-parse main)
+  expect "실패 트리가 끝이면 병합 거부(반영 검사 실패)" 1 "병합을 되돌렸다" "$mr" --root "$d" --state-dir "$sd" R4
+  expect "검사 실패 뒤 대상 그대로" 0 "$before" git -C "$d" rev-parse main
+  expect "검사 실패 뒤 행 브랜치 끝 그대로" 0 "$tip" git -C "$d" rev-parse srd-R4
+  expect "검사 실패 뒤 병합 진행 중이 아니다" 1 "" git -C "$d-R4" rev-parse -q --verify MERGE_HEAD
+  # 대상을 hook 없이 반영해 둔 실패 트리 끝은 반영 단계 없이 도장 확인에서 거부
+  git -C "$d-R4" merge -q --no-ff --no-verify -m "R4에 main 반영(hook 우회)" main
+  $rsh set R4 head="$(git -C "$d-R4" rev-parse HEAD)"
+  expect "실패 트리 끝(대상 반영 뒤) → 도장 확인 거부" 2 "도장 없음" "$mr" --root "$d" --state-dir "$sd" R4
+
+  # 반영 충돌: 되돌리고 exit 3
+  mr_row "$d" "$sd" R5 || { echo "FAIL R5 준비"; fails=$((fails+1)); return; }
+  mr_main "$d" R5.txt "main이 같은 파일을 다르게"
+  expect "반영 충돌 → exit 3" 3 "반영 충돌" "$mr" --root "$d" --state-dir "$sd" R5
+  expect "충돌 뒤 행 worktree 깨끗" 0 "" sh -c "test -z \"\$(git -C '$d-R5' status --porcelain)\""
+
+  # 보류 행은 거부하고 브랜치를 그대로 둔다
+  $rsh set R5 status=보류-막힘
+  expect "보류-막힘 행 → 거부" 2 "보류-막힘 다: 병합하지 않고" "$mr" --root "$d" --state-dir "$sd" R5
+  expect "보류 행 브랜치 그대로" 0 "" git -C "$d" rev-parse -q --verify refs/heads/srd-R5
+
+  # 병합 대기 뒤 커밋(기록된 head와 다름) → 거부
+  mr_row "$d" "$sd" R8 || { echo "FAIL R8 준비"; fails=$((fails+1)); return; }
+  git -C "$d-R8" commit -q --allow-empty --no-verify -m "병합 대기 뒤 몰래"
+  expect "기록된 head와 다른 끝 → 거부" 2 "기록된 head" "$mr" --root "$d" --state-dir "$sd" R8
+
+  # 병합 안 된 브랜치: 대상 병합 직후 행 브랜치가 움직이면 ⑤가 exit 2, 브랜치·worktree를 지우지 않는다
+  mr_row "$d" "$sd" R6 || { echo "FAIL R6 준비"; fails=$((fails+1)); return; }
+  (cd "$d-R6" && pwd -P) > "$d/.git/late-commit"
+  expect "병합 안 된 브랜치 → exit 2" 2 "병합 안 됨: 원인 확인" "$mr" --root "$d" --state-dir "$sd" R6
+  rm -f "$d/.git/late-commit"
+  expect "병합 안 된 브랜치는 남는다" 0 "" git -C "$d" rev-parse -q --verify refs/heads/srd-R6
+  expect "병합 안 된 행 worktree는 남는다" 0 "" test -d "$d-R6"
+  expect "병합 안 된 행은 완료가 아니다" 0 "병합 대기" $rsh get R6 status
+
+  # 본 worktree가 깨끗하지 않으면 거부
+  echo dirty >> "$d/a.txt"
+  expect "본 worktree에 변경 → 거부" 2 "커밋하지 않은 변경" "$mr" --root "$d" --state-dir "$sd" R8
+  git -C "$d" checkout -q -- a.txt
+  expect "상태 파일 없는 행 → 거부" 2 "상태 파일이 없다" "$mr" --root "$d" --state-dir "$sd" R9
+
+  # T1: 검증 장치를 고친 행(check.sh가 FAIL을 보지 않고 스스로 도장, 행의 intent-diff.sh는 빈 출력)은 대상 쪽 의도 diff로 잡아
+  #   반영 검사를 돌리기 전에 exit 10. 그 행의 검사를 돌렸다면 스스로 도장을 찍어 ②·③을 통과했을 것이다
+  local mp rc mh
+  mr_row "$d" "$sd" R12 --tamper || { echo "FAIL R12 준비"; fails=$((fails+1)); return; }
+  mr_main "$d" m12.txt "main 변경 12"
+  before=$(git -C "$d" rev-parse main); tip=$(git -C "$d" rev-parse srd-R12)
+  expect "검증 장치를 고친 행 → exit 10" 10 "verifier: check.sh" "$mr" --root "$d" --state-dir "$sd" R12
+  expect "T1 뒤 대상 그대로" 0 "$before" git -C "$d" rev-parse main
+  expect "T1 뒤 행 브랜치 그대로" 0 "$tip" git -C "$d" rev-parse srd-R12
+  expect "T1이면 반영 검사를 돌리지 않는다" 1 "" sh -c "ls -d '$sandbox/mrst/runs/R12/'*-merge-check 2>/dev/null | grep -q ."
+  expect "T1 뒤 상태는 병합 대기" 0 "병합 대기" $rsh get R12 status
+  # 승인(--t1-approved)이면 진행한다: hooks/ 아래만 더한 행
+  mr_row "$d" "$sd" R13 "--with=hooks-note" || { echo "FAIL R13 준비"; fails=$((fails+1)); return; }
+  mkdir -p "$d-R13/hooks" && echo note > "$d-R13/hooks/note" && (cd "$d-R13" && ./check.sh >/dev/null) && git -C "$d-R13" add -A && git -C "$d-R13" commit -q -m "hook 메모"
+  $rsh set R13 head="$(git -C "$d-R13" rev-parse HEAD)"
+  expect "hook 경로를 바꾼 행 → T1 exit 10" 10 "verifier: hooks/note" "$mr" --root "$d" --state-dir "$sd" R13
+  expect "--t1-approved면 진행" 0 "--t1-approved: 위 의도 diff를" "$mr" --root "$d" --state-dir "$sd" --t1-approved R13
+  expect "승인한 행은 완료" 0 "완료" $rsh get R13 status
+
+  # ② 도중 멈춘 지난 실행: 행 worktree에 남은 대상 쪽 MERGE_HEAD를 되돌리고 다시 시작한다
+  mr_row "$d" "$sd" R14 || { echo "FAIL R14 준비"; fails=$((fails+1)); return; }
+  mr_main "$d" m14.txt "main 변경 14"
+  git -C "$d-R14" merge -q --no-ff --no-commit main >/dev/null
+  expect "남은 반영 병합(MERGE_HEAD)을 되돌리고 병합" 0 "지난 실행이 남긴 반영 병합" "$mr" --root "$d" --state-dir "$sd" R14
+  expect "R14 완료" 0 "완료" $rsh get R14 status
+  # 반영 커밋 객체를 head에 적고 브랜치에 올리기 전에 멈춘 경우: head 기록을 브랜치 끝으로 되돌리고 다시 시작한다
+  mr_row "$d" "$sd" R15 || { echo "FAIL R15 준비"; fails=$((fails+1)); return; }
+  mr_main "$d" m15.txt "main 변경 15"
+  tip=$(git -C "$d" rev-parse srd-R15)
+  git -C "$d-R15" merge -q --no-ff --no-commit main >/dev/null
+  mh=$(git -C "$d-R15" commit-tree "$(git -C "$d-R15" write-tree)" -p "$tip" -p main -m "Merge main into srd-R15 (R15)")
+  git -C "$d-R15" merge --abort
+  $rsh set R15 head="$mh"
+  expect "브랜치에 오르지 못한 반영 커밋 head → 되돌리고 병합" 0 "head 기록을 브랜치 끝" "$mr" --root "$d" --state-dir "$sd" R15
+  expect "R15 완료" 0 "완료" $rsh get R15 status
+
+  # 검사가 untracked를 남기면 거부하고, 병합과 그 파일을 치워 다시 부를 수 있게 둔다
+  mr_row "$d" "$sd" R16 --with=MKJUNK || { echo "FAIL R16 준비"; fails=$((fails+1)); return; }
+  mr_main "$d" m16.txt "main 변경 16"
+  expect "검사가 작업 트리를 바꾸면 거부" 2 "검사가 작업 트리를 바꿨다" "$mr" --root "$d" --state-dir "$sd" R16
+  expect "거부 뒤 행 worktree 깨끗(검사가 만든 untracked도 치움)" 0 "" sh -c "test -z \"\$(git -C '$d-R16' status --porcelain)\""
+  expect "거부 뒤 반영 병합 없음" 1 "" git -C "$d-R16" rev-parse -q --verify MERGE_HEAD
+
+  # 검사 도중 대상이 움직이면 ④ 전에 멈춘다
+  mr_row "$d" "$sd" R17 --with=MOVEMAIN || { echo "FAIL R17 준비"; fails=$((fails+1)); return; }
+  mr_main "$d" m17.txt "main 변경 17"
+  expect "검사 도중 대상이 움직이면 거부" 2 "대상 브랜치가 그사이 움직였다" "$mr" --root "$d" --state-dir "$sd" R17
+  expect "대상 경합 뒤 행 브랜치는 대상에 없다" 1 "" git -C "$d" merge-base --is-ancestor srd-R17 main
+
+  # 검사 도중 행 브랜치가 움직이면 반영 커밋을 올리지 않고 되돌린다(head 기록도 그대로)
+  mr_row "$d" "$sd" R18 --with=MOVEBRANCH || { echo "FAIL R18 준비"; fails=$((fails+1)); return; }
+  tip=$(git -C "$d" rev-parse srd-R18)
+  mr_main "$d" m18.txt "main 변경 18"
+  expect "검사 도중 행 브랜치가 움직이면 거부" 2 "행 브랜치 srd-R18 가 움직였다" "$mr" --root "$d" --state-dir "$sd" R18
+  expect "그때 head 기록은 그대로" 0 "$tip" $rsh get R18 head
+  expect "거부 뒤 반영 병합 없음(R18)" 1 "" git -C "$d-R18" rev-parse -q --verify MERGE_HEAD
+
+  # 검사 도중 신호(TERM): 병합을 되돌리고 128+15로 끝난다
+  mr_row "$d" "$sd" R19 --with=SLOW || { echo "FAIL R19 준비"; fails=$((fails+1)); return; }
+  mr_main "$d" m19.txt "main 변경 19"
+  before=$(git -C "$d" rev-parse main); tip=$(git -C "$d" rev-parse srd-R19)
+  "$mr" --root "$d" --state-dir "$sd" R19 > "$sandbox/mr-R19.log" 2>&1 &
+  mp=$!
+  for i in 1 2 3 4 5 6 7 8 9 10; do ls -d "$sandbox/mrst/runs/R19/"*-merge-check >/dev/null 2>&1 && break; sleep 1; done
+  sleep 2
+  kill -TERM "$mp" 2>/dev/null; wait "$mp"; rc=$?
+  if [ "$rc" -eq 143 ]; then echo "ok   검사 도중 TERM → exit 143"; else echo "FAIL 검사 도중 TERM: exit $rc (기대 143): $(cat "$sandbox/mr-R19.log")"; fails=$((fails+1)); fi
+  expect "신호 뒤 반영 병합 없음" 1 "" git -C "$d-R19" rev-parse -q --verify MERGE_HEAD
+  expect "신호 뒤 행 worktree 깨끗" 0 "" sh -c "test -z \"\$(git -C '$d-R19' status --porcelain)\""
+  expect "신호 뒤 대상 그대로" 0 "$before" git -C "$d" rev-parse main
+  expect "신호 뒤 행 브랜치 그대로" 0 "$tip" git -C "$d" rev-parse srd-R19
+
+  # 행 worktree가 다른 브랜치에 서 있으면 거부
+  mr_row "$d" "$sd" R20 || { echo "FAIL R20 준비"; fails=$((fails+1)); return; }
+  git -C "$d-R20" checkout -q -b R20-other
+  expect "행 worktree가 다른 브랜치 → 거부" 2 "행 브랜치 srd-R20 에 서 있지 않다" "$mr" --root "$d" --state-dir "$sd" R20
+  git -C "$d-R20" checkout -q srd-R20
+
+  # hook 없는 fast-forward로 대상에 이미 들어간 도장 없는 끝: 완료로 정리하되 경고한다
+  mr_row "$d" "$sd" R21 --no-verify || { echo "FAIL R21 준비"; fails=$((fails+1)); return; }
+  git -C "$d" merge -q --ff-only srd-R21
+  expect "이미 들어간 도장 없는 끝 → 경고하고 완료" 0 "경고: 이미 main 에 들어간 끝" "$mr" --root "$d" --state-dir "$sd" R21
+
+  # 선택 설정: 줄이 없으면 건너뛴다고 말하고, 줄이 있는데 틀리면 exit 2
+  mr_cfg "$d" -e '/^- `도장 확인`/d'
+  mr_row "$d" "$sd" R22 || { echo "FAIL R22 준비"; fails=$((fails+1)); return; }
+  expect "도장 확인 설정이 없으면 건너뛴다고 출력" 0 "③ 설정 \"도장 확인\"이 없다" "$mr" --root "$d" --state-dir "$sd" R22
+  mr_cfg "$d" -e 's/^- `의도 diff`: .*/- `도장 확인`: 없음/'
+  mr_row "$d" "$sd" R23 || { echo "FAIL R23 준비"; fails=$((fails+1)); return; }
+  before=$(git -C "$d" rev-parse main)
+  expect "도장 확인 줄이 틀리면 exit 2(건너뛰지 않는다)" 2 "설정 \"도장 확인\"을 읽지 못했다" "$mr" --root "$d" --state-dir "$sd" R23
+  expect "설정 오류 뒤 대상 그대로" 0 "$before" git -C "$d" rev-parse main
+  mr_cfg "$d" -e 's/^- `도장 확인`: 없음/- `도장 확인`: `.\/stamp-ok.sh <커밋> <대상>`/'
+  mr_row "$d" "$sd" R24 || { echo "FAIL R24 준비"; fails=$((fails+1)); return; }
+  expect "의도 diff 설정이 없으면 건너뛴다고 출력" 0 "설정 \"의도 diff\"가 없다" "$mr" --root "$d" --state-dir "$sd" R24
+  mr_cfg "$d" -e 's/^- `병합`/- `의도 diff`: `.\/no-such.sh <기준 커밋>`\
+- `병합`/'
+  mr_row "$d" "$sd" R25 || { echo "FAIL R25 준비"; fails=$((fails+1)); return; }
+  expect "의도 diff 명령이 실패하면 exit 2" 2 "\"의도 diff\" 명령이 실패했다" "$mr" --root "$d" --state-dir "$sd" R25
+}
+
+# ab_orphan <명령...>: 명령을 고아로 띄워(부모가 곧 끝나 init이 거둔다) pid를 낸다
+ab_orphan() { ( "$@" </dev/null >/dev/null 2>&1 & echo $! ); }
+
+t_abort() {
+  local d="$sandbox/ab" sd="$sandbox/abst/rows" ab="$here/abort-row.sh" w="$sandbox/ab-R1" base ref p sp run i fdp c1
+  export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+  mr_box "$d" "$sandbox/abst" || { echo "FAIL 모래상자 저장소를 못 만듦"; fails=$((fails+1)); return; }
+  local rsh="$here/rowstate.sh --state-dir $sd"
+  git -C "$d" config --unset core.hooksPath
+  base=$(git -C "$d" rev-parse main)
+  git -C "$d" worktree add -q -b srd-R1 "$w" main && git -C "$d" worktree add -q -b srd-R2 "$sandbox/ab-R2" main
+  $rsh set R1 status=진행 branch=srd-R1 worktree="$(cd "$w" && pwd -P)" base="$base" executor=codex started_at=2026-12-08T00:00:00Z
+  echo changed > "$w/a.txt"
+  expect "본 디렉터리에서 abort → 거부" 2 "본 worktree" "$ab" --root "$d" --state-dir "$sd" R1
+  expect "다른 행 worktree에서 abort → 거부" 2 "기록된 worktree" "$ab" --root "$sandbox/ab-R2" --state-dir "$sd" R1
+  expect "거부 뒤 행 worktree 변경 그대로" 0 "changed" cat "$w/a.txt"
+  expect "모드는 하나만" 2 "하나만" "$ab" --root "$w" --state-dir "$sd" R1 --keep --park
+
+  # 행 worktree가 다른 브랜치·detached HEAD에 서 있으면 그 브랜치를 되감지 않는다
+  git -C "$w" checkout -q -b other
+  expect "다른 브랜치에 선 행 worktree → 거부" 2 "행 브랜치 srd-R1 가 아니라 other" "$ab" --root "$w" --state-dir "$sd" R1 --discard-commits
+  git -C "$w" checkout -q --detach
+  expect "detached HEAD → 거부" 2 "detached" "$ab" --root "$w" --state-dir "$sd" R1 --discard-commits
+  git -C "$w" checkout -q srd-R1 && git -C "$w" branch -q -D other
+  expect "거부 뒤 변경 그대로(브랜치 확인)" 0 "changed" cat "$w/a.txt"
+
+  # 기준 뒤 커밋이 있는데 모드가 없으면 말없이 버리지 않는다
+  echo "몰래" > "$w/sneak.txt"; git -C "$w" add sneak.txt && git -C "$w" commit -q -m "몰래 커밋"
+  c1=$(git -C "$w" rev-parse HEAD)
+  expect "기준 뒤 커밋 + 모드 없음 → 거부" 2 "--discard-commits" "$ab" --root "$w" --state-dir "$sd" R1
+  expect "거부 뒤 브랜치 끝 그대로" 0 "$c1" git -C "$w" rev-parse HEAD
+  expect "거부 뒤 미커밋 변경 그대로" 0 "changed" cat "$w/a.txt"
+
+  # --park: 브랜치 커밋은 그대로, 미커밋분(untracked 포함)만 wip ref에 두고 작업 트리를 HEAD로
+  mkdir -p "$w/park"; echo "보류 중 새 파일" > "$w/park/new.txt"
+  expect "--park 통과" 0 "그대로(보류)" "$ab" --root "$w" --state-dir "$sd" R1 --park
+  expect "--park 뒤 브랜치 끝 그대로(되감지 않음)" 0 "$c1" git -C "$w" rev-parse HEAD
+  ref=$(git -C "$d" for-each-ref --format='%(refname)' refs/autopilot/wip/R1/ | head -1)
+  expect "--park wip ref에 untracked" 0 "보류 중 새 파일" git -C "$d" show "$ref:park/new.txt"
+  expect "--park wip ref에 고친 파일" 0 "changed" git -C "$d" show "$ref:a.txt"
+  expect "--park wip ref의 부모는 브랜치 끝" 0 "$c1" git -C "$d" rev-parse "$ref^"
+  expect "--park 뒤 작업 트리 깨끗" 0 "" sh -c "test -z \"\$(git -C '$w' status --porcelain)\""
+  expect "--park wip ref에서 diff로 되살린다" 0 "보류 중 새 파일" sh -c "git -C '$w' diff --binary '$ref^' '$ref' | git -C '$w' apply && cat '$w/park/new.txt'"
+  git -C "$w" reset -q --hard && git -C "$w" clean -fdq
+  expect "변경이 없으면 --park도 보존하지 않는다" 0 "보존할 변경이 없다" "$ab" --root "$w" --state-dir "$sd" R1 --park
+  git -C "$d" update-ref -d "$ref"
+
+  # --keep: 작업 트리 전체(untracked 포함)를 wip ref에, 기준 뒤 몰래 커밋도 부모로 닿는다
+  echo changed > "$w/a.txt"
+  mkdir -p "$w/sub"; echo "새 파일 내용" > "$w/sub/new.txt"
+  expect "--keep abort 통과" 0 "② 보존: refs/autopilot/wip/R1/" "$ab" --root "$w" --state-dir "$sd" R1 --keep
+  ref=$(git -C "$d" for-each-ref --format='%(refname)' refs/autopilot/wip/R1/ | head -1)
+  expect "wip ref에서 untracked 복원" 0 "새 파일 내용" git -C "$d" show "$ref:sub/new.txt"
+  expect "wip ref에서 고친 파일 복원" 0 "changed" git -C "$d" show "$ref:a.txt"
+  expect "wip ref의 부모는 그때 HEAD(몰래 커밋)" 0 "몰래 커밋" git -C "$d" log -1 --format=%s "$ref^"
+  expect "브랜치에는 커밋하지 않는다(기준으로 되돌림)" 0 "$base" git -C "$w" rev-parse HEAD
+  expect "untracked는 지워짐" 1 "" test -e "$w/sub/new.txt"
+  expect "고친 파일은 기준으로" 0 "base" cat "$w/a.txt"
+  expect "변경이 없으면 보존하지 않는다" 0 "보존할 변경이 없다" "$ab" --root "$w" --state-dir "$sd" R1 --keep
+
+  # --discard-commits: 기준 뒤 커밋을 보존 없이 버린다
+  echo "또 몰래" > "$w/sneak2.txt"; git -C "$w" add sneak2.txt && git -C "$w" commit -q -m "또 몰래"
+  expect "--discard-commits는 기준 뒤 커밋을 버린다" 0 "기준 뒤 커밋 1개(--discard-commits)" "$ab" --root "$w" --state-dir "$sd" R1 --discard-commits
+  expect "--discard-commits 뒤 기준" 0 "$base" git -C "$w" rev-parse HEAD
+
+  # 모드 없이(기준 뒤 커밋 없음): 버리고 ref를 만들지 않는다
+  echo gone > "$w/gone.txt"
+  expect "모드 없이 abort는 미커밋분을 버린다" 0 "보존하지 않고 버린다" "$ab" --root "$w" --state-dir "$sd" R1
+  if [ "$(git -C "$d" for-each-ref refs/autopilot/wip/R1/ | wc -l | tr -d ' ')" = 1 ]; then echo "ok   --keep·--park 없이는 ref를 더 만들지 않는다"; else echo "FAIL --keep·--park 없이 ref가 생겼다"; fails=$((fails+1)); fi
+
+  # 살아 있는 ap-run(실행자 자리): pid에 TERM, 실행 기록의 자손까지 끝난 것을 확인
+  run="$sandbox/abst/runs/R1/20261208T000000Z-fake"
+  p=$(ab_orphan "$here/ap-run.sh" --out "$run" 60 -- sleep 61)
+  for i in 1 2 3 4 5 6 7 8 9 10; do grep -q 'sleep 61' "$run/procs.start" 2>/dev/null && break; sleep 1; done
+  sp=$(awk '/sleep 61/ { print $1; exit }' "$run/procs.start" 2>/dev/null)
+  $rsh set R1 pid="$p"
+  expect "살아 있는 ap-run을 멈추고 되돌린다" 0 "pid $p 끝남" "$ab" --root "$w" --state-dir "$sd" --wait 0 R1
+  expect "ap-run pid가 끝났다" 1 "" kill -0 "$p"
+  if [ -n "$sp" ]; then expect "ap-run의 자손(sleep)도 끝났다" 1 "" kill -0 "$sp"; else echo "FAIL procs.start에서 자손을 못 찾음"; fails=$((fails+1)); fi
+  expect "상태 파일의 pid를 지운다" 1 "" $rsh get R1 pid
+
+  # ap-run이 KILL로 죽어 자손을 정리하지 못한 경우: 실행 기록(procs.start)의 자손을 abort가 멈춘다
+  run="$sandbox/abst/runs/R1/20261208T000002Z-fake"
+  p=$(ab_orphan "$here/ap-run.sh" --out "$run" 60 -- sleep 64)
+  for i in 1 2 3 4 5 6 7 8 9 10; do grep -q 'sleep 64' "$run/procs.start" 2>/dev/null && break; sleep 1; done
+  sp=$(awk '/sleep 64/ { print $1; exit }' "$run/procs.start" 2>/dev/null)
+  kill -KILL "$p" 2>/dev/null
+  for i in 1 2 3 4 5; do kill -0 "$p" 2>/dev/null || break; sleep 1; done
+  if [ -n "$sp" ] && kill -0 "$sp" 2>/dev/null; then
+    echo "ok   ap-run이 KILL된 뒤 자손(sleep)이 남았다(시험 전제)"
+    expect "남은 자손을 실행 기록으로 찾아 멈춘다" 0 "실행 기록의 자손이 살아 있다: $sp" "$ab" --root "$w" --state-dir "$sd" --wait 0 R1
+    expect "남은 자손이 끝났다" 1 "" kill -0 "$sp"
+  else
+    echo "FAIL ap-run KILL 뒤 남은 자손을 만들지 못함(sp=$sp)"; fails=$((fails+1)); [ -n "$sp" ] && kill "$sp" 2>/dev/null
+  fi
+
+  # dispatch.sh가 띄운 ap-run: dispatch.sh가 ap-run 뒤 상태 파일에 session을 쓰는 것까지 기다린 뒤 지운다
+  #   가짜 dispatch.sh <행> <실행 디렉터리> <pid 파일> <명령 초> <뒤처리 초>
+  mkdir -p "$sandbox/fakedispatch"
+  cat > "$sandbox/fakedispatch/dispatch.sh" <<SH
+#!/bin/bash
+"$here/ap-run.sh" --out "\$2" 60 -- sleep "\$4" >/dev/null 2>&1 &
+echo \$! > "\$3"
+wait
+sleep "\$5"
+"$here/rowstate.sh" --state-dir "$sd" set "\$1" session=late-session
+SH
+  chmod +x "$sandbox/fakedispatch/dispatch.sh"
+  run="$sandbox/abst/runs/R1/20261208T000001Z-fake"; rm -f "$sandbox/apid"
+  fdp=$(ab_orphan "$sandbox/fakedispatch/dispatch.sh" R1 "$run" "$sandbox/apid" 63 3)
+  for i in 1 2 3 4 5 6 7 8 9 10; do grep -q 'sleep 63' "$run/procs.start" 2>/dev/null && break; sleep 1; done
+  p=$(cat "$sandbox/apid" 2>/dev/null)
+  $rsh set R1 pid="$p"
+  expect "dispatch.sh 아래 ap-run을 멈춘다" 0 "pid $p 끝남" "$ab" --root "$w" --state-dir "$sd" --wait 0 R1
+  for i in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$fdp" 2>/dev/null || break; sleep 1; done
+  expect "dispatch.sh의 뒤처리 뒤에 session을 지운다" 1 "" $rsh get R1 session
+
+  # ap-run은 이미 끝났고 dispatch.sh가 뒤처리 중일 때도(기록된 pid는 죽음) 그 행의 dispatch.sh를 찾아 기다린다
+  run="$sandbox/abst/runs/R1/20261208T000003Z-fake"; rm -f "$sandbox/apid"
+  fdp=$(ab_orphan "$sandbox/fakedispatch/dispatch.sh" R1 "$run" "$sandbox/apid" 1 5)
+  for i in 1 2 3 4 5 6 7 8 9 10; do [ -s "$sandbox/apid" ] && ! kill -0 "$(cat "$sandbox/apid")" 2>/dev/null && break; sleep 1; done
+  p=$(cat "$sandbox/apid" 2>/dev/null)
+  $rsh set R1 pid="$p"
+  if kill -0 "$fdp" 2>/dev/null && ! kill -0 "$p" 2>/dev/null; then echo "ok   ap-run은 끝났고 dispatch.sh는 뒤처리 중(시험 전제)"; else echo "FAIL 시험 전제: ap-run이 끝나고 dispatch.sh가 살아 있어야 한다"; fails=$((fails+1)); fi
+  expect "뒤처리 중인 dispatch.sh를 기다린다" 0 "③" "$ab" --root "$w" --state-dir "$sd" --wait 0 R1
+  for i in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$fdp" 2>/dev/null || break; sleep 1; done
+  expect "뒤처리가 쓴 session까지 지운다" 1 "" $rsh get R1 session
+
+  # 기록된 pid가 이 행의 것이 아니면(pid 재사용) 건드리지 않는다: 아무 프로세스, 다른 행의 ap-run, 시작 시각이 다른 것
+  p=$(ab_orphan sleep 30)
+  $rsh set R1 pid="$p"
+  expect "다른 프로세스의 pid는 건드리지 않는다" 0 "pid 재사용" "$ab" --root "$w" --state-dir "$sd" --wait 0 R1
+  expect "그 프로세스는 살아 있다" 0 "" kill -0 "$p"
+  kill "$p" 2>/dev/null
+  run="$sandbox/abst/runs/R2/20261208T000000Z-fake"
+  p=$(ab_orphan "$here/ap-run.sh" --out "$run" 60 -- sleep 65)
+  for i in 1 2 3 4 5 6 7 8 9 10; do grep -q 'sleep 65' "$run/procs.start" 2>/dev/null && break; sleep 1; done
+  $rsh set R1 pid="$p"
+  expect "다른 행(R2)의 ap-run은 건드리지 않는다" 0 "pid 재사용" "$ab" --root "$w" --state-dir "$sd" --wait 0 R1
+  expect "R2의 ap-run은 살아 있다" 0 "" kill -0 "$p"
+  kill -TERM "$p" 2>/dev/null
+  # 같은 행 경로의 ap-run이라도 기록된 시작 시각이 다르면 다른 프로세스다. merge-row의 반영 검사(*-merge-*) 기록은 훑지 않는다
+  run="$sandbox/abst/runs/R1/20261208T000009Z-merge-check"
+  p=$(ab_orphan "$here/ap-run.sh" --out "$run" 60 -- sleep 66)
+  for i in 1 2 3 4 5 6 7 8 9 10; do grep -q 'sleep 66' "$run/procs.start" 2>/dev/null && break; sleep 1; done
+  sp=$(awk '/sleep 66/ { print $1; exit }' "$run/procs.start" 2>/dev/null)
+  $rsh set R1 pid="$p" pid_start="Thu Jan  1 00:00:00 1970"
+  expect "시작 시각이 다른 pid는 건드리지 않는다" 0 "pid 재사용" "$ab" --root "$w" --state-dir "$sd" --wait 0 R1
+  expect "그 ap-run은 살아 있다" 0 "" kill -0 "$p"
+  if [ -n "$sp" ]; then expect "merge-row 반영 검사의 자손은 건드리지 않는다" 0 "" kill -0 "$sp"; else echo "FAIL procs.start에서 sleep 66을 못 찾음"; fails=$((fails+1)); fi
+  expect "pid_start도 지운다" 1 "" $rsh get R1 pid_start
+  kill -TERM "$p" 2>/dev/null
+  for i in 1 2 3 4 5 6 7 8; do kill -0 "$p" 2>/dev/null || break; sleep 1; done
 }
 
 sandbox=$(mktemp -d "${TMPDIR:-/tmp}/ap-selftest.XXXXXX") || exit 1

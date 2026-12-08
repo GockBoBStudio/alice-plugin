@@ -17,9 +17,10 @@
 | `전체 검사` | 선택 | 통합 시험까지 도는 명령 | `make verify-full` |
 | `브랜치` | 필수 | 행 브랜치 이름 규칙, `{행}`이 행 ID | `srd-{행}` |
 | `병합` | 선택 | 병합 방식 옵션 | `--no-ff` |
+| `도장 확인` | 선택 | 브랜치 끝 커밋이 대상에 병합될 만큼 검사를 통과했는지 exit로 답하는 명령(`<커밋>`·`<대상>` 자리). `scripts/merge-row.sh`가 대상 브랜치 worktree에서 돌려 hook을 거치지 않은 끝(`--no-verify`·cherry-pick·rebase)을 잡는다. 없으면 그 판정을 건너뛴다고 출력한다 | `scripts/verify-stamp.sh verified <커밋> <대상>` |
 | `보호 원칙` | 필수 | 서브에이전트 브리프에 항상 넣을 규칙이 있는 CLAUDE.md 절 제목 | `서브에이전트 브리프에 항상 넣을 규칙` |
 | `주의사항` | 선택 | 사용자 주의사항 원문 파일, 루트 기준 경로. 줄은 `- [표지] 원문`(표지 `유효`·`만료(<날짜>, <대체한 줄>)`·`메인 전용`), 절은 `## 공통`과 `## <계획 파일 이름>`. `scripts/brief.sh`가 `유효`만 넣는다. 계획 파일에는 두지 않는다 | `docs/plans/cautions.md` |
-| `의도 diff` | 선택 | 기준 커밋을 받아 의도 검사의 변경을 내는 명령(빈 출력=변경 없음). 없으면 SKILL.md §1의 예전 기준으로 판정 | `scripts/intent-diff.sh <기준 커밋>` |
+| `의도 diff` | 선택 | 기준 커밋을 받아 의도 검사의 변경을 내는 명령(빈 출력=변경 없음). 검증 장치(검사 스크립트·도장·hook·Makefile처럼 도장을 쓰는 쪽)의 변경도 낸다: 도장은 행 브랜치의 검사가 쓰기 때문이다. 끝에 커밋을 하나 더 주면 작업 트리 대신 그 커밋을 본다(`scripts/merge-row.sh`가 대상 worktree에서 브랜치 끝으로 돌려, 출력이 있으면 exit 10). 없으면 SKILL.md §1의 예전 기준으로 판정 | `scripts/intent-diff.sh <기준 커밋>` |
 | `T1 경로` | 선택 | 되돌리기 어려운 변경의 경로 glob, 공백으로 나열. `의도 diff`가 없는 프로젝트는 전송 타입·정본 문서도 여기에 둔다 | `server/internal/store/migrations/ docs/design.md` |
 | `리뷰 강도` | 선택 | 코드·시험·문서 행별 리뷰 패스(본문 기본값보다 우선) | `코드=2 시험=1 문서=0` |
 | `시간 한도` | 필수 | 초 단위 양의 정수, Bash 실행자 한 번·검사 한 번 | `3600` |
@@ -37,3 +38,5 @@
 - `scripts/rowstate.sh`: 행 상태 파일(`<본 저장소>/.autopilot/rows/<행>.json`, 프로젝트 `.gitignore`에 `.autopilot/`)의 필드 스키마 정본과 읽기·쓰기 도우미(`rowstate.sh fields`). 계획 파일에는 사람용 상태만 둔다.
 - `scripts/ap-run.sh <초|설정 키> -- <명령>`: 시간 한도(넘으면 프로세스 그룹과 지켜본 자손을 멈추고 exit 142, 자손 트리는 `procs.start`·`procs.end`)·절전 방지(`caffeinate -ims -w`)·출력 파일·종료 코드 파일을 한 번에. 검사와 셸 실행자가 이 경로로 돈다(`scripts/selftest.sh ap-run`).
 - `scripts/dispatch.sh <행> [--fix <파일>|--resume <세션>|--skip <실행자>] [--dry-run]`: 실행자를 부르는 유일한 길. 브리프 조립·점검, 잔량·점유로 실행자 고르기(`executors.tsv`, 전역 잠금 안), `ap-run.sh`로 실행, 실행자 환경의 커밋·병합·푸시 차단(대상 저장소만 지키는 `executor-githooks/`와 push URL 차단), 행 상태 기록. Claude 차례(exit 20)는 메인이 보낸 뒤 `dispatch.sh <행> --sent <실행 디렉터리> [--session <id>]`. 종료 코드는 스크립트 머리(`scripts/selftest.sh dispatch executor-hooks`).
+- `scripts/merge-row.sh [--t1-approved] <행>`: `병합 대기` 행을 대상 브랜치(본 worktree가 선 브랜치)에 들이는 길. 먼저 대상 쪽 `의도 diff`로 T1을 보고(exit 10), 대상이 움직였으면 행 worktree에서 반영·검사(`ap-run.sh`)·커밋, `도장 확인`으로 끝 판정, 병합, 병합 확인, 행 상태 `완료`, worktree 삭제와 `git branch -d`. 종료 코드는 스크립트 머리(`scripts/selftest.sh merge`).
+- `scripts/abort-row.sh <행> [--keep|--discard-commits|--park]`: 행 실행을 멈추고(기록된 pid가 그 행의 dispatch.sh·ap-run.sh일 때만(`pid_start`·인자 대조), 실행 기록의 자손과 뒤처리 중인 dispatch.sh까지) 그 행의 기록된 worktree·브랜치를 정리한다. 본 worktree·다른 브랜치에서는 거부. 기본은 기준 커밋으로 되돌리되 기준 뒤 커밋이 있으면 `--keep`(작업 트리 전체를 `refs/autopilot/wip/<행>/<시각>`에 둔 뒤)이나 `--discard-commits` 없이는 거부. `--park`는 보류용으로 브랜치를 두고 미커밋분만 wip ref에 둔다(`scripts/selftest.sh abort`).

@@ -96,14 +96,14 @@ locked=0; claimed=0; apr=""
 # 끝날 때: 잡은 잠금을 풀고, 상태 파일의 pid가 아직 자기 것이면 지운다
 on_exit() {
   [ "$locked" = 0 ] || rm -rf "$lock"
-  if [ "$claimed" = 1 ] && [ "$(rs get "$row" pid 2>/dev/null || true)" = "$$" ]; then rs unset "$row" pid >/dev/null 2>&1 || true; fi
+  if [ "$claimed" = 1 ] && [ "$(rs get "$row" pid 2>/dev/null || true)" = "$$" ]; then rs unset "$row" pid pid_start >/dev/null 2>&1 || true; fi
   rm -rf "$tmp"
 }
 trap on_exit EXIT
 # 신호를 받으면 ap-run.sh에 넘겨(그룹 전체를 멈춘다) 끝나기를 기다린 뒤 128+신호로 끝난다
 on_signal() {
   trap '' TERM INT HUP
-  if [ -n "$apr" ]; then kill -TERM "$apr" 2>/dev/null; wait "$apr" 2>/dev/null; rs unset "$row" pid >/dev/null 2>&1 || true; fi
+  if [ -n "$apr" ]; then kill -TERM "$apr" 2>/dev/null; wait "$apr" 2>/dev/null; rs unset "$row" pid pid_start >/dev/null 2>&1 || true; fi
   echo "dispatch: 신호 $1 을 받아 멈췄다${apr:+(ap-run pid $apr 정리)}" >&2
   exit "$2"
 }
@@ -352,7 +352,7 @@ cp "$prompt" "$out/prompt.md"
 cp "$tmp/brief.md" "$out/brief.md"
 if [ "$mode" = new ]; then
   rs set "$row" status=진행 branch="$branch" worktree="$root" base="$base" executor="$executor" started_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)" || exit 2
-  rs unset "$row" pid session || exit 2
+  rs unset "$row" pid pid_start session || exit 2
 fi
 
 if [ "$tpl" = "-" ]; then
@@ -367,7 +367,13 @@ if [ "$tpl" = "-" ]; then
 fi
 
 build_argv "$tpl" "$out"
-rs set "$row" pid="$$" || exit 2
+# set_pid <pid>: pid와 그 시작 시각(abort-row.sh가 pid 재사용을 가린다)을 함께 적는다
+set_pid() {
+  local s
+  s=$(LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null | tr -s ' ' | sed 's/^ //; s/ $//')
+  if [ -n "$s" ]; then rs set "$row" pid="$1" pid_start="$s"; else rs set "$row" pid="$1" && rs unset "$row" pid_start; fi
+}
+set_pid "$$" || exit 2
 claimed=1
 release_lock
 (
@@ -376,12 +382,12 @@ release_lock
   exec "$here/ap-run.sh" --out "$out" --split "$secs" -- "${argv[@]}"
 ) > "$out/ap-run.txt" 2>&1 &
 apr=$!
-rs set "$row" pid="$apr" || echo "dispatch: 상태 파일에 pid를 못 썼다" >&2
+set_pid "$apr" || echo "dispatch: 상태 파일에 pid를 못 썼다" >&2
 cp "$tmp/brief.md" "$runs/sent.md"
 echo "dispatch: 행 $row → $executor ($model${effort:+ $effort}, $([ "$mode" = resume ] && echo "재개 $session" || echo 새 위임)), ap-run pid $apr, 출력 $out"
 wait "$apr"; rc=$?
 apr=""
-rs unset "$row" pid || true
+rs unset "$row" pid pid_start || true
 cat "$out/ap-run.txt"
 
 new_sess=""
