@@ -18,6 +18,7 @@ spec() {
     "전체 검사") printf '선택\t통합 시험까지 도는 명령\tmake verify-full\n' ;;
     "브랜치")    printf '필수\t행 브랜치 이름 규칙({행}이 행 ID)\tsrd-{행}\n' ;;
     "병합")      printf '선택\t병합 방식 옵션\t--no-ff\n' ;;
+    "상태 기록") printf '선택\t병합 커밋을 만들기 전 대상 worktree의 병합 트리에 행 완료를 쓰는 명령(<행> 자리 필수, <트레일러>·<끝> 자리 선택). 실패하면 병합하지 않는다\tmake accept ROW=<행> ARGS="--record <트레일러>"\n' ;;
     "도장 확인") printf '선택\t브랜치 끝 커밋이 대상에 병합될 만큼 검사를 통과했는지 exit로 답하는 명령(<커밋>·<대상> 자리)\tscripts/verify-stamp.sh verified <커밋> <대상>\n' ;;
     "보호 원칙") printf '필수\t브리프에 항상 넣을 규칙이 있는 CLAUDE.md 절 제목\t서브에이전트 브리프에 항상 넣을 규칙\n' ;;
     "주의사항")  printf '선택\t표지 단 주의사항 원문 파일(루트 기준 경로)\tdocs/plans/cautions.md\n' ;;
@@ -31,7 +32,7 @@ spec() {
   esac
 }
 
-ALL_KEYS=("계획 파일" "검사" "전체 검사" "실행자 시험" "브랜치" "병합" "도장 확인" "보호 원칙" "주의사항" "의도 diff" "T1 경로" "리뷰 강도" "시간 한도" "병렬" "절전 방지")
+ALL_KEYS=("계획 파일" "검사" "전체 검사" "실행자 시험" "브랜치" "병합" "도장 확인" "상태 기록" "보호 원칙" "주의사항" "의도 diff" "T1 경로" "리뷰 강도" "시간 한도" "병렬" "절전 방지")
 
 # valid <키> <값>: 형식에 맞으면 0
 valid() {
@@ -41,6 +42,7 @@ valid() {
     "시간 한도") case "$v" in *[!0-9]*) return 1 ;; esac; [ "$v" -gt 0 ] ;;
     "병렬")      [ "$v" = "켬" ] || [ "$v" = "끔" ] ;;
     "브랜치")    case "$v" in *"{행}"*) return 0 ;; *) return 1 ;; esac ;;
+    "상태 기록") case "$v" in *"<행>"*) return 0 ;; *) return 1 ;; esac ;;
     *) return 0 ;;
   esac
 }

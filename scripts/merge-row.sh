@@ -10,7 +10,8 @@
 #   ① 행 상태가 "병합 대기"인지, 기록(branch·worktree·head)이 git과 맞는지, 행 worktree와 본 worktree가 깨끗한지 본다.
 #      "보류-*" 등 다른 상태는 거부하고 브랜치를 건드리지 않는다. "완료"인데 브랜치가 남았으면 ⑤·⑦만 한다.
 #      지난 실행이 ② 도중 멈췄으면(행 worktree에 대상 쪽 MERGE_HEAD가 남음, 기록된 head가 브랜치에 오르지 못한 반영 커밋)
-#      그것을 되돌리고 다시 시작한다.
+#      그것을 되돌리고 다시 시작한다. 지난 실행이 ④ 도중 멈춰 본 worktree에 이 행 브랜치 쪽 MERGE_HEAD가 남았으면 그 병합만
+#      git merge --abort로 되돌리고(기록한 계획 파일은 stage해 함께), 그 밖에 남은 변경은 지우지 않아 깨끗함 확인에서 멈춘다.
 #   T1 설정 "의도 diff"(<기준 커밋> 자리에 대상, 끝에 브랜치 끝)를 본 worktree에서, 곧 대상 쪽 스크립트로 돌린다. 출력이 있으면
 #      exit 10: 행이 의도 검사나 검증 장치(검사 스크립트·도장·hook)를 바꿨다. 도장은 행 브랜치의 검사가 쓰므로 그 장치를 바꾼 행은
 #      ②·③을 스스로 통과시킬 수 있다. 그래서 반영 검사를 돌리기 전에 멈춘다. 메인이 §1로 판정해 --t1-approved로 다시 부른다.
@@ -23,25 +24,45 @@
 #      반영 커밋은 commit-tree로 만들어 head 기록을 먼저 쓰고 브랜치를 그 사이 움직이지 않았을 때만(update-ref 비교) 올린다.
 #      행 worktree의 hook은 행 브랜치의 코드이므로 판정은 ③이 대상 쪽 판정기로 한다.
 #      실행자는 커밋·병합할 수 없으므로(E2) 이 단계를 스크립트가 맡는다.
-#   ③ 설정 "도장 확인"(<커밋>·<대상> 자리)으로 브랜치 끝을 판정한다: --no-verify·cherry-pick·rebase처럼 hook을 거치지 않은 끝을
+#   ③ 대상..끝의 커밋에 Row: 트레일러가 있으면 거부한다(행은 ④의 병합 커밋이 끝낸다, --no-verify 커밋도 잡는다).
+#      설정 "도장 확인"(<커밋>·<대상> 자리)으로 브랜치 끝을 판정한다: --no-verify·cherry-pick·rebase처럼 hook을 거치지 않은 끝을
 #      대상이 움직이기 전에 잡는 백스톱. 본 worktree에서 돌려 대상 쪽 판정기를 쓴다. 설정이 없으면 건너뛴다고 출력한다.
 #      끝이 이미 대상에 들어 있으면(hook 없는 fast-forward 등) 판정만 돌려 통과하지 못할 때 경고한다.
-#   ④ 본 worktree에서 git merge <설정 "병합", 기본 --no-ff> <판정한 끝>. 반영을 끝냈으므로 병합 트리는 판정한 트리와 같다.
+#   ④ 병합 직전에 본 worktree가 깨끗한지 다시 보고(②·③이 도는 동안 바뀌었을 수 있다), 본 worktree에서
+#      git merge <설정 "병합", 기본 --no-ff> --no-commit <판정한 끝>. 반영을 끝냈으므로 병합 트리는 판정한 트리와 같다.
+#      그 병합 트리를 스냅숏으로 잡는다. 설정 "상태 기록"(<행>·<트레일러>·<끝> 자리)이 있으면 병합 트리에서 ap-run.sh "시간 한도"로
+#      돌린다: 계획 파일에 행 완료를 쓰고(NatCrit은 행 줄 삭제와 인수 판정) <트레일러> 파일에 "키: 값" 줄을 남긴다. 계획 파일
+#      (설정 "계획 파일" glob)만 stage하고, HEAD·MERGE_HEAD가 그대로인지, 스냅숏과 다른 경로가 계획 파일 안뿐인지, 새 untracked가
+#      없는지, 그 트리가 여전히 "도장 확인"을 통과하는지 본다. 메시지는 "Merge: <행> (<브랜치>)"와 트레일러 Row: <행>,
+#      Accept-Red: <행 상태 red>(있을 때, 상태 기록이 있는데 없으면 경고), 기록 명령의 트레일러. 그래서 기록 커밋이 따로 생기지 않는다.
+#      설정이 없으면 기록 없이 같은 병합 커밋(Row·Accept-Red 트레일러)을 만들고 계획 파일은 메인이 쓴다.
+#      어느 쪽이든 커밋 직전에 git hook run --ignore-missing pre-merge-commit을 부르고(git commit은 병합을 끝낼 때 그 hook을
+#      부르지 않는다. git hook run이 없는 git이면 시작할 때 exit 2), git commit이 pre-commit·commit-msg hook을 부른다.
+#      되돌림은 이 실행이 만든 병합 상태만(git merge --abort, 기록한 계획 파일 포함): 계획 파일 밖의 변경은 누구의 것인지 가를 수
+#      없으므로 지우지 않고 보고한다. HEAD나 MERGE_HEAD가 이 실행의 것이 아니면 되돌리지 않고 exit 2(수동 확인).
+#      기록 실패·경로 대조·도장 불일치·hook 거부면 되돌리고 exit 4, 신호면 되돌리고 128+n. 커밋하는 동안 받은 신호는 커밋이 끝난 뒤
+#      판정한다: 병합 커밋이 만들어졌으면 되감지 않고 128+n(다시 부르면 ⑤부터).
 #   ⑤ merge-base --is-ancestor로 브랜치(지금 끝)가 대상에 들어갔는지 확인한다.
-#   ⑥ 행 상태 파일에 status=완료를 쓰고 pid를 지운다. 계획 파일의 사람용 상태는 아직 메인이 대상 브랜치에서 쓴다(02-8 전).
+#   ⑥ 행 상태 파일에 status=완료를 쓰고 pid를 지운다.
 #   ⑦ git worktree remove(깨끗하지 않으면 git이 거부, --force 없음) 뒤 git branch -d(-D 경로 없음).
 #      git은 어느 worktree에든 체크아웃된 브랜치를 지우지 않으므로 worktree를 먼저 지운다.
 #      worktree remove는 .gitignore에 걸린 파일(로컬 .env, 빌드 산출물)을 묻지 않고 함께 지운다.
-# 선택 설정(도장 확인·의도 diff·전체 검사·병합)은 줄이 없을 때만 건너뛴다. 줄이 있는데 읽지 못하면 exit 2.
-# 끝에 계획 파일에 적을 병합 해시를 낸다. 검사가 길 수 있으므로 메인은 백그라운드로 띄우고 종료 코드로 판정한다.
+# 선택 설정(도장 확인·의도 diff·전체 검사·병합·상태 기록)은 줄이 없을 때만 건너뛴다. 줄이 있는데 읽지 못하면 exit 2.
+# 끝에 병합 해시를 낸다(상태 기록이 없으면 계획 파일에 적을 해시). 검사가 길 수 있으므로 메인은 백그라운드로 띄우고 종료 코드로 판정한다.
 # exit 0  병합·정리 끝
 #      1  반영 단계 검사 실패(병합을 되돌림, ap-run 출력 경로를 냄)
-#      2  거부(상태·기록·깨끗함), 도장 없음, 쓰는 법·설정 오류, "병합 안 됨: 원인 확인"(⑤·⑦), 대상 병합 실패
+#      2  거부(상태·기록·깨끗함·행 브랜치 커밋의 Row 트레일러), 도장 없음, 쓰는 법·설정 오류, git hook run 없음,
+#         "병합 안 됨: 원인 확인"(⑤·⑦), 대상 병합 실패, ④를 되돌릴 수 없음(HEAD·MERGE_HEAD가 이 실행의 것이 아님: 수동 확인)
 #      3  반영 단계 충돌(병합을 되돌림): 한 번 풀어 볼지 보류-막힘으로 둘지는 메인이 정한다
+#      4  ④ 상태 기록 실패(기록 명령 실패·트레일러 형식·계획 파일 밖 변경·새 untracked·병합 상태 바뀜·기록 뒤 도장 불일치·
+#         pre-merge-commit·병합 커밋 hook 거부): 병합을 되돌림(계획 파일 밖 변경은 남기고 보고), 대상 그대로,
+#         행은 병합 대기. 인수가 통과하지 않으면 행 worktree로 돌려 고친다. 설정·기록 명령 탓이면 고친 뒤 다시 부른다
 #     10  의도 diff가 비어 있지 않다(행은 병합 대기 그대로). SKILL §1로 판정: 계획 행이 명시한 변경이면 --t1-approved,
 #         아니면 T1(보류-결정), 사용자가 승인하면 --t1-approved
 #   128+n 신호로 멈춤(② 도중이면 병합을 되돌린 뒤)
 set -u
+# bash 5.2의 patsub_replacement는 ${v//pat/rep}의 rep 안 &를 매치로 바꾼다: 설정 자리표시 치환 값을 그대로 넣게 끈다(3.2에는 없다)
+shopt -u patsub_replacement 2>/dev/null || true
 here=$(cd "$(dirname "$0")" && pwd)
 die() { echo "merge-row: $*" >&2; exit 2; }
 say() { echo "merge-row: $*"; }
@@ -58,7 +79,9 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ -n "$row" ] || die "사용: merge-row.sh [--root <dir>] [--state-dir <dir>] [--t1-approved] <행>"
-case "$row" in */*|.*) die "행 ID가 올바르지 않다: '$row'" ;; esac
+# 행 ID는 파일 이름(rowstate)과 트레일러 값(Row:)이 된다: 경로 문자·공백·제어 문자를 못 가진다. 프로젝트의 ID 문법은
+#   그 프로젝트의 commit-msg hook이 병합 커밋에서 본다
+case "$row" in */*|.*|*[[:space:]]*|*[[:cntrl:]]*) die "행 ID가 올바르지 않다: '$row'" ;; esac
 
 canon() { (cd "$1" 2>/dev/null && pwd -P); }
 main_wt=$(git -C "$root" worktree list --porcelain 2>/dev/null | awk '/^worktree /{ print substr($0, 10); exit }')
@@ -77,6 +100,23 @@ intent_cmd=$(opt "의도 diff") || exit 2
 full_cmd=$(opt "전체 검사") || exit 2
 merge_opt=$(opt "병합") || exit 2
 [ -n "$merge_opt" ] || merge_opt="--no-ff"
+record_cmd=$(opt "상태 기록") || exit 2
+recorded=0
+# 상태 기록이 쓸 수 있는 경로: 설정 "계획 파일"의 glob(git pathspec). 기록 뒤 그 밖이 바뀌었으면 병합하지 않는다
+plan_in=(); plan_out=()
+if [ -n "$record_cmd" ]; then
+  plan_glob=$(cfg "계획 파일") || exit 2
+  read -r -a plan_globs <<< "$plan_glob"
+  for g in "${plan_globs[@]}"; do plan_in+=(":(glob)$g"); plan_out+=(":(exclude,glob)$g"); done
+fi
+# ④는 병합 커밋 앞에 pre-merge-commit hook을 git hook run으로 부른다(git 2.36 이상)
+mg hook run -h 2>&1 | grep -q -e '--ignore-missing' || die "이 git은 'git hook run --ignore-missing'을 지원하지 않는다(git 2.36 이상): 병합 커밋 전에 pre-merge-commit hook을 부를 수 없어 병합하지 않는다"
+if [ -n "$record_cmd" ]; then
+  case " $merge_opt " in
+    *" --no-ff "*) ;;
+    *) die "설정 \"상태 기록\"은 병합 커밋에 쓴다: 설정 \"병합\"에 --no-ff가 있어야 한다(지금 '$merge_opt')" ;;
+  esac
+fi
 
 # ① 상태·기록·깨끗함
 rs exists "$row" || die "행 $row 의 상태 파일이 없다($state_dir)"
@@ -94,6 +134,18 @@ branch=$(st branch); wt=$(st worktree); head=$(st head)
 [ -n "$branch" ] || die "행 $row 에 branch 기록이 없다"
 target=$(mg symbolic-ref --short -q HEAD) || die "본 worktree $main_wt 가 브랜치에 서 있지 않다(대상 브랜치에 둔다)"
 [ "$branch" != "$target" ] || die "행 브랜치($branch)가 대상 브랜치와 같다"
+# 지난 실행이 ④ 도중 멈춘 흔적: 본 worktree에 이 행 브랜치 쪽 MERGE_HEAD
+if mh=$(mg rev-parse -q --verify MERGE_HEAD); then
+  if bt=$(mg rev-parse -q --verify "refs/heads/$branch") && mg merge-base --is-ancestor "$mh" "$bt"; then
+    # 그 실행이 만든 병합 상태만 되돌린다: 기록 명령이 쓴 계획 파일은 stage해 merge --abort가 함께 되돌리고,
+    #   그 밖의 변경은 누구의 것인지 가를 수 없으므로 남긴다(아래 깨끗함 확인이 멈춘다)
+    [ -z "$record_cmd" ] || mg add -u -- "${plan_in[@]}" >/dev/null 2>&1
+    mg merge --abort || die "본 worktree의 지난 대상 병합을 git merge --abort로 되돌리지 못했다: git status로 확인한다"
+    say "① 지난 실행이 본 worktree에 남긴 대상 병합(MERGE_HEAD ${mh:0:12})을 되돌렸다"
+  else
+    die "본 worktree $main_wt 에 이 행 브랜치가 아닌 병합(MERGE_HEAD $mh)이 진행 중이다: 확인한 뒤 git merge --abort"
+  fi
+fi
 [ -z "$(mg status --porcelain --untracked-files=no)" ] || die "본 worktree $main_wt 에 커밋하지 않은 변경이 있다: 대상 브랜치를 깨끗하게 둔 뒤 부른다"
 target_sha=$(mg rev-parse HEAD) || die "대상 브랜치를 읽을 수 없다"
 if ! tip=$(mg rev-parse -q --verify "refs/heads/$branch"); then
@@ -233,6 +285,14 @@ if [ "$status" = "병합 대기" ] && ! mg merge-base --is-ancestor "$tip" "$tar
     say "② 대상이 움직이지 않았다: 반영 단계를 건너뛴다"
   fi
 
+  # ③ 앞: 행 브랜치의 커밋은 Row: 트레일러를 달지 않는다(행은 ④의 병합 커밋이 끝내고, git log의 Row 조회가 그것을 찾는다).
+  #   commit-msg hook을 건너뛴 커밋(--no-verify)도 여기서 잡는다
+  rowed=""
+  for c in $(mg rev-list "$target_sha..$tip"); do
+    [ -z "$(mg log -1 --format='%(trailers:key=Row,valueonly)' "$c")" ] || rowed="$rowed ${c:0:12}"
+  done
+  [ -z "$rowed" ] || die "행 브랜치 커밋에 Row: 트레일러가 있다(${rowed# }): 행은 merge-row.sh의 병합 커밋이 끝낸다. 그 커밋 메시지에서 트레일러를 뺀 뒤 head를 다시 적는다"
+
   # ③ 브랜치 끝 도장
   if [ -n "$stamp_cmd" ]; then
     if ! out=$(stamp_ok "$tip" 2>&1); then
@@ -244,17 +304,167 @@ if [ "$status" = "병합 대기" ] && ! mg merge-base --is-ancestor "$tip" "$tar
     say "③ 설정 \"도장 확인\"이 없다: 브랜치 끝 판정을 건너뛴다(hook을 거치지 않은 끝을 잡지 못한다)"
   fi
 
-  # ④ 대상 병합: 판정한 끝을 들인다
+  # ④ 대상 병합: 판정한 끝을 --no-commit으로 들이고, 상태 기록을 같은 병합 커밋에 담는다
   [ "$(mg rev-parse HEAD)" = "$target_sha" ] || die "대상 브랜치가 그사이 움직였다: 다시 부른다"
+  # ① 뒤 ②·③이 길게 도는 동안 본 worktree가 바뀌었을 수 있다: 병합 직전에 다시 본다(그 변경이 병합 커밋에 섞이지 않게)
+  [ -z "$(mg status --porcelain --untracked-files=no)" ] || die "본 worktree $main_wt 에 ① 뒤 커밋하지 않은 변경이 생겼다: 병합하지 않았다(대상 그대로). 대상 브랜치를 깨끗하게 둔 뒤 다시 부른다"
+  red=$(st red)
+  if [ -n "$red" ] && ! mg merge-base --is-ancestor "$red" "$tip" 2>/dev/null; then
+    die "행 상태의 red 커밋 $red 이 브랜치 끝 ${tip:0:12} 의 조상이 아니다: red를 다시 확인해 적는다(rowstate.sh set $row red=<커밋>)"
+  fi
+  if [ -n "$record_cmd" ] && [ -z "$red" ]; then
+    say "경고: 행 상태에 red가 없다: 병합 커밋에 Accept-Red 트레일러가 붙지 않는다(red 커밋은 SKILL §3 4단계에서 rowstate.sh set $row red=<커밋>으로 적는다)"
+  fi
+  untracked0=$(mg ls-files --others --exclude-standard)
+  rec_pid=""; hook_pid=""; work=""
+  # same_merge: 본 worktree가 이 실행이 만든 병합 상태 그대로다(HEAD = 대상, MERGE_HEAD = 판정한 끝)
+  same_merge() { [ "$(mg rev-parse HEAD)" = "$target_sha" ] && [ "$(mg rev-parse -q --verify MERGE_HEAD)" = "$tip" ]; }
+  # undo4: 이 실행이 만든 병합 상태만 되돌린다(git merge --abort). 기록 명령이 쓴 계획 파일은 먼저 stage해 abort가 함께 되돌린다.
+  #   계획 파일 밖의 변경은 이 실행의 것인지 가를 수 없으므로 건드리지 않고 보고한다. HEAD나 MERGE_HEAD가 이 실행의 것이 아니면
+  #   아무것도 되돌리지 않고 1(수동 확인)
+  undo4() {
+    local h mh left
+    [ -z "$work" ] || rm -rf "$work"
+    work=""
+    h=$(mg rev-parse HEAD)
+    if [ "$h" != "$target_sha" ]; then
+      echo "merge-row: 대상 HEAD가 ${target_sha:0:12} 에서 ${h:0:12} 로 움직였다(이 실행이 만든 병합 상태가 아니다): 되돌리지 않았다" >&2
+      return 1
+    fi
+    mh=$(mg rev-parse -q --verify MERGE_HEAD) || return 0
+    if [ "$mh" != "$tip" ]; then
+      echo "merge-row: MERGE_HEAD가 판정한 끝 ${tip:0:12} 이 아니라 ${mh:0:12} 다: 되돌리지 않았다" >&2
+      return 1
+    fi
+    [ -z "$record_cmd" ] || mg add -u -- "${plan_in[@]}" >/dev/null 2>&1
+    if ! out=$(mg merge --abort 2>&1); then
+      echo "$out" >&2
+      echo "merge-row: git merge --abort가 실패했다" >&2
+      return 1
+    fi
+    left=$(mg status --porcelain --untracked-files=no)
+    [ -z "$left" ] || echo "merge-row: 되돌린 뒤 본 worktree에 남은 변경(이 실행 밖의 것일 수 있어 그대로 두었다):
+$left" >&2
+    return 0
+  }
+  manual4() { echo "merge-row: $*: 본 worktree $main_wt 를 확인한다(git status, git log -1, git merge --abort)" >&2; exit 2; }
+  fail4() {
+    echo "merge-row: $*" >&2
+    undo4 || manual4 "④ 대상 병합을 되돌리지 못했다"
+    echo "merge-row: 대상 병합을 되돌렸다(대상 그대로, 행은 병합 대기)" >&2
+    exit 4
+  }
+  on_sig4() {
+    trap '' INT TERM HUP
+    local p
+    for p in $rec_pid $hook_pid; do kill -TERM "$p" 2>/dev/null; wait "$p" 2>/dev/null; done
+    echo "merge-row: ④ 도중 신호를 받았다" >&2
+    undo4 || manual4 "④ 도중 신호를 받았고 대상 병합을 되돌리지 못했다"
+    echo "merge-row: 대상 병합을 되돌렸다" >&2
+    exit "$1"
+  }
+  trap 'on_sig4 130' INT; trap 'on_sig4 143' TERM; trap 'on_sig4 129' HUP
   # shellcheck disable=SC2086 # 설정 값은 옵션 여러 개일 수 있다
-  if ! out=$(mg merge $merge_opt -m "Merge: $row ($branch)" "$tip" 2>&1); then
-    if mg rev-parse -q --verify MERGE_HEAD >/dev/null; then mg merge --abort >/dev/null 2>&1; fi
+  if ! out=$(mg merge $merge_opt --no-commit "$tip" 2>&1); then
     echo "$out"
+    undo4 || manual4 "④ 대상 병합이 실패했고 되돌리지 못했다"
     die "④ 대상 병합이 실패했다: 대상을 그대로 두었다"
   fi
-  say "④ $target 에 병합: $(mg rev-parse --short HEAD)"
+  if ! mg rev-parse -q --verify MERGE_HEAD >/dev/null; then
+    # 설정 "병합"이 fast-forward를 허락했다(상태 기록이 있으면 --no-ff를 요구하므로 여기 오지 않는다): 병합 커밋도 트레일러도 없다
+    trap - INT TERM HUP
+    say "④ $target 을 fast-forward했다: $(mg rev-parse --short HEAD)(병합 커밋이 없어 Row 트레일러가 없다)"
+  else
+    # 병합 트리 스냅숏: 기록 뒤·커밋 전에 바뀐 경로를 이것과 대조한다
+    snap=$(mg write-tree) || fail4 "④ 병합 트리를 읽지 못했다"
+    mg diff --quiet "$snap" -- || fail4 "④ 병합 직후 작업 트리가 병합 트리와 다르다(병합 도중 누가 고쳤다)"
+    work=$(mktemp -d) || fail4 "④ 임시 디렉터리를 만들지 못했다"
+    : > "$work/trailers"
+    if [ -n "$record_cmd" ]; then
+      c="${record_cmd//<행>/$row}"; c="${c//<끝>/$tip}"; c="${c//<트레일러>/$work/trailers}"
+      out_dir="$(dirname "$state_dir")/runs/$row/$(date -u +%Y%m%dT%H%M%SZ)-merge-record"
+      say "④ 병합 트리에 상태를 기록한다: $c"
+      (cd "$main_wt" && exec "$here/ap-run.sh" --root "$main_wt" --out "$out_dir" "시간 한도" -- bash -c "$c") &
+      rec_pid=$!
+      wait "$rec_pid"; rc=$?; rec_pid=""
+      # 기록 명령이 쓴 계획 파일은 곧바로 stage한다: 커밋도 되돌림(undo4)도 이 경로만 다룬다
+      mg add -u -- "${plan_in[@]}" || fail4 "④ 기록한 계획 파일을 stage하지 못했다"
+      [ "$rc" -eq 0 ] || fail4 "④ 상태 기록이 exit $rc(출력 $out_dir)"
+      same_merge || fail4 "④ 상태 기록 도중 병합 상태(HEAD·MERGE_HEAD)가 바뀌었다: 기록 명령은 git 상태를 바꾸지 않고 계획 파일만 쓴다"
+      outside=$({ mg diff --name-only "$snap" -- . "${plan_out[@]}"; mg diff --cached --name-only "$snap" -- . "${plan_out[@]}"; } | sort -u)
+      [ -z "$outside" ] || fail4 "④ 상태 기록 뒤 계획 파일(설정 \"계획 파일\") 밖의 경로가 바뀌었다(기록 명령은 계획 파일만 쓴다. 이 실행 밖의 변경일 수 있어 그 경로는 그대로 둔다): $(echo $outside)"
+      fresh=$(mg ls-files --others --exclude-standard | grep -Fvx -f <(printf '%s\n' "$untracked0") || true)
+      [ -z "$fresh" ] || fail4 "④ 상태 기록 뒤 새 untracked 파일이 생겼다(커밋에 들어가지 않는다. 지우지 않고 둔다): $(echo $fresh)"
+      bad=$(grep -v '^[[:space:]]*$' "$work/trailers" | grep -Ev '^[A-Za-z][A-Za-z0-9-]*: .*[^[:space:]]' || true)
+      [ -z "$bad" ] || fail4 "④ 상태 기록이 남긴 트레일러 줄이 '키: 값' 형식이 아니다: $bad"
+      if grep -Eiq '^(Row|Accept-Red):' "$work/trailers"; then
+        fail4 "④ 상태 기록이 Row·Accept-Red 트레일러를 남겼다(merge-row.sh가 쓴다)"
+      fi
+      if [ -n "$stamp_cmd" ]; then
+        probe=$(mg commit-tree "$(mg write-tree)" -p "$target_sha" -p "$tip" -m "merge-row 기록 판정용") || fail4 "④ 판정용 커밋 객체를 만들지 못했다"
+        if ! out=$(stamp_ok "$probe" 2>&1); then
+          echo "$out"
+          fail4 "④ 상태 기록 뒤 병합 트리가 도장 확인을 통과하지 못한다(기록 명령이 검사가 보는 파일을 바꿨다)"
+        fi
+      fi
+    fi
+    {
+      printf 'Merge: %s (%s)\n\nRow: %s\n' "$row" "$branch" "$row"
+      [ -z "$red" ] || printf 'Accept-Red: %s\n' "$red"
+      grep -v '^[[:space:]]*$' "$work/trailers" || true
+    } > "$work/msg"
+    # 커밋 직전: 병합 상태 그대로, 커밋할 트리는 병합 트리와 계획 파일에서만 다르다(기록이 없으면 같다)
+    same_merge || fail4 "④ 커밋 직전 병합 상태(HEAD·MERGE_HEAD)가 이 실행의 것이 아니다"
+    idx=$(mg write-tree) || fail4 "④ 커밋할 트리를 읽지 못했다"
+    if [ -n "$record_cmd" ]; then
+      [ -z "$(mg diff --name-only "$snap" "$idx" -- . "${plan_out[@]}")" ] || fail4 "④ 커밋할 트리가 병합 트리와 계획 파일 밖에서 다르다"
+    else
+      [ "$idx" = "$snap" ] || fail4 "④ 커밋할 트리가 병합 트리와 다르다"
+    fi
+    # git commit은 병합을 끝낼 때 pre-merge-commit을 부르지 않는다(git merge만 부른다): 병합 관문이 빠지지 않게 직접 부른다.
+    #   신호로 멈출 수 있게 뒤에 띄우고 wait한다
+    (cd "$main_wt" && exec git hook run --ignore-missing pre-merge-commit) &
+    hook_pid=$!
+    wait "$hook_pid"; rc=$?; hook_pid=""
+    [ "$rc" -eq 0 ] || fail4 "④ pre-merge-commit hook이 병합을 거부했다(exit $rc, 위 출력)"
+    # 커밋 구간: 신호는 표시만 하고 커밋이 끝난 뒤 판정한다. 커밋이 됐으면 되감지 않는다(다시 부르면 ⑤부터).
+    #   신호 처리를 무시(SIG_IGN)로 두지 않으므로 git과 hook은 전경 신호(Ctrl-C)를 그대로 받는다
+    sig=""
+    trap 'sig=130' INT; trap 'sig=143' TERM; trap 'sig=129' HUP
+    mg commit -q -F "$work/msg" > "$work/commit.out" 2>&1
+    crc=$?
+    trap - INT TERM HUP
+    if [ "$(mg rev-parse -q --verify HEAD^1)" = "$target_sha" ] && [ "$(mg rev-parse -q --verify HEAD^2)" = "$tip" ]; then
+      [ "$crc" -eq 0 ] || { cat "$work/commit.out"; say "경고: git commit이 exit $crc 였지만 병합 커밋은 만들어졌다(post-commit hook 등)"; }
+      rm -rf "$work"; work=""
+      if [ -n "$sig" ]; then
+        echo "merge-row: ④ 병합 커밋 $(mg rev-parse --short HEAD) 을 만드는 동안 신호를 받았다: 병합은 그대로 둔다(다시 부르면 ⑤부터)" >&2
+        exit "$sig"
+      fi
+    else
+      cat "$work/commit.out"
+      if [ -n "$sig" ]; then
+        echo "merge-row: ④ 병합 커밋 도중 신호를 받았다" >&2
+        undo4 || manual4 "④ 병합 커밋 도중 신호를 받았고 대상 병합을 되돌리지 못했다"
+        echo "merge-row: 대상 병합을 되돌렸다" >&2
+        exit "$sig"
+      fi
+      [ "$crc" -ne 0 ] || manual4 "④ git commit이 통과했는데 HEAD가 이 행의 병합 커밋이 아니다"
+      trap 'on_sig4 130' INT; trap 'on_sig4 143' TERM; trap 'on_sig4 129' HUP
+      fail4 "④ 병합 커밋이 거부됐다(위 hook 출력)"
+    fi
+    [ -z "$record_cmd" ] || recorded=1
+    say "④ $target 에 병합: $(mg rev-parse --short HEAD)"
+  fi
 elif [ "$status" = "병합 대기" ]; then
   say "브랜치 끝 ${tip:0:12} 은 이미 $target 에 들어 있다: ⑤부터"
+  if [ -n "$record_cmd" ]; then
+    # 지난 실행이 ④ 병합 커밋까지 만들고 멈췄으면 그 커밋이 기록을 담았다(끝을 부모로 둔 병합 커밋의 Row 트레일러)
+    for c in $(mg rev-list --merges --ancestry-path "$tip..HEAD"); do
+      if [ "$(mg log -1 --format='%(trailers:key=Row,valueonly)' "$c" | head -n 1)" = "$row" ]; then recorded=1; break; fi
+    done
+    [ "$recorded" -eq 1 ] || say "경고: 이 끝은 merge-row.sh의 병합 커밋 없이 들어갔다(Row: $row 트레일러가 없다): 상태 기록을 쓰지 못했다. 계획 파일은 메인이 대상 브랜치에서 고친다"
+  fi
   if [ -n "$stamp_cmd" ] && ! out=$(stamp_ok "$tip" 2>&1); then
     echo "$out"
     say "경고: 이미 $target 에 들어간 끝 ${tip:0:12} 이 도장 확인을 통과하지 못한다(hook을 거치지 않은 fast-forward 등으로 대상이 움직였다). 대상 브랜치의 검사를 확인한다"
@@ -284,5 +494,9 @@ if ! out=$(mg branch -d "$branch" 2>&1); then
   die "병합 안 됨: 원인 확인(git branch -d $branch 실패)"
 fi
 say "완료: $row → $target $merged(브랜치 $branch 삭제)"
-echo "계획 파일: 대상 브랜치에서 행 $row 를 완료로 적는다(병합 $merged)"
+if [ "$recorded" -eq 1 ]; then
+  echo "계획 파일: 병합 커밋 $merged 가 행 $row 의 상태 기록을 담았다(따로 기록 커밋을 하지 않는다)"
+else
+  echo "계획 파일: 대상 브랜치에서 행 $row 를 완료로 적는다(병합 $merged)"
+fi
 exit 0

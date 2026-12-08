@@ -25,6 +25,7 @@ spec() {
     worktree path   "dispatch.sh"              "행 worktree 절대 경로" \
     base     sha    "dispatch.sh"              "행을 시작한 기준 커밋" \
     head     sha    "메인(병합 대기로 올릴 때)" "그때 브랜치 끝 커밋" \
+    red      sha    "메인(인수 --expect-red 확인 뒤)" "인수가 실패함을 보인 red 커밋. merge-row.sh가 병합 커밋의 Accept-Red 트레일러로 쓴다" \
     executor str    "dispatch.sh"              "실행자 이름" \
     pid      int    "dispatch.sh"              "도는 동안의 pid(점유를 잡을 때 dispatch.sh, 띄운 뒤 ap-run.sh. 끝나면 지운다. Claude 서브에이전트는 없음)" \
     pid_start str   "dispatch.sh"              "pid의 시작 시각(LC_ALL=C ps -o lstart=). abort-row.sh가 pid 재사용을 가린다. pid와 함께 쓰고 지운다" \

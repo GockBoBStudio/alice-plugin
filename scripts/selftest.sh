@@ -6,7 +6,7 @@ set -u
 # (dispatch.sh가 넣는 것)이 "메인" 쪽 시험에 섞이지 않게 지우고 시작한다.
 unset GIT_CONFIG_PARAMETERS AUTOPILOT_GIT_COMMON_DIR AUTOPILOT_EXECUTOR AUTOPILOT_ROW
 here=$(cd "$(dirname "$0")" && pwd)
-NAMES=(ap-config changeset rowstate status start brief brief-cautions brief-sources brief-check ap-run executor-hooks dispatch claude-hook merge abort)
+NAMES=(ap-config changeset rowstate status start brief brief-cautions brief-sources brief-check ap-run executor-hooks dispatch claude-hook merge merge-record abort)
 fails=0
 sandbox=""
 cleanup() { [ -n "$sandbox" ] && rm -rf "$sandbox"; }
@@ -75,6 +75,12 @@ t_ap-config() {
   expect "브랜치에 {행} 없음" 2 "키 브랜치" "$cfg" --root "$sandbox" --check
   mk -e 's/`끔`/`어쩌면`/'
   expect "병렬 값 오류" 2 "키 병렬" "$cfg" --root "$sandbox" --check
+  # 상태 기록: <행> 자리가 있어야 한다(없으면 무엇을 기록할지 모른다)
+  good_md | awk -v v='./rec <행> <트레일러>' '{ print } /^- .병렬./ { printf "- %c상태 기록%c: %c%s%c\n", 96, 96, 96, v, 96 }' > "$sandbox/CLAUDE.md"
+  expect "상태 기록 읽기" 0 "./rec <행> <트레일러>" "$cfg" --root "$sandbox" --optional "상태 기록"
+  expect "상태 기록이 있는 정상 --check" 0 "" "$cfg" --root "$sandbox" --check
+  good_md | awk -v v='./rec' '{ print } /^- .병렬./ { printf "- %c상태 기록%c: %c%s%c\n", 96, 96, 96, v, 96 }' > "$sandbox/CLAUDE.md"
+  expect "상태 기록에 <행> 없음 → exit 2" 2 "키 상태 기록: SETUP.md 형식" "$cfg" --root "$sandbox" --optional "상태 기록"
   mk -e 's/^- `병합`/- `병함`/'
   expect "모르는 키(오타)" 2 "키 병함: SETUP.md에 없는 키" "$cfg" --root "$sandbox" --check
   mk -e 's/^- `병합`: `--no-ff`/- `검사`: `make`/'
@@ -969,10 +975,12 @@ t=$(git write-tree) || exit 1
 [ -f "$(git rev-parse --path-format=absolute --git-common-dir)/stamps/$t" ] || { echo "hook: 도장 없는 트리"; exit 1; }
 SH
   cp "$hk/pre-commit" "$hk/pre-merge-commit"
-  cat > "$hk/post-merge" <<'SH'
+  # post-commit: 병합 커밋(④는 --no-commit 뒤 git commit) 직후 행 브랜치에 늦은 커밋을 만든다. 늦은 커밋 자신은 병합이 아니라 다시 돌지 않는다
+  cat > "$hk/post-commit" <<'SH'
 #!/bin/bash
 m="$(git rev-parse --path-format=absolute --git-common-dir)/late-commit"
 [ -f "$m" ] || exit 0
+git rev-parse -q --verify HEAD^2 >/dev/null || exit 0
 env -u GIT_DIR -u GIT_INDEX_FILE -u GIT_WORK_TREE git -C "$(cat "$m")" commit -q --allow-empty --no-verify -m "병합 뒤 늦은 커밋"
 SH
   chmod +x "$d/check.sh" "$d/stamp-ok.sh" "$d/intent-diff.sh" "$hk"/*
@@ -1205,6 +1213,306 @@ t_merge() {
 - `병합`/'
   mr_row "$d" "$sd" R25 || { echo "FAIL R25 준비"; fails=$((fails+1)); return; }
   expect "의도 diff 명령이 실패하면 exit 2" 2 "\"의도 diff\" 명령이 실패했다" "$mr" --root "$d" --state-dir "$sd" R25
+}
+
+# 상태 기록(02-8) 모래상자: 도장 키가 docs/plans/를 뺀 트리라 계획 파일만 바꾼 병합 트리도 같은 도장을 쓴다(NatCrit verify-scope와 같은 꼴).
+#   record.sh <행> <트레일러>: 계획 파일에서 그 행 줄과 들여 쓴 하위 줄을 지우고 "결정:" 하위 줄을 Decision 트레일러로 쓴다.
+#   병합 트리의 표지 파일로 실패를 흉내 낸다: RECFAIL(기록 실패), RECCODE(검사가 보는 파일을 바꿈), RECBADTR(형식이 틀린 트레일러),
+#   RECROW(Row 트레일러를 씀), RECSLOW(느린 기록). commit-msg hook은 "Decision: 거부"를 거부하고, hook 호출을 hook-calls에 남긴다.
+mrr_box() {
+  local d="$1" hk="$1-hooks"
+  rm -rf "$d" "$hk" "$2"; mkdir -p "$d/docs/plans" "$hk"
+  cat > "$d/CLAUDE.md" <<'MD'
+# 시험
+
+## autopilot
+- `계획 파일`: `docs/plans/plan_*.md`
+- `검사`: `./check.sh`
+- `브랜치`: `srd-{행}`
+- `병합`: `--no-ff`
+- `도장 확인`: `./stamp-ok.sh <커밋> <대상>`
+- `상태 기록`: `./record.sh <행> <트레일러> <끝>`
+- `보호 원칙`: `규칙`
+- `시간 한도`: `20`
+MD
+  cat > "$d/key.sh" <<'SH'
+#!/bin/bash
+# key.sh worktree|index|commit <rev>: docs/plans/를 뺀 트리 해시
+idx=$(mktemp)
+case "$1" in
+  worktree) cp "$(git rev-parse --path-format=absolute --git-path index)" "$idx"; GIT_INDEX_FILE="$idx" git add -A ;;
+  index) cp "$(git rev-parse --path-format=absolute --git-path index)" "$idx" ;;
+  commit) GIT_INDEX_FILE="$idx" git read-tree "$2^{tree}" ;;
+esac
+GIT_INDEX_FILE="$idx" git rm -r -q -f --cached --ignore-unmatch docs/plans >/dev/null
+GIT_INDEX_FILE="$idx" git write-tree; rm -f "$idx"
+SH
+  cat > "$d/check.sh" <<'SH'
+#!/bin/bash
+c=$(git rev-parse --path-format=absolute --git-common-dir)
+echo run >> "$c/check-runs"
+t=$(./key.sh worktree) || exit 1
+mkdir -p "$c/stamps" && echo "${1:-unit}" > "$c/stamps/$t"
+SH
+  cat > "$d/stamp-ok.sh" <<'SH'
+#!/bin/bash
+t=$(./key.sh commit "$1") || exit 2
+# DIRTYMAIN: 판정하는 동안(③) 누가 본 worktree의 추적 파일을 고친다
+! git cat-file -e "$1:DIRTYMAIN" 2>/dev/null || echo dirty >> a.txt
+[ -f "$(git rev-parse --path-format=absolute --git-common-dir)/stamps/$t" ] || { echo "도장 없음: $1"; exit 1; }
+SH
+  cat > "$d/record.sh" <<'SH'
+#!/bin/bash
+row="$1" tr="$2" tip="$3" p=docs/plans/plan_x.md
+[ -n "$tip" ] && git rev-parse -q --verify "$tip^{commit}" >/dev/null || { echo "끝 자리가 커밋이 아니다: '$tip'"; exit 2; }
+[ ! -e RECSLOW ] || sleep 8
+[ ! -e RECFAIL ] || { echo "인수 실패: $row"; exit 1; }
+[ ! -e RECCODE ] || echo changed >> a.txt
+[ ! -e RECBADTR ] || echo "형식 아님" >> "$tr"
+[ ! -e RECROW ] || echo "Row: X" >> "$tr"
+[ ! -e RECFAILUSER ] || { echo user >> a.txt; echo "인수 실패(그사이 누가 a.txt를 고쳤다)"; exit 1; }
+[ ! -e RECUNTR ] || echo junk > rec.out
+[ ! -e RECABORT ] || { git merge --abort; exit 0; }
+[ ! -e RECCOMMIT ] || { git commit -q --no-verify -m "기록 명령이 몰래 커밋"; exit 0; }
+grep -q "^- \[ \] $row " "$p" || { echo "계획 파일에 $row 줄이 없다"; exit 1; }
+awk -v id="$row" -v tr="$tr" '
+  index($0, "- [ ] " id " ") == 1 { skip = 1; next }
+  skip && /^[ \t]+[^ \t]/ { if (match($0, /- 결정: /)) print "Decision: " substr($0, RSTART + RLENGTH) >> tr; next }
+  { skip = 0; print }
+' "$p" > "$p.new" && mv "$p.new" "$p"
+SH
+  for h in pre-commit pre-merge-commit; do
+    cat > "$hk/$h" <<SH
+#!/bin/bash
+echo $h >> "\$(git rev-parse --path-format=absolute --git-common-dir)/hook-calls"
+[ "$h" != pre-merge-commit ] || [ ! -f "\$(git rev-parse --path-format=absolute --git-common-dir)/refuse-pmc" ] || { echo "hook: pre-merge-commit 거부"; exit 1; }
+t=\$(./key.sh index) || exit 1
+[ "\$t" = "\$(./key.sh commit HEAD)" ] && exit 0
+[ -f "\$(git rev-parse --path-format=absolute --git-common-dir)/stamps/\$t" ] || { echo "hook: 도장 없는 트리"; exit 1; }
+SH
+  done
+  cat > "$hk/commit-msg" <<'SH'
+#!/bin/bash
+echo commit-msg >> "$(git rev-parse --path-format=absolute --git-common-dir)/hook-calls"
+[ ! -f "$(git rev-parse --path-format=absolute --git-common-dir)/slow-commit" ] || sleep 5
+if grep -q '^Decision: 거부' "$1"; then echo "hook: 거부할 Decision"; exit 1; fi
+SH
+  chmod +x "$d"/*.sh "$hk"/*
+  printf '.autopilot/\n' > "$d/.gitignore"
+  echo base > "$d/a.txt"
+  {
+    echo "## 행"
+    for r in R1 R2 R3 R4 R5 R6 R7 R8 R9 R10 R11 R12 R13 R14 R15 R16 R17 R18 R19 R20 R21 R22; do echo "- [ ] $r 목표 $r — 인수: true — 의존: 없음"; done
+  } > "$d/docs/plans/plan_x.md"
+  sed -i.bak -e 's/^- \[ \] R1 목표 R1 .*/&\
+  - 왜: 시험\
+  - 결정: 고른 것 A \/ 근거 B \/ 되돌리는 법 C/' -e 's/^- \[ \] R6 목표 R6 .*/&\
+  - 결정: 거부/' "$d/docs/plans/plan_x.md" && rm -f "$d/docs/plans/plan_x.md.bak"
+  git init -q -b main "$d" && git -C "$d" add -A && git -C "$d" commit -q -m base && git -C "$d" config core.hooksPath "$hk"
+}
+
+# plan_has <본> <행>: main의 계획 파일에 그 행 줄이 있으면 exit 0
+plan_has() { git -C "$1" show main:docs/plans/plan_x.md | grep -q "^- \[ \] $2 "; }
+
+t_merge-record() {
+  local d="$sandbox/mrr" sd="$sandbox/mrrst/rows" mr="$here/merge-row.sh" before tip rc mp red out
+  export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+  mrr_box "$d" "$sandbox/mrrst" || { echo "FAIL 모래상자 저장소를 못 만듦"; fails=$((fails+1)); return; }
+  local rsh="$here/rowstate.sh --state-dir $sd" calls="$d/.git/hook-calls"
+
+  # 상태 기록이 있으면 병합 커밋 하나가 계획 파일의 행 줄 삭제와 트레일러를 담는다(기록 커밋 없음).
+  #   본 worktree에 원래 있던 untracked(대소문자가 섞인 이름)는 기록이 만든 것으로 보지 않는다
+  mr_row "$d" "$sd" R1 || { echo "FAIL R1 준비"; fails=$((fails+1)); return; }
+  echo keep > "$d/Zed.txt"; echo keep > "$d/alpha.txt"; echo keep > "$d/Beta.txt"
+  red=$(git -C "$d" rev-parse srd-R1); $rsh set R1 red="$red"
+  before=$(git -C "$d" rev-parse main); tip=$(git -C "$d" rev-parse srd-R1); rm -f "$calls"
+  expect "상태 기록과 함께 병합" 0 "따로 기록 커밋을 하지 않는다" "$mr" --root "$d" --state-dir "$sd" R1
+  expect "대상에 새 first-parent 커밋은 병합 커밋 하나" 0 "1" git -C "$d" rev-list --first-parent --count "$before..main"
+  expect "병합 커밋의 둘째 부모가 판정한 끝" 0 "$tip" git -C "$d" rev-parse main^2
+  if [ "$(git -C "$d" log -1 --format='%(trailers:key=Row,valueonly)' main | head -n 1)" = R1 ]; then echo "ok   Row 트레일러 = 행 ID"; else echo "FAIL Row 트레일러: $(git -C "$d" log -1 --format=%B main)"; fails=$((fails+1)); fi
+  if [ "$(git -C "$d" log -1 --format='%(trailers:key=Accept-Red,valueonly)' main | head -n 1)" = "$red" ]; then echo "ok   Accept-Red 트레일러 = 행 상태 red"; else echo "FAIL Accept-Red 트레일러: $(git -C "$d" log -1 --format=%B main)"; fails=$((fails+1)); fi
+  expect "결정 하위 줄이 Decision 트레일러로" 0 "고른 것 A / 근거 B / 되돌리는 법 C" git -C "$d" log -1 --format='%(trailers:key=Decision,valueonly)' main
+  if plan_has "$d" R1; then echo "FAIL 병합 커밋 트리에 R1 줄이 남았다"; fails=$((fails+1)); else echo "ok   병합 커밋 트리에서 R1 줄이 지워졌다"; fi
+  if git -C "$d" show main:docs/plans/plan_x.md | grep -q '왜: 시험'; then echo "FAIL R1의 하위 줄이 남았다"; fails=$((fails+1)); else echo "ok   R1의 하위 줄도 지워졌다"; fi
+  if plan_has "$d" R2; then echo "ok   다른 행 줄은 그대로"; else echo "FAIL R2 줄이 사라졌다"; fails=$((fails+1)); fi
+  expect "기록 커밋이 없다(최근 3개에 '기록' 0)" 1 "0" sh -c "git -C '$d' log --oneline -3 main | grep -c '기록'"
+  expect "병합 커밋은 pre-merge-commit·pre-commit·commit-msg hook을 거쳤다" 0 "commit-msg" sh -c "grep -x pre-merge-commit '$calls' >/dev/null && grep -x pre-commit '$calls' >/dev/null && cat '$calls'"
+  expect "본 worktree 깨끗" 0 "" sh -c "test -z \"\$(git -C '$d' status --porcelain --untracked-files=no)\""
+  expect "행 상태 완료" 0 "완료" $rsh get R1 status
+  expect "원래 있던 untracked는 그대로" 0 "keep" cat "$d/Zed.txt"
+  rm -f "$d/Zed.txt" "$d/alpha.txt" "$d/Beta.txt"
+
+  # 대상이 움직인 행도 반영 뒤 같은 병합 커밋에 기록한다(반영 검사 도장 = 기록한 병합 트리 도장)
+  mr_row "$d" "$sd" R2 || { echo "FAIL R2 준비"; fails=$((fails+1)); return; }
+  mr_main "$d" m2.txt "main 변경"
+  expect "대상이 움직인 행도 기록과 함께 병합(red가 없으면 경고)" 0 "행 상태에 red가 없다" "$mr" --root "$d" --state-dir "$sd" R2
+  if plan_has "$d" R2; then echo "FAIL R2 줄이 남았다"; fails=$((fails+1)); else echo "ok   R2 줄이 지워졌다"; fi
+  expect "red가 없으면 Accept-Red 트레일러도 없다" 0 "" sh -c "test -z \"\$(git -C '$d' log -1 --format='%(trailers:key=Accept-Red,valueonly)' main)\""
+
+  # 기록 실패: 대상·계획 파일·본 worktree 그대로, 행은 병합 대기
+  for c in RECFAIL:"exit 1" RECCODE:"계획 파일(설정 \"계획 파일\") 밖의 경로가 바뀌었다" RECBADTR:"'키: 값' 형식이 아니다" RECROW:"Row·Accept-Red 트레일러를 남겼다"; do
+    local mark="${c%%:*}" frag="${c#*:}" r
+    case "$mark" in RECFAIL) r=R3 ;; RECCODE) r=R4 ;; RECBADTR) r=R5 ;; RECROW) r=R7 ;; esac
+    mr_row "$d" "$sd" "$r" "--with=$mark" || { echo "FAIL $r 준비"; fails=$((fails+1)); return; }
+    before=$(git -C "$d" rev-parse main)
+    expect "$mark → exit 4" 4 "$frag" "$mr" --root "$d" --state-dir "$sd" "$r"
+    expect "$mark 뒤 대상 그대로" 0 "$before" git -C "$d" rev-parse main
+    if [ "$mark" = RECCODE ]; then
+      # 계획 파일 밖의 변경은 누구의 것인지 가를 수 없으므로 지우지 않고 남긴다(병합과 계획 파일만 되돌린다)
+      expect "RECCODE 뒤 계획 파일 밖 변경(a.txt)은 남는다" 0 " M a.txt" git -C "$d" status --porcelain --untracked-files=no
+      git -C "$d" checkout -q -- a.txt
+    fi
+    expect "$mark 뒤 본 worktree 깨끗(기록한 계획 파일도 되돌림)" 0 "" sh -c "test -z \"\$(git -C '$d' status --porcelain --untracked-files=no)\""
+    expect "$mark 뒤 병합 진행 중이 아니다" 1 "" git -C "$d" rev-parse -q --verify MERGE_HEAD
+    expect "$mark 뒤 상태는 병합 대기" 0 "병합 대기" $rsh get "$r" status
+  done
+  expect "기록 실패 출력 경로(ap-run 기록)" 0 "인수 실패: R3" sh -c "cat '$sandbox/mrrst/runs/R3/'*-merge-record/output"
+
+  # 병합 커밋을 hook(commit-msg)이 거부하면 되돌린다
+  mr_row "$d" "$sd" R6 || { echo "FAIL R6 준비"; fails=$((fails+1)); return; }
+  before=$(git -C "$d" rev-parse main)
+  expect "hook이 병합 커밋을 거부 → exit 4" 4 "hook: 거부할 Decision" "$mr" --root "$d" --state-dir "$sd" R6
+  expect "hook 거부 뒤 대상 그대로" 0 "$before" git -C "$d" rev-parse main
+  expect "hook 거부 뒤 본 worktree 깨끗" 0 "" sh -c "test -z \"\$(git -C '$d' status --porcelain --untracked-files=no)\""
+
+  # red가 행 브랜치에 없으면 병합하지 않는다
+  mr_row "$d" "$sd" R8 || { echo "FAIL R8 준비"; fails=$((fails+1)); return; }
+  red=$(git -C "$d" commit-tree "$(git -C "$d" rev-parse 'main^{tree}')" -m "어디에도 없는 red")
+  $rsh set R8 red="$red"; before=$(git -C "$d" rev-parse main)
+  expect "red가 끝의 조상이 아니면 exit 2" 2 "조상이 아니다" "$mr" --root "$d" --state-dir "$sd" R8
+  expect "red 거부 뒤 대상 그대로" 0 "$before" git -C "$d" rev-parse main
+  $rsh unset R8 red
+
+  # ④ 도중 멈춘 지난 실행: 본 worktree에 남은 이 행의 MERGE_HEAD와 stage 안 한 기록을 되돌리고 다시 병합한다
+  git -C "$d" merge -q --no-ff --no-commit srd-R8 >/dev/null 2>&1
+  sed -i.bak -e '/^- \[ \] R8 /d' "$d/docs/plans/plan_x.md" && rm -f "$d/docs/plans/plan_x.md.bak"
+  expect "남은 대상 병합을 되돌리고 병합" 0 "지난 실행이 본 worktree에 남긴 대상 병합" "$mr" --root "$d" --state-dir "$sd" R8
+  if plan_has "$d" R8; then echo "FAIL R8 줄이 남았다"; fails=$((fails+1)); else echo "ok   R8 줄이 지워졌다(다시 한 기록)"; fi
+  # 이 행 브랜치가 아닌 MERGE_HEAD는 건드리지 않고 거부한다
+  mr_row "$d" "$sd" R9 || { echo "FAIL R9 준비"; fails=$((fails+1)); return; }
+  mr_row "$d" "$sd" R10 || { echo "FAIL R10 준비"; fails=$((fails+1)); return; }
+  git -C "$d" merge -q --no-ff --no-commit srd-R10 >/dev/null 2>&1
+  expect "다른 행의 MERGE_HEAD → exit 2" 2 "이 행 브랜치가 아닌 병합" "$mr" --root "$d" --state-dir "$sd" R9
+  expect "다른 행의 MERGE_HEAD는 그대로" 0 "" git -C "$d" rev-parse -q --verify MERGE_HEAD
+  git -C "$d" merge --abort
+
+  # 기록 도중 신호(TERM): 대상 병합을 되돌리고 143
+  mr_row "$d" "$sd" R11 --with=RECSLOW || { echo "FAIL R11 준비"; fails=$((fails+1)); return; }
+  before=$(git -C "$d" rev-parse main)
+  "$mr" --root "$d" --state-dir "$sd" R11 > "$sandbox/mrr-R11.log" 2>&1 &
+  mp=$!
+  for i in 1 2 3 4 5 6 7 8 9 10; do ls -d "$sandbox/mrrst/runs/R11/"*-merge-record >/dev/null 2>&1 && break; sleep 1; done
+  sleep 2
+  kill -TERM "$mp" 2>/dev/null; wait "$mp"; rc=$?
+  if [ "$rc" -eq 143 ]; then echo "ok   기록 도중 TERM → exit 143"; else echo "FAIL 기록 도중 TERM: exit $rc (기대 143): $(cat "$sandbox/mrr-R11.log")"; fails=$((fails+1)); fi
+  expect "신호 뒤 대상 그대로(R11)" 0 "$before" git -C "$d" rev-parse main
+  expect "신호 뒤 본 worktree 깨끗(R11)" 0 "" sh -c "test -z \"\$(git -C '$d' status --porcelain --untracked-files=no)\" && ! git -C '$d' rev-parse -q --verify MERGE_HEAD"
+
+  # ②·③ 도중 본 worktree가 바뀌면 ④ 병합 직전에 멈춘다(그 변경을 병합 커밋에 섞거나 지우지 않는다)
+  mr_row "$d" "$sd" R13 --with=DIRTYMAIN || { echo "FAIL R13 준비"; fails=$((fails+1)); return; }
+  before=$(git -C "$d" rev-parse main)
+  expect "③ 뒤 본 worktree가 바뀌면 병합하지 않는다 → exit 2" 2 "① 뒤 커밋하지 않은 변경이 생겼다" "$mr" --root "$d" --state-dir "$sd" R13
+  expect "변경 재확인 뒤 대상 그대로" 0 "$before" git -C "$d" rev-parse main
+  expect "변경 재확인 뒤 그 변경은 그대로" 0 "dirty" sh -c "tail -n 1 '$d/a.txt'"
+  expect "변경 재확인 뒤 병합 진행 중이 아니다" 1 "" git -C "$d" rev-parse -q --verify MERGE_HEAD
+  git -C "$d" checkout -q -- a.txt
+
+  # 기록 도중 누가 고친 계획 파일 밖의 파일은 기록 실패의 되돌림이 지우지 않는다(reset --hard가 아니라 merge --abort)
+  mr_row "$d" "$sd" R14 --with=RECFAILUSER || { echo "FAIL R14 준비"; fails=$((fails+1)); return; }
+  before=$(git -C "$d" rev-parse main)
+  expect "기록 실패 → exit 4(R14)" 4 "남은 변경" "$mr" --root "$d" --state-dir "$sd" R14
+  expect "기록 실패 뒤 그사이 고친 a.txt는 그대로" 0 "user" sh -c "tail -n 1 '$d/a.txt'"
+  expect "기록 실패 뒤 대상 그대로(R14)" 0 "$before" git -C "$d" rev-parse main
+  expect "기록 실패 뒤 병합 진행 중이 아니다(R14)" 1 "" git -C "$d" rev-parse -q --verify MERGE_HEAD
+  if grep -q "^- \\[ \\] R14 " "$d/docs/plans/plan_x.md"; then echo "ok   기록 실패 뒤 작업 트리의 계획 파일 그대로(R14)"; else echo "FAIL 기록 실패 뒤 작업 트리에서 R14 줄이 사라졌다"; fails=$((fails+1)); fi
+  git -C "$d" checkout -q -- a.txt
+
+  # 기록이 untracked를 만들면 병합하지 않는다(커밋에 들어가지 않는 기록)
+  mr_row "$d" "$sd" R15 --with=RECUNTR || { echo "FAIL R15 준비"; fails=$((fails+1)); return; }
+  before=$(git -C "$d" rev-parse main)
+  expect "기록이 만든 untracked → exit 4" 4 "새 untracked 파일이 생겼다(커밋에 들어가지 않는다. 지우지 않고 둔다): rec.out" "$mr" --root "$d" --state-dir "$sd" R15
+  expect "untracked 거부 뒤 대상 그대로" 0 "$before" git -C "$d" rev-parse main
+  rm -f "$d/rec.out"
+
+  # 기록 명령이 병합 상태를 바꾸면(merge --abort) 커밋하지 않는다
+  mr_row "$d" "$sd" R16 --with=RECABORT || { echo "FAIL R16 준비"; fails=$((fails+1)); return; }
+  before=$(git -C "$d" rev-parse main)
+  expect "기록 명령이 병합을 abort → exit 4" 4 "병합 상태(HEAD·MERGE_HEAD)가 바뀌었다" "$mr" --root "$d" --state-dir "$sd" R16
+  expect "abort 거부 뒤 대상 그대로(일반 커밋이 생기지 않았다)" 0 "$before" git -C "$d" rev-parse main
+  # 기록 명령이 커밋해 HEAD가 움직이면 되감지 않고 수동 확인(exit 2)
+  mr_row "$d" "$sd" R17 --with=RECCOMMIT || { echo "FAIL R17 준비"; fails=$((fails+1)); return; }
+  before=$(git -C "$d" rev-parse main)
+  expect "기록 명령이 커밋 → exit 2(수동 확인)" 2 "이 실행이 만든 병합 상태가 아니다" "$mr" --root "$d" --state-dir "$sd" R17
+  expect "HEAD가 움직였으면 되감지 않는다" 0 "기록 명령이 몰래 커밋" git -C "$d" log -1 --format=%s main
+  git -C "$d" reset -q --hard "$before"
+
+  # 병합 커밋을 만드는 동안 받은 신호(TERM)는 커밋이 끝난 뒤 판정한다: 만들어진 병합 커밋은 되감지 않는다
+  mr_row "$d" "$sd" R18 || { echo "FAIL R18 준비"; fails=$((fails+1)); return; }
+  tip=$(git -C "$d" rev-parse srd-R18); rm -f "$calls"; touch "$d/.git/slow-commit"
+  "$mr" --root "$d" --state-dir "$sd" R18 > "$sandbox/mrr-R18.log" 2>&1 &
+  mp=$!
+  for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do grep -qx commit-msg "$calls" 2>/dev/null && break; sleep 0.5; done
+  kill -TERM "$mp" 2>/dev/null; wait "$mp"; rc=$?
+  rm -f "$d/.git/slow-commit"
+  if [ "$rc" -eq 143 ]; then echo "ok   커밋 도중 TERM → exit 143"; else echo "FAIL 커밋 도중 TERM: exit $rc (기대 143): $(cat "$sandbox/mrr-R18.log")"; fails=$((fails+1)); fi
+  expect "커밋 도중 신호에도 병합 커밋은 그대로" 0 "$tip" git -C "$d" rev-parse main^2
+  expect "커밋 도중 신호 출력" 0 "병합은 그대로 둔다" cat "$sandbox/mrr-R18.log"
+  expect "다시 부르면 ⑤부터 끝낸다" 0 "⑤부터" "$mr" --root "$d" --state-dir "$sd" R18
+  expect "R18 완료" 0 "완료" $rsh get R18 status
+
+  # pre-merge-commit hook: git commit은 병합을 끝낼 때 부르지 않으므로 merge-row가 부른다. 거부하면 병합하지 않는다
+  mr_row "$d" "$sd" R19 || { echo "FAIL R19 준비"; fails=$((fails+1)); return; }
+  before=$(git -C "$d" rev-parse main); touch "$d/.git/refuse-pmc"
+  expect "pre-merge-commit 거부 → exit 4" 4 "pre-merge-commit hook이 병합을 거부했다" "$mr" --root "$d" --state-dir "$sd" R19
+  rm -f "$d/.git/refuse-pmc"
+  expect "pre-merge-commit 거부 뒤 대상 그대로" 0 "$before" git -C "$d" rev-parse main
+  expect "pre-merge-commit 거부 뒤 본 worktree 깨끗" 0 "" sh -c "test -z \"\$(git -C '$d' status --porcelain --untracked-files=no)\" && ! git -C '$d' rev-parse -q --verify MERGE_HEAD"
+  # git hook run이 없는 git이면 시작할 때 거부한다(병합 관문을 건너뛰지 않는다)
+  mkdir -p "$sandbox/nohook-git"
+  { echo '#!/bin/bash'; echo 'for a in "$@"; do [ "$a" != hook ] || { echo "git: hook is not a git command." >&2; exit 1; }; done'; echo "exec $(command -v git) \"\$@\""; } > "$sandbox/nohook-git/git"
+  chmod +x "$sandbox/nohook-git/git"
+  expect "git hook run 없음 → exit 2" 2 "git hook run --ignore-missing'을 지원하지 않는다" env PATH="$sandbox/nohook-git:$PATH" "$mr" --root "$d" --state-dir "$sd" R19
+  expect "git hook run 없음 뒤 대상 그대로" 0 "$before" git -C "$d" rev-parse main
+
+  # 행 브랜치 커밋의 Row 트레일러(--no-verify로 단 것)는 병합 전에 거부한다
+  mr_row "$d" "$sd" R20 || { echo "FAIL R20 준비"; fails=$((fails+1)); return; }
+  git -C "$d-R20" commit -q --no-verify --allow-empty -m "R20 완료라고 적은 커밋
+
+Row: R20"
+  $rsh set R20 head="$(git -C "$d-R20" rev-parse HEAD)"
+  before=$(git -C "$d" rev-parse main)
+  expect "행 브랜치 커밋의 Row 트레일러 → exit 2" 2 "행 브랜치 커밋에 Row: 트레일러가 있다" "$mr" --root "$d" --state-dir "$sd" R20
+  expect "Row 트레일러 거부 뒤 대상 그대로" 0 "$before" git -C "$d" rev-parse main
+
+  # ① 지난 실행의 병합 상태만 되돌리고, 그 밖에 남은 변경은 지우지 않고 멈춘다
+  mr_row "$d" "$sd" R21 || { echo "FAIL R21 준비"; fails=$((fails+1)); return; }
+  git -C "$d" merge -q --no-ff --no-commit srd-R21 >/dev/null 2>&1
+  echo user >> "$d/a.txt"
+  expect "남은 병합 + 다른 변경 → 병합만 되돌리고 exit 2" 2 "커밋하지 않은 변경이 있다" "$mr" --root "$d" --state-dir "$sd" R21
+  expect "① 되돌림 뒤 병합 진행 중이 아니다" 1 "" git -C "$d" rev-parse -q --verify MERGE_HEAD
+  expect "① 되돌림 뒤 다른 변경은 그대로" 0 "user" sh -c "tail -n 1 '$d/a.txt'"
+  git -C "$d" checkout -q -- a.txt
+
+  # 행 ID는 파일 이름과 트레일러 값이 된다: 공백·제어 문자는 거부
+  expect "공백 든 행 ID → exit 2" 2 "행 ID가 올바르지 않다" "$mr" --root "$d" --state-dir "$sd" "R 1"
+
+  # 설정: <행> 자리가 없는 상태 기록, --no-ff 없는 병합은 exit 2(병합하지 않는다)
+  mr_cfg "$d" -e 's/^- `상태 기록`: .*/- `상태 기록`: `.\/record.sh`/'
+  before=$(git -C "$d" rev-parse main)
+  expect "<행> 없는 상태 기록 → exit 2" 2 "키 상태 기록: SETUP.md 형식" "$mr" --root "$d" --state-dir "$sd" R10
+  mr_cfg "$d" -e 's/^- `상태 기록`: .*/- `상태 기록`: `.\/record.sh <행> <트레일러> <끝>`/' -e 's/^- `병합`: .*/- `병합`: `--ff`/'
+  before=$(git -C "$d" rev-parse main)
+  expect "--no-ff 없는 병합에 상태 기록 → exit 2" 2 "--no-ff가 있어야 한다" "$mr" --root "$d" --state-dir "$sd" R10
+  expect "설정 오류 뒤 대상 그대로" 0 "$before" git -C "$d" rev-parse main
+
+  # 상태 기록이 없는 프로젝트: 지금처럼 행 상태만 완료, 계획 파일은 메인이 쓴다(병합 커밋에 Row 트레일러는 있다)
+  mr_cfg "$d" -e '/^- `상태 기록`/d' -e 's/^- `병합`: .*/- `병합`: `--no-ff`/'
+  rm -f "$calls"
+  expect "상태 기록 없이 병합" 0 "완료로 적는다" "$mr" --root "$d" --state-dir "$sd" R10
+  expect "상태 기록이 없어도 pre-merge-commit hook을 부른다" 0 "pre-merge-commit" grep -x pre-merge-commit "$calls"
+  if plan_has "$d" R10; then echo "ok   상태 기록이 없으면 계획 파일을 건드리지 않는다"; else echo "FAIL 상태 기록 없이 R10 줄이 지워졌다"; fails=$((fails+1)); fi
+  if [ "$(git -C "$d" log -1 --format='%(trailers:key=Row,valueonly)' main | head -n 1)" = R10 ]; then echo "ok   상태 기록이 없어도 Row 트레일러"; else echo "FAIL 상태 기록 없는 병합의 Row 트레일러: $(git -C "$d" log -1 --format=%B main)"; fails=$((fails+1)); fi
+  expect "R10 완료" 0 "완료" $rsh get R10 status
 }
 
 # ab_orphan <명령...>: 명령을 고아로 띄워(부모가 곧 끝나 init이 거둔다) pid를 낸다
