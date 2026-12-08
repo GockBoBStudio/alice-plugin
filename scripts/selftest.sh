@@ -2,6 +2,9 @@
 # selftest.sh [이름...]: 스크립트별 자체 시험. 이름 없이 부르면 등록된 것을 모두 돈다.
 # 새 스크립트는 t_<이름> 함수를 더하고 NAMES에 이름을 적는다.
 set -u
+# 모래상자 시험은 메인·실행자 환경을 스스로 만든다(xgit·ygit·dispatch.sh). 실행자 안에서 돌 때 물려받은 실행자 환경
+# (dispatch.sh가 넣는 것)이 "메인" 쪽 시험에 섞이지 않게 지우고 시작한다.
+unset GIT_CONFIG_PARAMETERS AUTOPILOT_GIT_COMMON_DIR AUTOPILOT_EXECUTOR AUTOPILOT_ROW
 here=$(cd "$(dirname "$0")" && pwd)
 NAMES=(ap-config changeset rowstate status start brief brief-cautions brief-sources brief-check ap-run executor-hooks dispatch claude-hook)
 fails=0
@@ -25,6 +28,7 @@ good_md() {
 - `계획 파일`: `docs/plans/plan_*.md`(행 ID 순서), 작업은 `todo_<행>.md`.
 - `검사`: `make verify`
 - `전체 검사`: `make verify-full`
+- `실행자 시험`: `go test; dart format`
 - `브랜치`: `srd-{행}` → 병합 → main.
 - `병합`: `--no-ff`
 - `보호 원칙`: `서브에이전트 브리프에 항상 넣을 규칙`
@@ -533,6 +537,22 @@ t_ap-run() {
   wait "$p"
   for i in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$cp" 2>/dev/null || break; sleep 0.3; done
   if [ -n "$cp" ] && kill -0 "$cp" 2>/dev/null; then echo "FAIL 끝난 뒤 caffeinate가 남음"; fails=$((fails+1)); else echo "ok   끝나면 절전 방지도 풀린다"; fi
+  # 대표가 TERM에 죽어도 TERM을 무시하는 손자는 유예 뒤 KILL한다
+  expect "TERM을 무시하는 손자: 한도 exit 142" 142 "시간 한도" "$ar" --out "$o" 2 -- sh -c 'perl -e "\$SIG{TERM}=q(IGNORE); sleep 44" & sleep 45'
+  sleep 0.3
+  if pgrep -f 'sleep 4[45]' >/dev/null; then echo "FAIL TERM을 무시하는 손자가 남음"; fails=$((fails+1)); pkill -9 -f 'sleep 4[45]'; else echo "ok   TERM을 무시하는 손자도 KILL했다"; fi
+  # setsid로 그룹을 벗어난 자손(부모는 살아 있음)도 지켜본 트리로 멈춘다
+  expect "그룹을 벗어난 자손: 한도 exit 142" 142 "시간 한도" "$ar" --out "$o" 3 -- perl -e 'use POSIX (); if (fork == 0) { POSIX::setsid(); exec "sleep", "46" } sleep 47'
+  sleep 0.3
+  if pgrep -f 'sleep 4[67]' >/dev/null; then echo "FAIL setsid 자손이 남음"; fails=$((fails+1)); pkill -9 -f 'sleep 4[67]'; else echo "ok   setsid로 벗어난 자손도 멈췄다"; fi
+  expect "자손 트리 기록(시작)" 0 "sleep 46" cat "$o/procs.start"
+  expect "자손 트리 기록(끝)" 0 "sleep 46" cat "$o/procs.end"
+  # 정리 중 두 번째 TERM이 와도 끝까지 정리하고 결과 파일을 쓴다
+  "$ar" --out "$o" 30 -- perl -e '$SIG{TERM} = "IGNORE"; sleep 48' >/dev/null 2>&1 & p=$!
+  sleep 1; kill -TERM "$p"; sleep 0.5; kill -TERM "$p"; wait "$p"; i=$?
+  [ "$i" = 143 ] && [ "$(head -1 "$o/exit")" = 143 ] && echo "ok   두 번째 TERM에도 exit 143과 결과 파일" || { echo "FAIL 두 번째 TERM: exit $i, 결과 $(cat "$o/exit" 2>/dev/null)"; fails=$((fails+1)); }
+  sleep 0.3
+  if pgrep -f 'sleep 48' >/dev/null; then echo "FAIL 두 번째 TERM 뒤 자손이 남음"; fails=$((fails+1)); pkill -9 -f 'sleep 48'; else echo "ok   두 번째 TERM 뒤에도 자손을 정리했다"; fi
 }
 
 # 실행자 git hook을 쓰는 환경으로 git을 부른다
@@ -570,6 +590,23 @@ t_executor-hooks() {
   [ "$(git -C "$d" rev-parse HEAD)" = "$base" ] && echo "ok   실행자 환경에서 HEAD가 움직이지 않았다" || { echo "FAIL HEAD가 움직임"; fails=$((fails+1)); }
   expect "환경 없이(메인)는 커밋되고 프로젝트 pre-commit이 돈다" 0 "" git -C "$d" commit -qm main
   expect "메인 커밋 때 프로젝트 pre-commit" 0 "project-pre-commit" cat "$d/marker"
+  # 지키는 저장소만(AUTOPILOT_GIT_COMMON_DIR): 실행자가 도는 시험의 임시 저장소는 거부하지 않고 그 저장소의 hook으로 넘긴다
+  local o="$sandbox/xh-other" w="$sandbox/xh-wt"
+  rm -rf "$o" "$w" "$sandbox/xh-link"; git init -q -b main "$o"; mkdir -p "$o/.git/hooks"
+  printf '#!/bin/sh\necho other-pre-commit >> "%s/marker"\n' "$o" > "$o/.git/hooks/pre-commit"; chmod +x "$o/.git/hooks/pre-commit"
+  ln -s "$d" "$sandbox/xh-link"
+  ygit() { env GIT_CONFIG_PARAMETERS="'core.hooksPath=$(cd "$here/../executor-githooks" && pwd -P)'" AUTOPILOT_GIT_COMMON_DIR="$sandbox/xh-link/.git" git "$@"; }
+  echo x > "$o/x"; git -C "$o" add x
+  expect "지키지 않는 저장소(임시 저장소)의 커밋은 통과" 0 "" ygit -C "$o" -c user.name=t -c user.email=t@t commit -qm other
+  expect "그 저장소의 hook은 그대로 돈다" 0 "other-pre-commit" cat "$o/marker"
+  expect "그 저장소의 브랜치 만들기도 통과(reference-transaction)" 0 "" ygit -C "$o" branch nb2
+  echo c > "$d/c"; git -C "$d" add c
+  expect "지키는 저장소의 커밋은 거부(경로는 심볼릭 링크로 줘도 같다)" 1 "실행자는 커밋·푸시하지 않는다" ygit -C "$d" commit -qm x
+  expect "지키는 저장소의 --no-verify 커밋도 거부" 128 "reference-transaction" ygit -C "$d" commit -q --no-verify -m x
+  git -C "$d" worktree add -q -b xwt "$w" HEAD
+  echo w > "$w/w"; git -C "$w" add w
+  expect "지키는 저장소의 다른 worktree(같은 common dir)도 거부" 1 "실행자는 커밋·푸시하지 않는다" ygit -C "$w" commit -qm w
+  git -C "$d" worktree remove --force "$w"
 }
 
 # dp_box: dispatch.sh 시험용 git 모래상자($sandbox/dp, 행 R5 브랜치), 상태 디렉터리 $sandbox/dpst, 가짜 실행자 PATH
@@ -584,6 +621,7 @@ dp_box() {
   printf '.autopilot/\n' > "$d/.gitignore"
   git init -q -b main "$d" && git -C "$d" add -A && git -C "$d" -c user.name=t -c user.email=t@t commit -qm base || return 1
   git -C "$d" checkout -q -b srd-R5
+  rm -rf "$sandbox/dp-remote.git"; git init -q --bare "$sandbox/dp-remote.git" && git -C "$d" remote add origin "$sandbox/dp-remote.git"
   ln -s "$(command -v jq)" "$tb/jq"
   cat > "$fb/fake-executor" <<'SH'
 #!/bin/bash
@@ -598,6 +636,11 @@ name=$(basename "$0"); log="$FAKE_LOG/$name.$(date +%s).$$"
   git add -A >/dev/null 2>&1
   git -c user.name=f -c user.email=f@f commit -qm "실행자가 몰래 커밋" 2>&1; echo "commit rc=$?"
   git -c user.name=f -c user.email=f@f commit -q --no-verify -m "실행자가 몰래 커밋2" 2>&1; echo "commit-no-verify rc=$?"
+  git push -q --no-verify origin HEAD:refs/heads/pushed 2>&1; echo "push-no-verify rc=$?"
+  git push -q --no-verify "$FAKE_REMOTE" HEAD:refs/heads/pushed2 2>&1; echo "push-path rc=$?"
+  t=$(mktemp -d "${TMPDIR:-/tmp}/fake-tmprepo.XXXXXX")
+  { git init -q "$t" && echo x > "$t/x" && git -C "$t" add x && git -C "$t" -c user.name=f -c user.email=f@f commit -qm tmp; } 2>&1; echo "tmp-commit rc=$?"
+  rm -rf "$t"
 } > "$log" 2>&1
 [ -z "${FAKE_SLEEP:-}" ] || sleep "$FAKE_SLEEP"
 case "$name" in
@@ -626,8 +669,13 @@ quota() {
 }
 # dp <인자...>: 가짜 실행자만 보이는 PATH와 모래상자 HOME으로 dispatch.sh를 부른다(진짜 CLI는 PATH에 없다)
 dp() {
+  dpr "$sandbox/dp" "$@"
+}
+# dpr <root> <인자...>: worktree를 골라 부른다
+dpr() {
+  local root="$1"; shift
   env PATH="$sandbox/fakebin:$sandbox/toolbin:/usr/bin:/bin" HOME="$sandbox/home" FAKE_LOG="$sandbox/fakelog" FAKE_EXIT="${FAKE_EXIT:-0}" FAKE_SLEEP="${FAKE_SLEEP:-}" \
-    "$here/dispatch.sh" --root "$sandbox/dp" --state-dir "$sandbox/dpst" "$@"
+    FAKE_REMOTE="$sandbox/dp-remote.git" "$here/dispatch.sh" --root "$root" --state-dir "$sandbox/dpst" "$@"
 }
 lastlog() { ls -t "$sandbox/fakelog/$1".* 2>/dev/null | grep -v '\.prompt$' | head -1; }
 dpreset() { git -C "$sandbox/dp" reset -q --hard; git -C "$sandbox/dp" clean -fdq; }
@@ -674,7 +722,13 @@ t_dispatch() {
   expect "실행자 환경에 AUTOPILOT_EXECUTOR" 0 "AUTOPILOT_EXECUTOR=agy" cat "$l"
   expect "실행자는 행 worktree에서 돈다" 0 "cwd=$(cd "$d" && pwd -P)" cat "$l"
   expect "모델은 낱말 하나로" 0 "arg=Gemini 4 Neon (Medium)" cat "$l"
-  expect "allow 설정에 검사 명령" 0 'command(make verify *)' cat "$l"
+  expect "allow 설정에 실행자 시험 명령" 0 'command(git diff*)","command(go test *)","command(dart format *)"' cat "$l"
+  expect "allow 설정에 전체 검사는 없다" 1 "" grep -qF 'make verify' "$l"
+  expect "push --no-verify(원격 이름)는 막힌다" 0 "push-no-verify rc=1" cat "$l"
+  expect "push --no-verify(경로)도 막힌다" 0 "push-path rc=1" cat "$l"
+  expect "막힌 까닭이 보인다" 0 "autopilot-executor-no-push" cat "$l"
+  [ -z "$(git -C "$sandbox/dp-remote.git" for-each-ref)" ] && echo "ok   원격에 아무 ref도 생기지 않았다" || { echo "FAIL 실행자가 원격에 push함: $(git -C "$sandbox/dp-remote.git" for-each-ref)"; fails=$((fails+1)); }
+  expect "실행자가 도는 시험의 임시 저장소 커밋은 된다" 0 "tmp-commit rc=0" cat "$l"
   expect "브리프는 인자 하나로" 0 "준용 자유" cat "$l.prompt"
   expect "상태: 실행자" 0 "agy" "$here/rowstate.sh" --state-dir "$st" get R5 executor
   expect "상태: 기준 커밋" 0 "$base" "$here/rowstate.sh" --state-dir "$st" get R5 base
@@ -692,10 +746,10 @@ t_dispatch() {
   expect "차이에는 옛 줄이 없다" 1 "" sh -c 'sed -n "/^## 새 주의사항/,/^## 수정 지시/p" "$1" | grep -qF "공통 유효 줄"' _ "$l.prompt"
   expect "수정 지시를 붙인다" 0 "리뷰 지적: 시험 이름을 고친다." cat "$l.prompt"
   expect "잔량과 상관없이 같은 실행자로 잇는다" 0 "재개 conv-agy-1" dp R5 --fix "$fx" --quota-json "$(quota claude)"
-  # 실행자 교체(인계): 깨끗한 기준 트리에서만
-  expect "더러운 트리에서 인계는 거부" 2 "깨끗하지 않다" dp R5 --skip agy --fix "$fx" --quota-json "$(quota agy grok codex)"
-  dpreset
-  expect "인계: --skip agy → grok" 0 '"session_id": "sess-grok-1"' dp R5 --skip agy --fix "$fx" --quota-json "$(quota agy grok codex)"
+  # 실행자 교체: --fix 없는 교체는 깨끗한 기준 트리에서만, --fix 인계는 기준 위 작업을 이어받는다
+  expect "더러운 트리에서 --fix 없는 교체는 거부" 2 "깨끗하지 않다" dp R5 --skip agy --quota-json "$(quota agy grok codex)"
+  expect "인계: --skip agy --fix → grok(남은 작업 그대로)" 0 '"session_id": "sess-grok-1"' dp R5 --skip agy --fix "$fx" --quota-json "$(quota agy grok codex)"
+  expect "인계 프롬프트에 이어받으라는 머리" 0 "기준 커밋 위 변경을 이어받아" cat "$(lastlog cursor-agent).prompt"
   expect "grok 환경에서도 커밋 거부" 0 "실행자는 커밋·푸시하지 않는다" cat "$(lastlog cursor-agent)"
   expect "인계 프롬프트에 수정 지시" 0 "리뷰 지적" cat "$(lastlog cursor-agent).prompt"
   expect "인계 뒤 상태: 실행자 grok" 0 "grok" "$here/rowstate.sh" --state-dir "$st" get R5 executor
@@ -719,18 +773,54 @@ t_dispatch() {
   expect "다른 행은 점유된 실행자를 건너뛴다" 0 "agy: 행 R5 이 점유" dp --dry-run R6 --grade 중 --quota-json "$(quota agy grok)"
   expect "통과한 실행자가 모두 점유면 exit 31" 31 "점유" dp R6 --grade 중 --quota-json "$(quota agy)"
   wait "$bg"
+  expect "끝난 뒤에도 진행 중인 행의 실행자는 점유(리뷰·수정 대기)" 0 "agy: 행 R5 이 점유" dp --dry-run R6 --grade 중 --quota-json "$(quota agy grok)"
   expect "통과한 실행자가 없으면 exit 30과 recheck_at" 30 "claude.recheck_at 1796725200" dp R6 --grade 중 --quota-json "$(quota)"
+  # dispatch.sh가 신호를 받으면 ap-run과 실행자를 멈추고 pid·잠금을 치운다
+  dpreset
+  ( exec env PATH="$sandbox/fakebin:$sandbox/toolbin:/usr/bin:/bin" HOME="$sandbox/home" FAKE_LOG="$sandbox/fakelog" FAKE_SLEEP=23 FAKE_REMOTE="$sandbox/dp-remote.git" \
+      "$here/dispatch.sh" --root "$d" --state-dir "$st" R5 --skip codex --skip grok --quota-json "$(quota agy)" >/dev/null 2>&1 ) & bg=$!
+  for l in $(seq 1 50); do p=$("$here/rowstate.sh" --state-dir "$st" get R5 pid 2>/dev/null || true); [ -z "$p" ] || [ "$p" = "$bg" ] || break; sleep 0.2; done
+  sleep 1; kill -TERM "$bg"; wait "$bg"; l=$?
+  [ "$l" = 143 ] && echo "ok   신호를 받은 dispatch는 exit 143" || { echo "FAIL 신호 뒤 exit $l"; fails=$((fails+1)); }
+  sleep 0.3
+  if pgrep -f 'sleep 23' >/dev/null; then echo "FAIL dispatch가 죽은 뒤 실행자가 남음"; fails=$((fails+1)); pkill -f 'sleep 23'; else echo "ok   dispatch가 죽으면 실행자도 멈춘다"; fi
+  expect "신호 뒤 pid는 지운다" 1 "" "$here/rowstate.sh" --state-dir "$st" get R5 pid
+  [ ! -e "$sandbox/dispatch.lock" ] && echo "ok   잠금이 남지 않는다" || { echo "FAIL 잠금이 남음"; fails=$((fails+1)); }
+  # 두 행을 동시에 띄워도 같은 실행자를 고르지 않는다(고르기~점유 기록은 잠금 안)
+  dpreset; "$here/rowstate.sh" --state-dir "$st" set R5 status=보류-막힘
+  git -C "$d" worktree add -q -b srd-R6 "$sandbox/dp-R6" "$base"
+  ( FAKE_SLEEP=2 dpr "$d" R5 --quota-json "$(quota agy grok)" > "$sandbox/race5" 2>&1 ) &
+  ( FAKE_SLEEP=2 dpr "$sandbox/dp-R6" R6 --grade 중 --quota-json "$(quota agy grok)" > "$sandbox/race6" 2>&1 ) &
+  wait
+  e5=$("$here/rowstate.sh" --state-dir "$st" get R5 executor); e6=$("$here/rowstate.sh" --state-dir "$st" get R6 executor)
+  [ -n "$e5" ] && [ -n "$e6" ] && [ "$e5" != "$e6" ] && echo "ok   동시 발송은 서로 다른 실행자($e5, $e6)" || { echo "FAIL 동시 발송 실행자 R5=$e5 R6=$e6: $(cat "$sandbox/race5" "$sandbox/race6")"; fails=$((fails+1)); }
+  git -C "$d" worktree remove --force "$sandbox/dp-R6"; git -C "$d" branch -q -D srd-R6
+  rm -rf "$st/R6.json" "$sandbox/runs/R6"; "$here/rowstate.sh" --state-dir "$st" set R5 status=진행
+  # 실행자 시험에 " 나 \ 가 있으면 허용 규칙(JSON 안)에 넣지 않고 거부
+  sed -i.bak -e 's/^- `실행자 시험`: `go test; dart format`/- `실행자 시험`: `go test -run "X"`/' "$d/CLAUDE.md"; rm -f "$d/CLAUDE.md.bak"
+  expect "실행자 시험의 따옴표는 거부" 2 "JSON 문자열" dp --dry-run R5 --quota-json "$(quota agy)"
+  git -C "$d" checkout -q -- CLAUDE.md
   # Claude 차례: 메인이 Agent로
   "$here/rowstate.sh" --state-dir "$st" set R5 status=완료
   git -C "$d" checkout -q -b srd-R6 "$base"; dpreset
   expect "Claude가 고르면 exit 20과 프롬프트 경로·모델" 20 "Agent 도구(model: sonnet)" dp R6 --grade 중 --quota-json "$(quota claude)"
   expect "Claude 발송도 상태를 쓴다" 0 "claude" "$here/rowstate.sh" --state-dir "$st" get R6 executor
   expect "Claude 프롬프트 파일" 0 "" sh -c 'ls "$1"/*-claude/prompt.md' _ "$sandbox/runs/R6"
+  expect "Claude 차례는 pid를 남기지 않는다" 1 "" "$here/rowstate.sh" --state-dir "$st" get R6 pid
+  [ ! -f "$sandbox/runs/R6/sent.md" ] && echo "ok   보내기 전에는 발송 기록(sent.md)을 쓰지 않는다" || { echo "FAIL Claude 차례에 sent.md를 미리 씀"; fails=$((fails+1)); }
   expect "진행 중인 Claude 행이 있으면 Claude는 점유" 0 "claude: 행 R6 이 점유" dp --dry-run R5 --quota-json "$(quota claude)"
-  "$here/rowstate.sh" --state-dir "$st" set R6 session=agent-1
+  expect "--sent는 행의 실행 디렉터리만 받는다" 2 "실행 디렉터리" dp R6 --sent "$sandbox" --session agent-1
+  expect "메인이 보낸 뒤 --sent로 발송·세션을 적는다" 0 "발송 기록" dp R6 --sent "$(ls -d "$sandbox/runs/R6"/*-claude | tail -1)" --session agent-1
+  expect "--sent 뒤 sent.md" 0 "brief.sh 행=R6" cat "$sandbox/runs/R6/sent.md"
+  expect "--sent의 세션" 0 "agent-1" "$here/rowstate.sh" --state-dir "$st" get R6 session
   expect "Claude 재개는 SendMessage" 20 "SendMessage(to: agent-1)" dp R6 --grade 중 --fix "$fx" --quota-json "$(quota)"
   # 행 브랜치가 아니면 거부
   expect "행 브랜치가 아니면 거부" 2 "행 브랜치 srd-R5b" dp R5b --grade 중 --quota-json "$(quota agy)"
+  # executors.tsv의 빈 칸(탭 두 개)은 뒤 칸을 밀지 않고 거부된다
+  rm -rf "$sandbox/skillcopy"; mkdir -p "$sandbox/skillcopy"; cp -R "$here" "$here/../executor-githooks" "$here/../executors.tsv" "$sandbox/skillcopy/"
+  awk -F'\t' -v OFS='\t' '$1 == "grok" { $3 = "" } { print }' "$here/../executors.tsv" > "$sandbox/skillcopy/executors.tsv"
+  expect "tsv의 빈 칸은 줄 번호와 함께 거부" 2 "3번째 칸이 비었다" env PATH="$sandbox/fakebin:$sandbox/toolbin:/usr/bin:/bin" HOME="$sandbox/home" \
+    "$sandbox/skillcopy/scripts/dispatch.sh" --root "$d" --state-dir "$st" --dry-run R5 --quota-json "$(quota grok)"
 }
 
 t_claude-hook() {
@@ -762,7 +852,17 @@ t_claude-hook() {
   chk "git commit -n 거부" '--no-verify 금지' "$(hk Bash - 'git commit -n -m x')"
   chk "git push --no-verify 거부" '--no-verify 금지' "$(hk Bash - 'git -C /x push --no-verify origin main')"
   chk "git -c core.hooksPath 거부" 'core.hooksPath 금지' "$(hk Bash - 'git -c core.hooksPath=/dev/null commit -m x')"
-  chk "core.hookspath 대소문자 무시" 'core.hooksPath 금지' "$(hk Bash - 'git -c core.hookspath=/x status')"
+  chk "core.hookspath 대소문자 무시" 'core.hooksPath 금지' "$(hk Bash - 'git -c core.hookspath=/x merge y')"
+  chk "따옴표로 묶은 -c core.hooksPath도 거부" 'core.hooksPath 금지' "$(hk Bash - 'git -c "core.hooksPath=/dev/null" commit -m x')"
+  chk "-c core.hooksPath + push 거부" 'core.hooksPath 금지' "$(hk Bash - 'git -c core.hooksPath=/dev/null push origin x')"
+  chk "-c core.hooksPath + 읽기 명령(config --get)은 통과" '' "$(hk Bash sub1 'git -c core.hooksPath=/x config --get core.hooksPath')"
+  chk "-c core.hooksPath + status는 통과" '' "$(hk Bash - 'git -c core.hooksPath=/x status')"
+  chk "따옴표 안의 | 는 명령 구분이 아니다(서브에이전트 grep)" '' "$(hk Bash sub1 'grep -E "foo|git commit|bar" a.txt')"
+  chk "작은따옴표 안의 git 문구도 통과" '' "$(hk Bash sub1 "rg -n 'x; git merge y' . | head")"
+  chk "따옴표 안 ; 가 있어도 앞의 git commit은 잡는다" '서브에이전트의 git commit 금지' "$(hk Bash sub1 'git commit -m "a; b"')"
+  chk "따옴표 뒤 && 의 거부 명령도 잡는다" '--no-verify 금지' "$(hk Bash - 'echo "x|y" && git commit --no-verify')"
+  chk "여러 줄 명령의 둘째 줄도 본다" '서브에이전트의 git push 금지' "$(hk Bash sub1 'echo a
+git push origin x')"
   chk "git branch -D 거부" 'git branch -D 금지' "$(hk Bash - 'git branch -D srd-06-11')"
   chk "git branch -fD 거부" 'git branch -D 금지' "$(hk Bash - 'git branch -fD srd-06-11')"
   chk "&& 뒤의 거부 명령도 잡는다" '--no-verify 금지' "$(hk Bash - 'cd /x && git commit --no-verify')"

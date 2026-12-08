@@ -13,6 +13,7 @@
 |---|---|---|---|
 | `계획 파일` | 필수 | 경로 규칙 | `docs/plans/plan_*.md` |
 | `검사` | 필수 | 한 줄로 통과/실패가 갈리는 명령 | `make verify` |
+| `실행자 시험` | 선택 | 실행자(agy 허용 목록)에게 허락할 시험 명령 앞말, `;`로 나열. 전체 검사는 넣지 않는다 | `go test; flutter test` |
 | `전체 검사` | 선택 | 통합 시험까지 도는 명령 | `make verify-full` |
 | `브랜치` | 필수 | 행 브랜치 이름 규칙, `{행}`이 행 ID | `srd-{행}` |
 | `병합` | 선택 | 병합 방식 옵션 | `--no-ff` |
@@ -32,7 +33,7 @@
 - `scripts/brief.sh <행>`: `보호 원칙` 절·`검사` 절·전역 `## 코드 형태`·`주의사항` 파일의 유효 줄·계획 행으로 브리프를 조립한다. 출처 절이 없거나 비거나, 보호 원칙 표의 `make` 타깃이 Makefile에 없으면 exit 2. `--check <브리프>`는 빠진 항목 목록과 exit 2를 낸다(`scripts/selftest.sh brief brief-cautions brief-sources brief-check`).
 - `scripts/ap-start.sh`: 시작 점검 한 번(설정 검사 → 실행자 잔량 4행 표 → 절전 방지를 Claude 세션에 묶기 → 도장 hook 설치 확인 → `ap-status.sh`). 사람이 볼 것이 있으면 exit 10.
 - `scripts/ap-status.sh`: 행 상태 파일과 계획 행 상태를 git(브랜치·병합·head·worktree·pid)과 대조한 표. 어긋나면 exit 10.
-- `scripts/claude-hook.sh`: Claude Code PreToolUse 보조 hook(`--no-verify`·`-c core.hooksPath`·`git branch -D`·서브에이전트의 `git commit|push|merge` 거부, 표지가 있을 때 brief.sh 표지 없는 Agent는 경고). 다른 프로젝트는 `.claude/settings.json`의 `hooks.PreToolUse`에 `{"matcher":"Bash","hooks":[{"type":"command","command":"$HOME/.claude/skills/autopilot/scripts/claude-hook.sh"}]}`를 등록한다(matcher는 `Bash`만, REPL은 걸지 않는다). 시험은 `scripts/selftest.sh claude-hook`.
+- `scripts/claude-hook.sh`: Claude Code PreToolUse 보조 hook(`--no-verify`·쓰기 명령과 함께 쓴 `-c core.hooksPath`·`git branch -D`·서브에이전트의 `git commit|push|merge` 거부, 표지가 있을 때 brief.sh 표지 없는 Agent는 경고). 다른 프로젝트는 `.claude/settings.json`의 `hooks.PreToolUse`에 `{"matcher":"Bash","hooks":[{"type":"command","command":"$HOME/.claude/skills/autopilot/scripts/claude-hook.sh"}]}`를 등록한다(matcher는 `Bash`만, REPL은 걸지 않는다). 시험은 `scripts/selftest.sh claude-hook`.
 - `scripts/rowstate.sh`: 행 상태 파일(`<본 저장소>/.autopilot/rows/<행>.json`, 프로젝트 `.gitignore`에 `.autopilot/`)의 필드 스키마 정본과 읽기·쓰기 도우미(`rowstate.sh fields`). 계획 파일에는 사람용 상태만 둔다.
-- `scripts/ap-run.sh <초|설정 키> -- <명령>`: 시간 한도(넘으면 프로세스 그룹 전체를 멈추고 exit 142)·절전 방지(`caffeinate -ims -w`)·출력 파일·종료 코드 파일을 한 번에. 검사와 셸 실행자가 이 경로로 돈다(`scripts/selftest.sh ap-run`).
-- `scripts/dispatch.sh <행> [--fix <파일>|--resume <세션>|--skip <실행자>] [--dry-run]`: 실행자를 부르는 유일한 길. 브리프 조립·점검, 잔량·점유로 실행자 고르기(`executors.tsv`), `ap-run.sh`로 실행, 실행자 환경의 커밋·병합·푸시 차단(`executor-githooks/`), 행 상태 기록. 종료 코드는 스크립트 머리(`scripts/selftest.sh dispatch executor-hooks`).
+- `scripts/ap-run.sh <초|설정 키> -- <명령>`: 시간 한도(넘으면 프로세스 그룹과 지켜본 자손을 멈추고 exit 142, 자손 트리는 `procs.start`·`procs.end`)·절전 방지(`caffeinate -ims -w`)·출력 파일·종료 코드 파일을 한 번에. 검사와 셸 실행자가 이 경로로 돈다(`scripts/selftest.sh ap-run`).
+- `scripts/dispatch.sh <행> [--fix <파일>|--resume <세션>|--skip <실행자>] [--dry-run]`: 실행자를 부르는 유일한 길. 브리프 조립·점검, 잔량·점유로 실행자 고르기(`executors.tsv`, 전역 잠금 안), `ap-run.sh`로 실행, 실행자 환경의 커밋·병합·푸시 차단(대상 저장소만 지키는 `executor-githooks/`와 push URL 차단), 행 상태 기록. Claude 차례(exit 20)는 메인이 보낸 뒤 `dispatch.sh <행> --sent <실행 디렉터리> [--session <id>]`. 종료 코드는 스크립트 머리(`scripts/selftest.sh dispatch executor-hooks`).

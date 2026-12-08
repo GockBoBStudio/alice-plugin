@@ -26,9 +26,11 @@ spec() {
     base     sha    "dispatch.sh"              "행을 시작한 기준 커밋" \
     head     sha    "메인(병합 대기로 올릴 때)" "그때 브랜치 끝 커밋" \
     executor str    "dispatch.sh"              "실행자 이름" \
-    pid      int    "dispatch.sh"              "도는 동안의 ap-run.sh pid(끝나면 지운다. Claude 서브에이전트는 없음)" \
+    pid      int    "dispatch.sh"              "도는 동안의 pid(점유를 잡을 때 dispatch.sh, 띄운 뒤 ap-run.sh. 끝나면 지운다. Claude 서브에이전트는 없음)" \
     session  str    "dispatch.sh"              "실행자 세션 ID(재개용)" \
     started_at time "dispatch.sh"              "실행 시작 시각(UTC, YYYY-MM-DDTHH:MM:SSZ)" \
+    reviews  int    "메인"                      "끝낸 리뷰 패스 수(차단기)" \
+    check_fails int "메인"                      "연속 검사 실패 횟수(차단기, 통과하면 0)" \
     folded   list   "changeset.sh"             "실행자가 몰래 만든 커밋을 접은 기록(끝에만 더한다)"
 }
 # required <상태>: 그 상태에서 있어야 하는 필드(공백 구분)

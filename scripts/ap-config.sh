@@ -11,6 +11,7 @@ spec() {
   case "$1" in
     "계획 파일") printf '필수\t경로 규칙\tdocs/plans/plan_*.md\n' ;;
     "검사")      printf '필수\t한 줄로 통과/실패가 갈리는 명령\tmake verify\n' ;;
+    "실행자 시험") printf '선택\t실행자에게 허락할 시험 명령 앞말(;로 나열, 전체 검사는 넣지 않음)\tgo test; flutter test\n' ;;
     "전체 검사") printf '선택\t통합 시험까지 도는 명령\tmake verify-full\n' ;;
     "브랜치")    printf '필수\t행 브랜치 이름 규칙({행}이 행 ID)\tsrd-{행}\n' ;;
     "병합")      printf '선택\t병합 방식 옵션\t--no-ff\n' ;;
@@ -26,7 +27,7 @@ spec() {
   esac
 }
 
-ALL_KEYS=("계획 파일" "검사" "전체 검사" "브랜치" "병합" "보호 원칙" "주의사항" "의도 diff" "T1 경로" "리뷰 강도" "시간 한도" "병렬" "절전 방지")
+ALL_KEYS=("계획 파일" "검사" "전체 검사" "실행자 시험" "브랜치" "병합" "보호 원칙" "주의사항" "의도 diff" "T1 경로" "리뷰 강도" "시간 한도" "병렬" "절전 방지")
 
 # valid <키> <값>: 형식에 맞으면 0
 valid() {
