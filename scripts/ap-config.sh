@@ -21,7 +21,7 @@ spec() {
     "리뷰 강도") printf '선택\t코드·시험·문서 행별 리뷰 패스(공백으로 나열)\t코드=2 시험=1 문서=0\n' ;;
     "시간 한도") printf '필수\t초 단위 양의 정수(실행자 한 번·검사 한 번)\t3600\n' ;;
     "병렬")      printf '선택\t켬 또는 끔\t끔\n' ;;
-    "절전 방지") printf '선택\t백그라운드로 걸 명령\tcaffeinate -i -t 28800\n' ;;
+    "절전 방지") printf '선택\t절전 방지 명령(옵션만, -w는 ap-start.sh가 덧붙임)\tcaffeinate -ims\n' ;;
     *) return 1 ;;
   esac
 }

@@ -23,10 +23,13 @@
 | `리뷰 강도` | 선택 | 코드·시험·문서 행별 리뷰 패스(본문 기본값보다 우선) | `코드=2 시험=1 문서=0` |
 | `시간 한도` | 필수 | 초 단위 양의 정수, Bash 실행자 한 번·검사 한 번 | `3600` |
 | `병렬` | 선택 | `켬` 또는 `끔`. 없으면 켬(SKILL.md §3a 조건을 만족하는 행만 worktree로 병렬), `끔`이면 순차 | `끔` |
-| `절전 방지` | 선택 | 백그라운드로 걸 명령 | `caffeinate -i -t 28800` |
+| `절전 방지` | 선택 | 절전 방지 명령(옵션만). `scripts/ap-start.sh`가 `-w <Claude 세션 pid>`를 덧붙여 건다. `-t`·`-d`·`-w`는 쓰지 않는다(만료 없이 세션 수명에 묶는다). 없으면 `caffeinate -ims` | `caffeinate -ims` |
 
 ## 검증
 - `scripts/ap-config.sh --check`: 필수 키 누락, 형식이 틀린 키, 표에 없는 키, 중복 키마다 한 줄을 내고 하나라도 있으면 exit 2. 프로젝트 루트는 `git rev-parse --show-toplevel`이고 `--root <dir>`로 바꾼다.
 - `scripts/ap-config.sh <키>`: 값을 stdout에 낸다. 키가 없거나 형식이 틀리면 exit 2와 `키 X: SETUP.md 형식(…)`. 선택 키가 없을 때의 기본값은 호출하는 쪽이 `|| …`로 정한다.
 - `scripts/selftest.sh ap-config`: 모래상자 CLAUDE.md로 위 동작을 시험한다.
 - `scripts/brief.sh <행>`: `보호 원칙` 절·`검사` 절·전역 `## 코드 형태`·`주의사항` 파일의 유효 줄·계획 행으로 브리프를 조립한다. 출처 절이 없거나 비거나, 보호 원칙 표의 `make` 타깃이 Makefile에 없으면 exit 2. `--check <브리프>`는 빠진 항목 목록과 exit 2를 낸다(`scripts/selftest.sh brief brief-cautions brief-sources brief-check`).
+- `scripts/ap-start.sh`: 시작 점검 한 번(설정 검사 → 실행자 잔량 4행 표 → 절전 방지를 Claude 세션에 묶기 → 도장 hook 설치 확인 → `ap-status.sh`). 사람이 볼 것이 있으면 exit 10.
+- `scripts/ap-status.sh`: 행 상태 파일과 계획 행 상태를 git(브랜치·병합·head·worktree·pid)과 대조한 표. 어긋나면 exit 10.
+- `scripts/rowstate.sh`: 행 상태 파일(`<본 저장소>/.autopilot/rows/<행>.json`, 프로젝트 `.gitignore`에 `.autopilot/`)의 필드 스키마 정본과 읽기·쓰기 도우미(`rowstate.sh fields`). 계획 파일에는 사람용 상태만 둔다.

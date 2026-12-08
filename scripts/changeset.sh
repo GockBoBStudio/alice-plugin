@@ -4,7 +4,7 @@
 #   0   점검할 것 없음(HEAD 그대로, 영역 안, 겹침 없음, T1 후보 없음)
 #   10  메인이 판단할 항목이 있음(needs_judgment에 사유)
 #   2   쓰는 법·상태 오류(기준 커밋을 모름, 행이 계획에 없음, 기준이 HEAD의 조상이 아님 등)
-# 기준 커밋: --base, 없으면 행 상태 파일 <본 저장소>/.autopilot/rows/<행>.json 의 "base".
+# 기준 커밋: --base, 없으면 행 상태 파일(스키마 정본·읽기·쓰기는 rowstate.sh)의 base.
 # 행이 없으면(--base만) 영역·겹침 점검은 건너뛰고 파일·T1만 낸다.
 # 하는 일
 #   1. HEAD가 기준에서 움직였으면(실행자가 몰래 커밋) 커밋 목록을 내고 git reset --soft <기준>으로 접는다.
@@ -41,12 +41,10 @@ cd "$root" || die "$root 로 갈 수 없다"
 root=$(pwd -P)
 g() { git -c core.quotepath=off "$@"; }
 
-if [ -z "$state_dir" ]; then
-  main_wt=$(git worktree list --porcelain | awk '/^worktree /{print substr($0,10); exit}')
-  state_dir="$main_wt/.autopilot/rows"
-fi
-state_file=""
-[ -z "$row" ] || state_file="$state_dir/$row.json"
+# rs <명령...>: 행 상태 파일 도우미. 상태 디렉터리 기본값도 거기서 정한다
+rs() { "$here/rowstate.sh" --root "$root" ${state_dir:+--state-dir "$state_dir"} "$@"; }
+have_state=false
+{ [ -z "$row" ] || ! rs exists "$row"; } || have_state=true
 
 # jl: 줄 목록을 JSON 문자열 배열로
 jl() { printf '%s\n' "$1" | jq -Rn '[inputs | select(length > 0)]'; }
@@ -127,13 +125,12 @@ plan_area() {
 # ---- 기준 커밋
 if [ -z "$base" ]; then
   [ -n "$row" ] || die "기준 커밋이 필요하다: <행>이나 --base"
-  [ -f "$state_file" ] || die "행 $row 의 상태 파일 $state_file 이 없다: --base로 기준을 준다"
-  base=$(jq -r '.base // empty' "$state_file") || die "$state_file 을 읽을 수 없다"
-  [ -n "$base" ] || die "$state_file 에 base가 없다"
+  [ "$have_state" = true ] || die "행 $row 의 상태 파일이 없다(rowstate.sh dir): --base로 기준을 준다"
+  base=$(rs get "$row" base) || die "행 $row 의 상태 파일에 base가 없다"
 fi
 base_c=$(git rev-parse --verify -q "$base^{commit}") || die "기준 $base 는 커밋이 아니다"
-if [ -n "$state_file" ] && [ -f "$state_file" ]; then
-  rec_wt=$(jq -r '.worktree // empty' "$state_file")
+if [ "$have_state" = true ]; then
+  rec_wt=$(rs get "$row" worktree) || rec_wt=""
   if [ -n "$rec_wt" ] && [ "$(cd "$rec_wt" 2>/dev/null && pwd -P)" != "$root" ]; then
     die "행 $row 가 기록한 worktree($rec_wt)가 아니다: 여기서 접지 않는다"
   fi
@@ -151,11 +148,8 @@ if [ "$head" != "$base_c" ]; then
   if [ "$fold" -eq 1 ]; then
     git reset --soft "$base_c" || die "git reset --soft $base_c 실패"
     folded=true
-    if [ -n "$state_file" ] && [ -f "$state_file" ]; then
-      tmp="$state_file.tmp.$$"
-      jq --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg from "$head" --arg to "$base_c" --argjson commits "$(jl "$commits")" \
-        '.folded = ((.folded // []) + [{at: $at, from: $from, to: $to, commits: $commits}])' "$state_file" > "$tmp" \
-        && mv "$tmp" "$state_file" || die "상태 파일 $state_file 에 기록하지 못했다"
+    if [ "$have_state" = true ]; then
+      printf '%s\n' "$commits" | rs fold "$row" "$head" "$base_c" || die "상태 파일에 접은 기록을 쓰지 못했다"
     fi
   fi
 fi
@@ -173,18 +167,14 @@ if [ -n "$row" ]; then
   else
     outside="$files"
   fi
-  if [ -d "$state_dir" ]; then
-    for sf in "$state_dir"/*.json; do
-      [ -f "$sf" ] || continue
-      oid=$(basename "$sf" .json)
-      [ "$oid" != "$row" ] || continue
-      [ "$(jq -r '.status // ""' "$sf")" != "완료" ] || continue
-      oarea=$(plan_area "$oid") || continue
-      [ -n "$oarea" ] || continue
-      hit=$(printf '%s\n' "$files" | gfilter match "$oarea")
-      [ -z "$hit" ] || overlap=$(printf '%s' "$overlap" | jq -c --arg r "$oid" --argjson f "$(jl "$hit")" '.[$r] = $f')
-    done
-  fi
+  for oid in $(rs rows); do
+    [ "$oid" != "$row" ] || continue
+    [ "$(rs get "$oid" status)" != "완료" ] || continue
+    oarea=$(plan_area "$oid") || continue
+    [ -n "$oarea" ] || continue
+    hit=$(printf '%s\n' "$files" | gfilter match "$oarea")
+    [ -z "$hit" ] || overlap=$(printf '%s' "$overlap" | jq -c --arg r "$oid" --argjson f "$(jl "$hit")" '.[$r] = $f')
+  done
 fi
 
 # ---- 5. T1 후보

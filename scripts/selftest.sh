@@ -3,7 +3,7 @@
 # 새 스크립트는 t_<이름> 함수를 더하고 NAMES에 이름을 적는다.
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
-NAMES=(ap-config changeset brief brief-cautions brief-sources brief-check)
+NAMES=(ap-config changeset rowstate status start brief brief-cautions brief-sources brief-check)
 fails=0
 sandbox=""
 cleanup() { [ -n "$sandbox" ] && rm -rf "$sandbox"; }
@@ -129,15 +129,16 @@ t_changeset() {
   # 상태 파일: 기준 읽기, 겹침, worktree 보호
   git -C "$d" checkout -q -- .; git -C "$d" clean -fdq
   mkdir -p "$sandbox/st"; rm -f "$sandbox/st"/*.json
-  printf '{"base":"%s","worktree":"%s"}\n' "$base" "$d" > "$sandbox/st/R1.json"
-  printf '{"base":"%s","worktree":"/elsewhere"}\n' "$base" > "$sandbox/st/R2.json"
+  rsh="$here/rowstate.sh"
+  "$rsh" --state-dir "$sandbox/st" set R1 base="$base" worktree="$d"
+  "$rsh" --state-dir "$sandbox/st" set R2 base="$base" worktree=/elsewhere
   mkdir -p "$d/b"; echo y > "$d/b/touch.txt"
   expect "상태 파일에서 기준 읽기 + 다른 행 영역과 겹침" 10 '"R2": [' "$cs" --root "$d" R1 --state-dir "$sandbox/st"
-  printf '{"base":"%s","status":"완료"}\n' "$base" > "$sandbox/st/R2.json"
+  "$rsh" --state-dir "$sandbox/st" set R2 status=완료
   expect "완료된 행과는 겹침으로 안 본다" 10 '"overlap": {}' "$cs" --root "$d" R1 --state-dir "$sandbox/st"
-  printf '{"base":"%s","worktree":"/elsewhere"}\n' "$base" > "$sandbox/st/R1.json"
+  "$rsh" --state-dir "$sandbox/st" set R1 worktree=/elsewhere
   expect "기록된 worktree가 아니면 exit 2" 2 "기록한 worktree" "$cs" --root "$d" R1 --state-dir "$sandbox/st"
-  printf '{"base":"%s","worktree":"%s"}\n' "$base" "$d" > "$sandbox/st/R1.json"
+  "$rsh" --state-dir "$sandbox/st" set R1 worktree="$d"
   rm -f "$d/b/touch.txt"
 
   # HEAD 이동: 커밋을 접고 파일에 포함, 상태 파일에 기록
@@ -326,6 +327,175 @@ t_brief-check() {
   sed 's/^| 룰셋 중립.*/| 룰셋 중립: 바뀐 글 |/' "$out" > "$sandbox/old.md"
   expect "표 행이 바뀌면 누락" 2 "- 보호 원칙 표: 룰셋 중립" brief --check "$sandbox/old.md"
   expect "없는 파일" 2 "없다" brief --check "$sandbox/none.md"
+}
+
+
+t_rowstate() {
+  local rsh="$here/rowstate.sh" d="$sandbox/rs"
+  rm -rf "$d"; mkdir -p "$d"
+  expect "set은 없는 파일을 만든다" 0 "" "$rsh" --state-dir "$d" set R1 status=진행 branch=srd-R1 worktree=/w base=abcdef1 executor=codex started_at=2026-12-08T00:00:00Z pid=123
+  expect "get 문자열" 0 "srd-R1" "$rsh" --state-dir "$d" get R1 branch
+  expect "get 숫자" 0 "123" "$rsh" --state-dir "$d" get R1 pid
+  expect "없는 행 get은 exit 1" 1 "" "$rsh" --state-dir "$d" get R9 pid
+  expect "없는 필드 get은 exit 2" 2 "스키마에 없는 필드" "$rsh" --state-dir "$d" get R1 nope
+  expect "상태 어휘 밖은 exit 2" 2 "형식 status" "$rsh" --state-dir "$d" set R1 status=끝
+  expect "pid가 숫자 아님" 2 "형식 int" "$rsh" --state-dir "$d" set R1 pid=abc
+  expect "시각 형식" 2 "형식 time" "$rsh" --state-dir "$d" set R1 started_at=어제
+  expect "sha 형식" 2 "형식 sha" "$rsh" --state-dir "$d" set R1 base=HEAD
+  expect "모르는 필드 쓰기" 2 "스키마에 없는 필드" "$rsh" --state-dir "$d" set R1 foo=1
+  expect "행 ID에 경로 문자" 2 "행 ID" "$rsh" --state-dir "$d" set ../x status=진행
+  expect "folded는 fold로만" 2 "fold" "$rsh" --state-dir "$d" set R1 folded=x
+  expect "검사 통과" 0 "" "$rsh" --state-dir "$d" check R1
+  expect "rows" 0 "R1" "$rsh" --state-dir "$d" rows
+  expect "병합 대기로 올리면" 0 "" "$rsh" --state-dir "$d" set R1 status="병합 대기"
+  expect "병합 대기는 head가 필요(check)" 10 "head" "$rsh" --state-dir "$d" check R1
+  printf 'a\nb\n' | "$rsh" --state-dir "$d" fold R1 1111111 2222222
+  printf 'c\n' | "$rsh" --state-dir "$d" fold R1 3333333 4444444
+  [ "$("$rsh" --state-dir "$d" get R1 folded | jq 'length')" = 2 ] && echo "ok   fold는 끝에 더한다" || { echo "FAIL fold 누적"; fails=$((fails+1)); }
+  [ "$(jq -r '.status' "$d/R1.json")" = "병합 대기" ] && echo "ok   set·fold가 다른 필드를 지우지 않는다" || { echo "FAIL 필드가 사라짐"; fails=$((fails+1)); }
+  [ -z "$(ls "$d" | grep -v '^R1.json$')" ] && echo "ok   임시 파일이 남지 않는다" || { echo "FAIL 임시 파일 잔재: $(ls "$d")"; fails=$((fails+1)); }
+  echo '{"row":"R5","status":"진행","bogus":1}' > "$d/R5.json"
+  expect "check는 스키마 밖 필드를 말한다" 10 "스키마에 없는 필드 bogus" "$rsh" --state-dir "$d" check R5
+  echo '{"row":"X","status":"완료"}' > "$d/R6.json"
+  expect "check는 row와 파일 이름 불일치를 말한다" 10 "파일 이름" "$rsh" --state-dir "$d" check R6
+  expect "fields 표" 0 "worktree" "$rsh" fields
+}
+
+# st_plan <행> <상태>: 모래상자 계획 파일에서 그 행의 "상태:" 꼬리를 바꾼다(상태가 빈 문자열이면 꼬리를 뗀다)
+st_plan() {
+  local f="$sandbox/cs/docs/plans/plan_x.md"
+  sed -i.bak -e "/^- \[ \] $1 /s/ — 상태: .*\$//" "$f"
+  [ -z "$2" ] || sed -i.bak -e "/^- \[ \] $1 /s/\$/ — 상태: $2/" "$f"
+  rm -f "$f.bak"
+}
+t_status() {
+  local as="$here/ap-status.sh" rsh="$here/rowstate.sh" d="$sandbox/cs" sd="$sandbox/st2" base tgt tip deadpid
+  cs_repo || { echo "FAIL 모래상자 저장소를 못 만듦"; fails=$((fails+1)); return; }
+  rm -rf "$sd" "$sandbox/wt-R1"; mkdir -p "$sd"
+  base=$(git -C "$d" rev-parse HEAD); tgt=$(git -C "$d" symbolic-ref --short HEAD)
+  rs() { "$rsh" --state-dir "$sd" "$@"; }
+  expect "기록 없음: 어긋남 없음" 0 "계획 행:" "$as" --root "$d" --state-dir "$sd"
+
+  # 병합 대기인데 브랜치가 없다
+  st_plan R3 진행
+  rs set R3 status="병합 대기" branch=srd-R3 worktree="$sandbox/nowhere" base="$base" head="$base" executor=codex started_at=2026-12-08T00:00:00Z
+  expect "병합 대기인데 브랜치 없음 → exit 10" 10 "브랜치 없음(srd-R3)" "$as" --root "$d" --state-dir "$sd"
+  expect "같은 곳에서 worktree 없음도 말한다" 10 "worktree 없음" "$as" --root "$d" --state-dir "$sd"
+  rm -f "$sd/R3.json"; st_plan R3 ""
+
+  # 정상 행: 브랜치 + worktree + head
+  git -C "$d" worktree add -q -b srd-R1 "$sandbox/wt-R1" "$base" || { echo "FAIL worktree 만들기"; fails=$((fails+1)); return; }
+  echo w > "$sandbox/wt-R1/a/w.txt"; git -C "$sandbox/wt-R1" add -A; git -C "$sandbox/wt-R1" -c user.name=t -c user.email=t@t commit -q -m work
+  tip=$(git -C "$d" rev-parse srd-R1)
+  st_plan R1 진행
+  rs set R1 status="병합 대기" branch=srd-R1 worktree="$sandbox/wt-R1" base="$base" head="$tip" executor=codex started_at=2026-12-08T00:00:00Z
+  expect "병합 대기 + 브랜치 + worktree + head 일치 → exit 0" 0 "병합 대기" "$as" --root "$d" --state-dir "$sd"
+  expect "표에 기록 상태가 보인다" 0 "병합 대기" "$as" --root "$d" --state-dir "$sd"
+  rs set R1 head="$base"
+  expect "기록한 head와 브랜치 끝이 다르면 exit 10" 10 "기록한 head" "$as" --root "$d" --state-dir "$sd"
+  rs set R1 head="$tip"
+  st_plan R1 ""
+  expect "계획이 남음인데 기록이 병합 대기 → exit 10" 10 "짝이 안 맞는다" "$as" --root "$d" --state-dir "$sd"
+  st_plan R1 "병합 대기"
+  expect "계획 병합 대기와 기록 병합 대기는 짝" 0 "" "$as" --root "$d" --state-dir "$sd"
+
+  # 진행: pid
+  rs set R1 status=진행 pid=$$
+  st_plan R1 진행
+  expect "진행 + 살아 있는 pid → exit 0" 0 "살아 있음" "$as" --root "$d" --state-dir "$sd"
+  sleep 0 & deadpid=$!; wait "$deadpid" 2>/dev/null
+  rs set R1 pid="$deadpid"
+  expect "진행인데 pid가 없으면 exit 10" 10 "pid $deadpid 가 없다" "$as" --root "$d" --state-dir "$sd"
+  rs set R1 status="병합 대기"; st_plan R1 "병합 대기"
+  expect "병합 대기는 pid가 없어도 정상" 0 "" "$as" --root "$d" --state-dir "$sd"
+
+  # worktree 이탈
+  mv "$sandbox/wt-R1" "$sandbox/wt-R1.moved"
+  expect "worktree 디렉터리가 사라지면 exit 10" 10 "worktree 없음" "$as" --root "$d" --state-dir "$sd"
+  mv "$sandbox/wt-R1.moved" "$sandbox/wt-R1"
+
+  # 계획 진행인데 상태 파일 없음
+  st_plan R3 진행
+  expect "계획이 진행인데 상태 파일 없음 → exit 10" 10 "상태 파일이 없다" "$as" --root "$d" --state-dir "$sd"
+  st_plan R3 ""
+
+  # 완료인데 브랜치가 병합 안 됨 / 병합 뒤
+  rs set R1 status=완료
+  st_plan R1 완료
+  expect "완료인데 브랜치가 병합되지 않음 → exit 10" 10 "병합되지 않았다" "$as" --root "$d" --state-dir "$sd"
+  rs set R1 status="병합 대기"; st_plan R1 "병합 대기"
+  git -C "$d" worktree remove --force "$sandbox/wt-R1"
+  git -C "$d" -c user.name=t -c user.email=t@t merge -q --no-ff -m merge srd-R1 >/dev/null
+  expect "병합된 브랜치가 병합 대기로 남음 → exit 10" 10 "이미 $tgt 에 병합됨" "$as" --root "$d" --state-dir "$sd"
+  rs set R1 status=완료; st_plan R1 완료
+  expect "병합 뒤 완료 기록 → exit 0" 0 "" "$as" --root "$d" --state-dir "$sd"
+  git -C "$d" branch -q -d srd-R1
+  expect "브랜치까지 지운 뒤에도 exit 0" 0 "" "$as" --root "$d" --state-dir "$sd"
+
+  # 보류-막힘은 브랜치를 보존해야 한다
+  sed -i.bak -e 's/^- \[ \] 보류-결정(나중에 다시) R2/- [ ] 보류-막힘(원인) R2/' "$d/docs/plans/plan_x.md"; rm -f "$d/docs/plans/plan_x.md.bak"
+  rs set R2 status=보류-막힘
+  expect "보류-막힘인데 브랜치 없음 → exit 10" 10 "보존할 브랜치가 없다" "$as" --root "$d" --state-dir "$sd"
+  git -C "$d" branch srd-R2 "$base"
+  expect "보류-막힘 + 브랜치 보존 → exit 0" 0 "" "$as" --root "$d" --state-dir "$sd"
+
+  # 기록 없는 행 브랜치는 참고
+  git -C "$d" branch srd-R9 "$base"
+  expect "기록 없는 행 브랜치는 참고로 보인다(어긋남 아님)" 0 "기록 없는 브랜치" "$as" --root "$d" --state-dir "$sd"
+  rs set R4 status=진행
+  expect "기록의 필수 필드 빠짐은 어긋남" 10 "기록: 상태 진행 에는" "$as" --root "$d" --state-dir "$sd"
+  expect "대상 브랜치가 없으면 exit 2" 2 "대상 브랜치" "$as" --root "$d" --state-dir "$sd" --target nope
+}
+
+t_start() {
+  local as="$here/ap-start.sh" d="$sandbox/cs" q="$sandbox/quota.json" sleeper out cpid i sd="$sandbox/st3"
+  cs_repo || { echo "FAIL 모래상자 저장소를 못 만듦"; fails=$((fails+1)); return; }
+  rm -rf "$sd"
+  cat > "$q" <<'JSON'
+{"codex":{"eligible":false,"reason":"주간 사용 89% > 허용 85.7%","five_hour_remaining_pct":100,"weekly_used_pct":89,"weekly_allowed_used_pct":85.7},
+ "agy":{"eligible":true,"reason":"통과","five_hour_remaining_pct":98,"weekly_used_pct":10,"weekly_allowed_used_pct":42.9},
+ "claude":{"eligible":true,"reason":"통과","five_hour_used_pct":5,"weekly_used_pct":47,"weekly_allowed_used_pct":57.1}}
+JSON
+  out=$("$as" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd" 2>&1)
+  [ "$(printf '%s\n' "$out" | grep -cE '^(agy|grok|codex|claude) ')" = 4 ] && echo "ok   잔량 표는 실행자 4행" || { echo "FAIL 잔량 표 행 수: $out"; fails=$((fails+1)); }
+  case "$out" in *"grok"*"조회 실패"*) echo "ok   응답에 없는 실행자는 조회 실패 행" ;; *) echo "FAIL grok 조회 실패 행 없음: $out"; fails=$((fails+1)) ;; esac
+  expect "잔량 판정 불가" 0 "불가" "$as" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd"
+
+  # 도장 hook
+  mkdir -p "$d/scripts/git-hooks"
+  expect "hook 디렉터리는 있는데 설치 안 됨 → exit 10" 10 "core.hooksPath" "$as" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd"
+  git -C "$d" config core.hooksPath scripts/git-hooks
+  expect "hook 설치됨 → exit 0" 0 "설치됨" "$as" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd"
+  # 행 상태 어긋남은 exit 10으로 올라온다
+  "$here/rowstate.sh" --state-dir "$sd" set R1 status="병합 대기" branch=srd-R1 worktree=/nowhere base=abcdef1 head=abcdef1 executor=codex started_at=2026-12-08T00:00:00Z
+  st_plan R1 진행
+  expect "행 상태 어긋남 → exit 10" 10 "브랜치 없음" "$as" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd"
+  rm -rf "$sd"; st_plan R1 ""
+  sed -i.bak -e '/^- `검사`:/d' "$d/CLAUDE.md" && rm -f "$d/CLAUDE.md.bak"
+  expect "설정이 틀리면 exit 2" 2 "키 검사" "$as" --root "$d" --no-sleep-guard
+  good_md > "$d/CLAUDE.md"
+
+  # 절전 방지: 세션 pid에 묶고, 세션이 끝나면 사라진다
+  expect "없는 세션 pid는 exit 2" 2 "세션 pid" "$as" --root "$d" --quota-json "$q" --session-pid 999999 --state-dir "$sd"
+  sleep 60 & sleeper=$!
+  out=$("$as" --root "$d" --quota-json "$q" --session-pid "$sleeper" --state-dir "$sd" 2>&1)
+  case "$out" in *"걸었다: caffeinate -ims -w $sleeper"*) echo "ok   caffeinate -ims -w <세션 pid>로 건다" ;; *) echo "FAIL 절전 방지 안 걸림: $out"; fails=$((fails+1)) ;; esac
+  cpid=$(printf '%s\n' "$out" | sed -n 's/.*caffeinate pid \([0-9]*\).*/\1/p')
+  if [ -n "$cpid" ] && pmset -g assertions 2>/dev/null | grep -q "pid $cpid(caffeinate).*PreventUserIdleSystemSleep"; then echo "ok   pmset에 PreventUserIdleSystemSleep가 있다"; else echo "FAIL pmset assertion 없음(caffeinate pid '$cpid')"; fails=$((fails+1)); fi
+  expect "같은 세션에는 다시 걸지 않는다" 0 "이미 걸려 있다" "$as" --root "$d" --quota-json "$q" --session-pid "$sleeper" --state-dir "$sd"
+  kill "$sleeper" 2>/dev/null; wait "$sleeper" 2>/dev/null
+  for i in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$cpid" 2>/dev/null || break; sleep 0.5; done
+  if kill -0 "$cpid" 2>/dev/null; then echo "FAIL 세션 종료 뒤에도 caffeinate가 남음"; fails=$((fails+1)); kill "$cpid"; else echo "ok   세션이 끝나면 caffeinate도 끝난다(-w에는 만료가 없다)"; fi
+  if pmset -g assertions 2>/dev/null | grep -q "pid $cpid(caffeinate)"; then echo "FAIL 종료 뒤에도 pmset assertion이 남음"; fails=$((fails+1)); else echo "ok   종료 뒤 pmset assertion이 사라진다"; fi
+  # 설정의 절전 방지: -t는 무시, -ims는 따름
+  cs_cfg '- `절전 방지`: `caffeinate -i -t 28800`'
+  sleep 60 & sleeper=$!
+  expect "설정의 -t는 쓰지 않는다" 0 "쓰지 않는다" "$as" --root "$d" --quota-json "$q" --session-pid "$sleeper" --state-dir "$sd"
+  kill "$sleeper" 2>/dev/null; wait "$sleeper" 2>/dev/null
+  sed -i.bak -e 's#caffeinate -i -t 28800#caffeinate -ims#' "$d/CLAUDE.md" && rm -f "$d/CLAUDE.md.bak"
+  sleep 60 & sleeper=$!
+  expect "설정의 절전 방지 명령을 따른다" 0 "걸었다: caffeinate -ims -w $sleeper" "$as" --root "$d" --quota-json "$q" --session-pid "$sleeper" --state-dir "$sd"
+  kill "$sleeper" 2>/dev/null; wait "$sleeper" 2>/dev/null
 }
 
 sandbox=$(mktemp -d "${TMPDIR:-/tmp}/ap-selftest.XXXXXX") || exit 1

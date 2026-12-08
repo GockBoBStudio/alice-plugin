@@ -1,0 +1,112 @@
+#!/bin/bash
+# ap-start.sh [--root <dir>] [--session-pid <pid>] [--no-sleep-guard] [--quota-json <파일>] [--state-dir <dir>]
+# autopilot 시작 점검 한 번: 설정 검사 → 실행자 잔량 표 → 절전 방지(B3) → 도장 hook 설치 확인 → ap-status.sh.
+#   exit 0  전부 통과
+#   exit 10 사람이 볼 것이 있다(hook 미설치, 행 상태 어긋남)
+#   exit 3  절전 방지를 걸 Claude 세션을 못 찾음(--session-pid <pid> 또는 --no-sleep-guard)
+#   exit 2  설정·쓰는 법 오류
+# 절전 방지(B3): caffeinate -ims -w <Claude 세션 pid>. 세션이 끝나면 같이 끝나고 만료가 없다. 시간(-t)·-d는 쓰지 않는다.
+#   설정 "절전 방지"의 명령이 있으면 그 명령에 -w <세션 pid>를 덧붙여 건다(-t·-d·-w가 든 설정은 무시하고 기본 명령).
+#   같은 세션에 이미 걸려 있으면 다시 걸지 않는다.
+# 잔량: python3 -I ~/.claude/scripts/agent-quota.py 의 JSON을 executor 4행 표로. --quota-json은 그 JSON 대신 읽을 파일(시험용).
+set -u
+here=$(cd "$(dirname "$0")" && pwd)
+die() { echo "ap-start: $*" >&2; exit 2; }
+
+root=""; session=""; guard=1; quota_json=""; state_dir=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --root) [ $# -ge 2 ] || die "--root에 디렉터리가 필요하다"; root="$2"; shift 2 ;;
+    --session-pid) [ $# -ge 2 ] || die "--session-pid에 pid가 필요하다"; session="$2"; shift 2 ;;
+    --no-sleep-guard) guard=0; shift ;;
+    --quota-json) [ $# -ge 2 ] || die "--quota-json에 파일이 필요하다"; quota_json="$2"; shift 2 ;;
+    --state-dir) [ $# -ge 2 ] || die "--state-dir에 디렉터리가 필요하다"; state_dir="$2"; shift 2 ;;
+    *) die "알 수 없는 인자 $1" ;;
+  esac
+done
+if [ -z "$root" ]; then
+  root=$(git rev-parse --show-toplevel 2>/dev/null) || die "git 저장소 밖이다: --root <dir>"
+fi
+cd "$root" || die "$root 로 갈 수 없다"
+root=$(pwd -P)
+command -v jq >/dev/null || die "jq가 필요하다"
+rc=0
+
+echo "== 설정"
+"$here/ap-config.sh" --root "$root" --check || exit 2
+echo "ok"
+
+echo "== 실행자 잔량"
+if [ -n "$quota_json" ]; then q=$(cat "$quota_json" 2>&1); qrc=$?; else q=$(python3 -I "$HOME/.claude/scripts/agent-quota.py" 2>&1); qrc=$?; fi
+{
+  printf '실행자\t판정\t사용\t사유\n'
+  for name in agy grok codex claude; do
+    printf '%s' "$q" | jq -r --arg n "$name" '
+      def pct: if . == null then "?" else tostring + "%" end;
+      (.[$n] // null) as $e
+      | if $e == null or ($e | type) != "object" or ($e.eligible == null) then
+          [$n, "조회 실패", "-", ($e.error // $e.reason // "응답에 없음")]
+        else
+          [$n, (if $e.eligible then "가능" else "불가" end),
+           (if $n == "grok" then "주기 " + ($e.cycle_used_pct | pct) + "/허용 " + ($e.cycle_allowed_used_pct | pct)
+            elif $n == "claude" then "5h " + ($e.five_hour_used_pct | pct) + " 주간 " + ($e.weekly_used_pct | pct) + "/허용 " + ($e.weekly_allowed_used_pct | pct)
+            else "5h 잔량 " + ($e.five_hour_remaining_pct | pct) + " 주간 " + ($e.weekly_used_pct | pct) + "/허용 " + ($e.weekly_allowed_used_pct | pct) end),
+           ($e.reason // "-")]
+        end | @tsv' 2>/dev/null \
+      || printf '%s\t조회 실패\t-\t잔량 응답을 읽을 수 없다(exit %s)\n' "$name" "$qrc"
+  done
+} | column -t -s $'\t'
+
+echo "== 절전 방지"
+if [ "$guard" -eq 0 ]; then
+  echo "건너뜀(--no-sleep-guard)"
+else
+  if [ -z "$session" ]; then
+    # 조상 중 comm이 claude인 첫 프로세스
+    p=$$
+    while [ -n "$p" ] && [ "$p" -gt 1 ]; do
+      c=$(ps -o comm= -p "$p" 2>/dev/null | sed 's#.*/##')
+      if [ "$c" = "claude" ]; then session="$p"; break; fi
+      p=$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ')
+    done
+  fi
+  [ -n "$session" ] || { echo "Claude 세션을 조상에서 찾지 못했다: --session-pid <pid> 또는 --no-sleep-guard" >&2; exit 3; }
+  kill -0 "$session" 2>/dev/null || die "세션 pid $session 이 없다"
+  cmd="caffeinate -ims"
+  if cfg=$("$here/ap-config.sh" --root "$root" "절전 방지" 2>/dev/null); then
+    case " $cfg " in
+      *" -t "*|*" -d "*|*" -w "*|*"-t"[0-9]*) echo "설정 절전 방지 '$cfg' 는 쓰지 않는다(-t·-d·-w는 B3가 정한다): 기본 '$cmd' 로 건다" ;;
+      *) cmd="$cfg" ;;
+    esac
+  fi
+  have=$(ps -axo pid=,command= | awk -v s="$session" '$2 ~ /caffeinate$/ { for (i = 3; i < NF; i++) if ($i == "-w" && $(i+1) == s) { print $1; exit } }')
+  if [ -n "$have" ]; then
+    echo "이미 걸려 있다: caffeinate pid $have (세션 ${session}에 묶임)"
+  else
+    $cmd -w "$session" >/dev/null 2>&1 &
+    cpid=$!
+    disown "$cpid" 2>/dev/null
+    sleep 0.3
+    kill -0 "$cpid" 2>/dev/null || { echo "caffeinate가 바로 끝났다: $cmd -w $session" >&2; exit 3; }
+    echo "걸었다: $cmd -w $session (caffeinate pid $cpid, 세션이 끝나면 풀림)"
+  fi
+fi
+
+echo "== 검사 도장 hook"
+if [ -d "$root/scripts/git-hooks" ]; then
+  hp=$(git -C "$root" config core.hooksPath || true)
+  if [ -n "$hp" ] && [ "$(cd "$root/$hp" 2>/dev/null && pwd -P)" = "$(cd "$root/scripts/git-hooks" && pwd -P)" ]; then
+    echo "설치됨(core.hooksPath=$hp)"
+  else
+    echo "scripts/git-hooks 가 있는데 core.hooksPath 가 가리키지 않는다(현재 '$hp'): 검사 명령(make verify 또는 make hooks)으로 설치"
+    rc=10
+  fi
+else
+  echo "해당 없음(scripts/git-hooks 없음)"
+fi
+
+echo "== 행 상태"
+"$here/ap-status.sh" --root "$root" ${state_dir:+--state-dir "$state_dir"}
+src=$?
+[ "$src" -eq 0 ] || { [ "$src" -eq 10 ] && rc=10 || exit "$src"; }
+exit "$rc"
