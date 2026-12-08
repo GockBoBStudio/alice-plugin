@@ -1,0 +1,61 @@
+#!/bin/bash
+# 실행자 전용 git hook(E2). dispatch.sh가 실행자 프로세스 환경에 GIT_CONFIG_PARAMETERS로
+# core.hooksPath=<이 디렉터리>를 넣는다. 이 디렉터리의 hook 이름은 모두 이 파일을 가리키는 심볼릭 링크다.
+#   pre-commit·pre-merge-commit·pre-push: 늘 거부한다(실행자는 커밋·병합·푸시하지 않는다).
+#   reference-transaction: prepared 단계에서 브랜치·태그·분리된 HEAD를 움직이는 갱신을 거부한다.
+#     --no-verify 커밋, fast-forward 병합, cherry-pick·rebase·reset처럼 위 hook을 거치지 않는 길도 여기서 막힌다.
+#   그 밖의 hook과, 거부하지 않은 reference-transaction은 프로젝트의 원래 hook으로 넘긴다.
+# 원래 hook 디렉터리: 이 덮어쓰기를 뺀 core.hooksPath(상대 경로는 worktree 루트 기준), 없으면 <git common dir>/hooks.
+set -u
+name=$(basename "$0")
+self=$(cd "$(dirname "$0")" && pwd -P)
+refuse() {
+  {
+    echo "실행자는 커밋·푸시하지 않는다. 변경을 남기고 보고하라."
+    echo "(autopilot executor-githooks: $name${1:+, $1}. 메인이 검사 뒤 커밋·병합한다)"
+  } >&2
+  exit 1
+}
+
+project_hook() {
+  local hp top dir
+  hp=$(env -u GIT_CONFIG_PARAMETERS -u GIT_CONFIG_COUNT git config --get core.hooksPath 2>/dev/null || true)
+  if [ -n "$hp" ]; then
+    case "$hp" in
+      /*) dir="$hp" ;;
+      "~/"*) dir="$HOME/${hp#\~/}" ;;
+      *) top=$(git rev-parse --show-toplevel 2>/dev/null) || return 1; dir="$top/$hp" ;;
+    esac
+  else
+    dir=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)/hooks || return 1
+  fi
+  dir=$(cd "$dir" 2>/dev/null && pwd -P) || return 1
+  [ "$dir" != "$self" ] || return 1
+  [ -x "$dir/$name" ] || return 1
+  printf '%s\n' "$dir/$name"
+}
+
+case "$name" in
+  pre-commit|pre-merge-commit|pre-push) refuse ;;
+  reference-transaction)
+    input=$(cat)
+    if [ "${1:-}" = prepared ]; then
+      zero=0000000000000000000000000000000000000000
+      while read -r old new ref; do
+        [ -n "${ref:-}" ] || continue
+        case "$old$new" in *ref:*) continue ;; esac
+        [ "$old" != "$new" ] || continue
+        case "$ref" in
+          refs/heads/*|refs/tags/*) refuse "$ref" ;;
+          # 분리된 HEAD 위의 커밋만 막는다(분리 자체는 old가 0이라 통과)
+          HEAD) [ "$old" = "$zero" ] || [ "$new" = "$zero" ] || refuse "$ref" ;;
+        esac
+      done <<EOF
+$input
+EOF
+    fi
+    if h=$(project_hook); then printf '%s\n' "$input" | "$h" "$@"; exit $?; fi
+    exit 0 ;;
+esac
+if h=$(project_hook); then exec "$h" "$@"; fi
+exit 0

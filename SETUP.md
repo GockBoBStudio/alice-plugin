@@ -1,9 +1,9 @@
 # autopilot 도입
 
 ## 프로젝트 준비
-- [ ] 행 단위 계획 파일: 행 ID·범위·경계·**의존**·상태·승인된 계약/완료 기준·결정 칸. 상태 값 `남음/진행/병합 대기/완료/보류-결정/보류-막힘/취소`
+- [ ] 행 단위 계획 파일: 행 ID·범위·경계·**의존**·**등급**(`등급: 상|중`, `scripts/dispatch.sh`가 모델을 고른다)·상태·승인된 계약/완료 기준·결정 칸. 상태 값 `남음/진행/병합 대기/완료/보류-결정/보류-막힘/취소`
 - [ ] 한 줄로 통과/실패가 갈리는 검사 명령(예 `make verify`)과 전체 검사(통합 시험 포함)
-- [ ] 허용 목록: 스킬이 무인으로 돌리는 명령 전부(검사, git, 리뷰, 실행자 CLI(`codex`·`agy`·`cursor-agent`), 잔량 스크립트 등)
+- [ ] 허용 목록: 스킬이 무인으로 돌리는 명령 전부(검사(`scripts/ap-run.sh`로 감쌈), git, 리뷰, `scripts/dispatch.sh`와 그것이 띄우는 실행자 CLI(`codex`·`agy`·`cursor-agent`), 잔량 스크립트 등)
 - [ ] 프로젝트 CLAUDE.md에 아래 `## autopilot` 절을 두고 `scripts/ap-config.sh --check`가 exit 0인지 확인
 
 ## CLAUDE.md `## autopilot` 키 (기계 값)
@@ -34,3 +34,5 @@
 - `scripts/ap-status.sh`: 행 상태 파일과 계획 행 상태를 git(브랜치·병합·head·worktree·pid)과 대조한 표. 어긋나면 exit 10.
 - `scripts/claude-hook.sh`: Claude Code PreToolUse 보조 hook(`--no-verify`·`-c core.hooksPath`·`git branch -D`·서브에이전트의 `git commit|push|merge` 거부, 표지가 있을 때 brief.sh 표지 없는 Agent는 경고). 다른 프로젝트는 `.claude/settings.json`의 `hooks.PreToolUse`에 `{"matcher":"Bash","hooks":[{"type":"command","command":"$HOME/.claude/skills/autopilot/scripts/claude-hook.sh"}]}`를 등록한다(matcher는 `Bash`만, REPL은 걸지 않는다). 시험은 `scripts/selftest.sh claude-hook`.
 - `scripts/rowstate.sh`: 행 상태 파일(`<본 저장소>/.autopilot/rows/<행>.json`, 프로젝트 `.gitignore`에 `.autopilot/`)의 필드 스키마 정본과 읽기·쓰기 도우미(`rowstate.sh fields`). 계획 파일에는 사람용 상태만 둔다.
+- `scripts/ap-run.sh <초|설정 키> -- <명령>`: 시간 한도(넘으면 프로세스 그룹 전체를 멈추고 exit 142)·절전 방지(`caffeinate -ims -w`)·출력 파일·종료 코드 파일을 한 번에. 검사와 셸 실행자가 이 경로로 돈다(`scripts/selftest.sh ap-run`).
+- `scripts/dispatch.sh <행> [--fix <파일>|--resume <세션>|--skip <실행자>] [--dry-run]`: 실행자를 부르는 유일한 길. 브리프 조립·점검, 잔량·점유로 실행자 고르기(`executors.tsv`), `ap-run.sh`로 실행, 실행자 환경의 커밋·병합·푸시 차단(`executor-githooks/`), 행 상태 기록. 종료 코드는 스크립트 머리(`scripts/selftest.sh dispatch executor-hooks`).

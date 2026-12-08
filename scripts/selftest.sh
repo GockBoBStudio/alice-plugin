@@ -3,7 +3,7 @@
 # 새 스크립트는 t_<이름> 함수를 더하고 NAMES에 이름을 적는다.
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
-NAMES=(ap-config changeset rowstate status start brief brief-cautions brief-sources brief-check claude-hook)
+NAMES=(ap-config changeset rowstate status start brief brief-cautions brief-sources brief-check ap-run executor-hooks dispatch claude-hook)
 fails=0
 sandbox=""
 cleanup() { [ -n "$sandbox" ] && rm -rf "$sandbox"; }
@@ -330,71 +330,6 @@ t_brief-check() {
 }
 
 
-t_claude-hook() {
-  local h="$here/claude-hook.sh" d="$sandbox/hook-proj"
-  # hk <tool> <agent_id|-> <명령 또는 프롬프트>: PreToolUse JSON을 stdin으로 넣고 hook의 stdout과 exit를 "exit=N <출력>"으로 낸다
-  hk() {
-    local tool="$1" aid="$2" body="$3" json out rc
-    json=$(jq -n --arg t "$tool" --arg a "$aid" --arg b "$body" --arg cwd "$d" \
-      '{tool_name:$t, cwd:$cwd} + (if $a == "-" then {} else {agent_id:$a} end)
-       + (if $t == "Bash" then {tool_input:{command:$b}} elif $t == "REPL" then {tool_input:{code:$b}} else {tool_input:{prompt:$b}} end)')
-    out=$(printf '%s' "$json" | "$h" 2>&1); rc=$?
-    printf 'exit=%s %s' "$rc" "$out"
-  }
-  # chk <설명> <기대 조각 또는 빈 값(=출력 없음)> <hk 결과>
-  chk() {
-    local desc="$1" frag="$2" got="$3"
-    case "$got" in exit=0*) ;; *) echo "FAIL $desc: exit 0이 아님: $got"; fails=$((fails+1)); return ;; esac
-    if [ -z "$frag" ]; then
-      if [ "$got" = "exit=0 " ]; then echo "ok   $desc"; else echo "FAIL $desc: 통과여야 하는데 출력이 있음: $got"; fails=$((fails+1)); fi
-    else
-      case "$got" in *"$frag"*) echo "ok   $desc" ;; *) echo "FAIL $desc: 출력에 '$frag' 없음: $got"; fails=$((fails+1)) ;; esac
-    fi
-  }
-  command -v jq >/dev/null || { echo "FAIL jq 없음"; fails=$((fails+1)); return; }
-  rm -rf "$d"; mkdir -p "$d" && git -C "$d" init -q
-
-  chk "git commit --no-verify 거부" '"permissionDecision": "deny"' "$(hk Bash - 'git commit --no-verify -m x')"
-  chk "거부 메시지가 고칠 방법을 말한다" 'make verify로 도장을' "$(hk Bash - 'git commit -m x --no-verify')"
-  chk "git commit -n 거부" '--no-verify 금지' "$(hk Bash - 'git commit -n -m x')"
-  chk "git push --no-verify 거부" '--no-verify 금지' "$(hk Bash - 'git -C /x push --no-verify origin main')"
-  chk "git -c core.hooksPath 거부" 'core.hooksPath 금지' "$(hk Bash - 'git -c core.hooksPath=/dev/null commit -m x')"
-  chk "core.hookspath 대소문자 무시" 'core.hooksPath 금지' "$(hk Bash - 'git -c core.hookspath=/x status')"
-  chk "git branch -D 거부" 'git branch -D 금지' "$(hk Bash - 'git branch -D srd-06-11')"
-  chk "git branch -fD 거부" 'git branch -D 금지' "$(hk Bash - 'git branch -fD srd-06-11')"
-  chk "&& 뒤의 거부 명령도 잡는다" '--no-verify 금지' "$(hk Bash - 'cd /x && git commit --no-verify')"
-  chk "; 뒤의 거부 명령도 잡는다" 'git branch -D 금지' "$(hk Bash - 'git branch -d a; git branch -D b')"
-  chk "환경 변수 접두를 건너뛴다" '--no-verify 금지' "$(hk Bash - 'FOO=1 git commit --no-verify')"
-  chk "서브에이전트의 git commit 거부" '서브에이전트의 git commit 금지' "$(hk Bash sub1 'git commit -m x')"
-  chk "서브에이전트의 git push 거부" '서브에이전트의 git push 금지' "$(hk Bash sub1 'git push origin main')"
-  chk "서브에이전트의 git -C 병합 거부" '서브에이전트의 git merge 금지' "$(hk Bash sub1 'git -C /x merge --no-ff srd-x')"
-  chk "메인의 git commit은 통과" '' "$(hk Bash - 'git commit -m x')"
-  chk "메인의 git merge·push는 통과" '' "$(hk Bash - 'git merge --no-ff srd-x && git push')"
-  chk "서브에이전트의 git status·diff·add는 통과" '' "$(hk Bash sub1 'git status && git diff && git add -A')"
-  chk "git branch -d는 통과" '' "$(hk Bash - 'git branch -d srd-x')"
-  chk "문자열 안의 git 문구는 통과" '' "$(hk Bash - 'echo "git commit --no-verify"')"
-  chk "git 아닌 명령의 --no-verify는 통과" '' "$(hk Bash - 'npm publish --no-verify')"
-  # REPL 호출 자체는 입력이 무엇이든 통과(REPL을 거부하면 code mode 전체가 막힌다)
-  chk "REPL: --no-verify 문구도 통과" '' "$(hk REPL - 'await $\`git commit --no-verify\`')"
-  chk "REPL: 서브에이전트여도 통과" '' "$(hk REPL sub1 'await $\`git push\`')"
-  chk "REPL: git branch -D 통과" '' "$(hk REPL - 'git branch -D x')"
-  chk "모르는 도구 이름은 통과" '' "$(hk Edit - 'git commit --no-verify')"
-  # fail open
-  chk "깨진 JSON은 통과" '' "exit=0 $(printf 'not json{' | "$h" 2>&1)"
-  chk "빈 입력은 통과" '' "exit=0 $(printf '' | "$h" 2>&1)"
-  # D4: 표지(.autopilot/active)가 있을 때만, 거부가 아니라 경고
-  chk "표지 없으면 Agent 프롬프트는 통과" '' "$(hk Agent - '그냥 작업해')"
-  mkdir -p "$d/.autopilot" && : > "$d/.autopilot/active"
-  chk "표지 있고 brief 표지 없는 Agent는 경고" 'brief.sh 표지' "$(hk Agent - '그냥 작업해')"
-  case "$(hk Agent - '그냥 작업해')" in *deny*) echo "FAIL D4 경고가 거부를 냈다"; fails=$((fails+1)) ;; *) echo "ok   D4는 경고만(거부 아님)" ;; esac
-  chk "SendMessage도 경고" 'brief.sh 표지' "$(hk SendMessage - '계속해')"
-  chk "brief 표지가 있으면 통과" '' "$(hk Agent - '<!-- brief.sh 행=06-11 계획=x.md -->
-작업')"
-  rm -rf "$d"
-  # 보조임을 고정: 1차 층(git hook·brief.sh 시험)은 이 스크립트를 부르지 않는다
-  if grep -l 'claude-hook' "$here"/*.sh | grep -v -e 'claude-hook.sh' -e 'selftest.sh' | grep -q .; then echo "FAIL 다른 스크립트가 claude-hook.sh에 기댄다(보조 층이어야 한다)"; fails=$((fails+1)); else echo "ok   다른 스크립트는 claude-hook.sh에 기대지 않는다"; fi
-}
-
 t_rowstate() {
   local rsh="$here/rowstate.sh" d="$sandbox/rs"
   rm -rf "$d"; mkdir -p "$d"
@@ -424,6 +359,12 @@ t_rowstate() {
   echo '{"row":"X","status":"완료"}' > "$d/R6.json"
   expect "check는 row와 파일 이름 불일치를 말한다" 10 "파일 이름" "$rsh" --state-dir "$d" check R6
   expect "fields 표" 0 "worktree" "$rsh" fields
+  "$rsh" --state-dir "$d" set R1 session=s-1
+  expect "unset은 필드를 지운다" 0 "" "$rsh" --state-dir "$d" unset R1 pid session
+  expect "지운 필드는 없다" 1 "" "$rsh" --state-dir "$d" get R1 session
+  expect "unset은 다른 필드를 남긴다" 0 "srd-R1" "$rsh" --state-dir "$d" get R1 branch
+  expect "row는 못 지운다" 2 "지울 수 없다" "$rsh" --state-dir "$d" unset R1 row
+  expect "모르는 필드는 못 지운다" 2 "스키마에 없는 필드" "$rsh" --state-dir "$d" unset R1 nope
 }
 
 # st_plan <행> <상태>: 모래상자 계획 파일에서 그 행의 "상태:" 꼬리를 바꾼다(상태가 빈 문자열이면 꼬리를 뗀다)
@@ -561,6 +502,300 @@ JSON
   sleep 60 & sleeper=$!
   expect "설정의 절전 방지 명령을 따른다" 0 "걸었다: caffeinate -ims -w $sleeper" "$as" --root "$d" --quota-json "$q" --session-pid "$sleeper" --state-dir "$sd"
   kill "$sleeper" 2>/dev/null; wait "$sleeper" 2>/dev/null
+}
+
+t_ap-run() {
+  local ar="$here/ap-run.sh" o="$sandbox/apr" p cp i
+  rm -rf "$o"
+  expect "시간 한도를 넘기면 exit 142" 142 "시간 한도 2초를 넘겨 멈췄다" "$ar" --out "$o" 2 -- sleep 5
+  expect "결과 파일에 시간 한도" 0 "시간 한도" cat "$o/exit"
+  [ "$(head -1 "$o/exit")" = 142 ] && echo "ok   결과 파일 첫 줄은 142" || { echo "FAIL 결과 파일: $(cat "$o/exit")"; fails=$((fails+1)); }
+  expect "손자 프로세스까지 멈춘다" 142 "" "$ar" --out "$o" 2 -- sh -c 'sleep 41 & sleep 42'
+  sleep 0.3
+  if pgrep -f 'sleep 4[12]' >/dev/null; then echo "FAIL 한도 뒤 손자 프로세스가 남음"; fails=$((fails+1)); pkill -f 'sleep 4[12]'; else echo "ok   한도 뒤 남은 프로세스 없음"; fi
+  expect "명령이 남긴 백그라운드 프로세스도 정리한다" 0 "통과" "$ar" --out "$o" 10 -- sh -c 'sleep 43 & exit 0'
+  sleep 0.3
+  if pgrep -f 'sleep 43' >/dev/null; then echo "FAIL 끝난 뒤 백그라운드가 남음"; fails=$((fails+1)); pkill -f 'sleep 43'; else echo "ok   끝난 뒤 남은 프로세스 없음"; fi
+  expect "종료 코드를 그대로 낸다" 3 "실패" "$ar" --out "$o" 10 -- sh -c 'echo 표준출력; echo 오류 >&2; exit 3'
+  expect "실패면 출력 끝을 보인다" 3 "오류" "$ar" --out "$o" 10 -- sh -c 'echo 오류 >&2; exit 3'
+  "$ar" --out "$o" --split 10 -- sh -c 'echo 표준출력; echo 오류 >&2' >/dev/null
+  [ "$(cat "$o/output")" = 표준출력 ] && [ "$(cat "$o/stderr")" = 오류 ] && echo "ok   --split은 stdout·stderr를 나눈다" || { echo "FAIL --split"; fails=$((fails+1)); }
+  expect "stdin은 /dev/null" 0 "" "$ar" --out "$o" 5 -- sh -c 'cat'
+  expect "없는 명령은 127" 127 "실행하지 못했다" "$ar" --out "$o" 5 -- no-such-command-x
+  mk -e ''
+  expect "설정 키로 한도 읽기" 0 "통과" "$ar" --root "$sandbox" --out "$o" "시간 한도" -- true
+  expect "한도가 숫자도 키도 아니면 exit 2" 2 "SETUP.md에 없는 키" "$ar" --root "$sandbox" --out "$o" 엉터리 -- true
+  expect "-- 없이 부르면 exit 2" 2 "사용" "$ar" 5 true
+  # 절전 방지: 도는 동안 caffeinate -w <ap-run pid>가 있고, 끝나면 사라진다
+  "$ar" --out "$o" 10 -- sleep 2 >/dev/null & p=$!
+  cp=""; for i in 1 2 3 4 5 6 7 8 9 10; do cp=$(ps -axo pid=,command= | awk -v s="$p" '$2 ~ /caffeinate$/ { for (i = 3; i < NF; i++) if ($i == "-w" && $(i+1) == s) print $1 }'); [ -z "$cp" ] || break; sleep 0.2; done
+  if [ -n "$cp" ] && pmset -g assertions 2>/dev/null | grep -q "pid $cp(caffeinate).*PreventUserIdleSystemSleep"; then echo "ok   도는 동안 caffeinate -ims -w <자기 pid>"; else echo "FAIL 절전 방지 없음(caffeinate '$cp')"; fails=$((fails+1)); fi
+  wait "$p"
+  for i in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$cp" 2>/dev/null || break; sleep 0.3; done
+  if [ -n "$cp" ] && kill -0 "$cp" 2>/dev/null; then echo "FAIL 끝난 뒤 caffeinate가 남음"; fails=$((fails+1)); else echo "ok   끝나면 절전 방지도 풀린다"; fi
+}
+
+# 실행자 git hook을 쓰는 환경으로 git을 부른다
+xgit() { env GIT_CONFIG_PARAMETERS="'core.hooksPath=$(cd "$here/../executor-githooks" && pwd -P)'" git "$@"; }
+
+t_executor-hooks() {
+  local d="$sandbox/xh" r="$sandbox/xh-remote.git"
+  rm -rf "$d" "$r"; mkdir -p "$d/ph"
+  git init -q -b main "$d" && git init -q --bare "$r" || { echo "FAIL 저장소를 못 만듦"; fails=$((fails+1)); return; }
+  git -C "$d" config user.name t; git -C "$d" config user.email t@t
+  printf '#!/bin/sh\necho post-checkout >> "%s/marker"\n' "$d" > "$d/ph/post-checkout"
+  printf '#!/bin/sh\necho project-pre-commit >> "%s/marker"\n' "$d" > "$d/ph/pre-commit"
+  chmod +x "$d/ph/"*
+  git -C "$d" config core.hooksPath ph
+  echo a > "$d/a"; git -C "$d" add a ph; git -C "$d" commit -qm base
+  git -C "$d" branch other; git -C "$d" checkout -q other; echo o > "$d/o"; git -C "$d" add o; git -C "$d" commit -qm o; git -C "$d" checkout -q main
+  git -C "$d" remote add origin "$r"
+  rm -f "$d/marker"
+  local base; base=$(git -C "$d" rev-parse HEAD)
+  expect "읽기 명령은 된다(status)" 0 "" xgit -C "$d" status --short
+  echo b > "$d/b"; xgit -C "$d" add b
+  expect "실행자 환경의 commit은 거부" 1 "실행자는 커밋·푸시하지 않는다. 변경을 남기고 보고하라" xgit -C "$d" commit -qm x
+  expect "--no-verify도 거부(reference-transaction)" 128 "실행자는 커밋·푸시하지 않는다" xgit -C "$d" commit -q --no-verify -m x
+  expect "commit-tree + update-ref도 거부" 128 "reference-transaction" sh -c 'cd "$1" && t=$(git write-tree) && c=$(git commit-tree "$t" -p HEAD -m y) && GIT_CONFIG_PARAMETERS="$2" git update-ref refs/heads/main "$c"' _ "$d" "'core.hooksPath=$(cd "$here/../executor-githooks" && pwd -P)'"
+  expect "fast-forward 병합도 거부" 128 "refs/heads/main" xgit -C "$d" merge -q --ff-only other
+  expect "브랜치 만들기도 거부" 128 "refs/heads/nb" xgit -C "$d" checkout -q -b nb
+  expect "push는 pre-push가 거부" 1 "실행자는 커밋·푸시하지 않는다" xgit -C "$d" push -q origin main
+  expect "stash는 된다" 0 "" xgit -C "$d" stash -q
+  expect "브랜치 전환은 된다" 0 "" xgit -C "$d" checkout -q other
+  expect "다른 hook은 프로젝트 hook으로 넘긴다(post-checkout)" 0 "post-checkout" cat "$d/marker"
+  xgit -C "$d" checkout -q main; xgit -C "$d" stash pop -q
+  expect "분리된 HEAD는 된다" 0 "" xgit -C "$d" checkout -q --detach
+  expect "분리된 HEAD 위 커밋은 거부" 128 "HEAD" xgit -C "$d" commit -q --no-verify -m det
+  xgit -C "$d" checkout -q main
+  [ "$(git -C "$d" rev-parse HEAD)" = "$base" ] && echo "ok   실행자 환경에서 HEAD가 움직이지 않았다" || { echo "FAIL HEAD가 움직임"; fails=$((fails+1)); }
+  expect "환경 없이(메인)는 커밋되고 프로젝트 pre-commit이 돈다" 0 "" git -C "$d" commit -qm main
+  expect "메인 커밋 때 프로젝트 pre-commit" 0 "project-pre-commit" cat "$d/marker"
+}
+
+# dp_box: dispatch.sh 시험용 git 모래상자($sandbox/dp, 행 R5 브랜치), 상태 디렉터리 $sandbox/dpst, 가짜 실행자 PATH
+dp_box() {
+  local d="$sandbox/dp" fb="$sandbox/fakebin" tb="$sandbox/toolbin" n
+  brief_box
+  rm -rf "$d" "$sandbox/dpst" "$sandbox/runs" "$sandbox/fakelog" "$fb" "$tb"; mkdir -p "$d" "$sandbox/fakelog" "$fb" "$tb"
+  cp -R "$sandbox/CLAUDE.md" "$sandbox/Makefile" "$sandbox/docs" "$d/"
+  sed -i.bak -e 's/`3600`/`4`/' "$d/CLAUDE.md"
+  sed -i.bak -e 's/^- \[ \] \*\*R5 빠진 경로 재건:\*\*/& — 등급: 상 —/' "$d/docs/plans/plan_a.md"
+  rm -f "$d/CLAUDE.md.bak" "$d/docs/plans/plan_a.md.bak"
+  printf '.autopilot/\n' > "$d/.gitignore"
+  git init -q -b main "$d" && git -C "$d" add -A && git -C "$d" -c user.name=t -c user.email=t@t commit -qm base || return 1
+  git -C "$d" checkout -q -b srd-R5
+  ln -s "$(command -v jq)" "$tb/jq"
+  cat > "$fb/fake-executor" <<'SH'
+#!/bin/bash
+# 가짜 실행자: 인자·환경을 기록하고, 커밋을 시도해 거부 메시지를 남기고, 진짜 CLI 모양의 결과를 낸다
+name=$(basename "$0"); log="$FAKE_LOG/$name.$(date +%s).$$"
+{
+  echo "cwd=$(pwd -P)"
+  echo "GIT_CONFIG_PARAMETERS=${GIT_CONFIG_PARAMETERS:-}"
+  echo "AUTOPILOT_EXECUTOR=${AUTOPILOT_EXECUTOR:-}"
+  for a in "$@"; do case "$a" in *$'\n'*) echo "arg=<프롬프트>"; printf '%s\n' "$a" > "$log.prompt" ;; *) echo "arg=$a" ;; esac; done
+  echo "fake $name" >> fake-change.txt
+  git add -A >/dev/null 2>&1
+  git -c user.name=f -c user.email=f@f commit -qm "실행자가 몰래 커밋" 2>&1; echo "commit rc=$?"
+  git -c user.name=f -c user.email=f@f commit -q --no-verify -m "실행자가 몰래 커밋2" 2>&1; echo "commit-no-verify rc=$?"
+} > "$log" 2>&1
+[ -z "${FAKE_SLEEP:-}" ] || sleep "$FAKE_SLEEP"
+case "$name" in
+  agy) printf '{"status":"done","response":"가짜 agy","denied_actions":[],"conversation_id":"conv-agy-1"}\n' ;;
+  cursor-agent) printf '{"is_error":false,"result":"가짜 grok","session_id":"sess-grok-1"}\n' ;;
+  codex)
+    echo "session id: 0199-fake-codex" >&2
+    o=""; prev=""; for a in "$@"; do [ "$prev" = "-o" ] && o="$a"; prev="$a"; done
+    [ -z "$o" ] || echo "가짜 codex 마지막 메시지" > "$o" ;;
+esac
+exit "${FAKE_EXIT:-0}"
+SH
+  chmod +x "$fb/fake-executor"
+  for n in agy cursor-agent codex; do ln -s fake-executor "$fb/$n"; done
+}
+# quota <eligible 실행자...>: 그 실행자만 eligible인 잔량 JSON 파일 경로를 낸다
+quota() {
+  local f="$sandbox/q-$(printf '%s' "$*" | tr ' ' '_').json" n ok
+  { printf '{'
+    for n in agy grok codex claude; do
+      case " $* " in *" $n "*) ok=true ;; *) ok=false ;; esac
+      printf '"%s":{"eligible":%s,"reason":"시험 %s"%s},' "$n" "$ok" "$n" "$([ "$n" = claude ] && echo ',"recheck_at":1796725200')"
+    done
+    printf '"checked_at":0}\n'; } > "$f"
+  printf '%s\n' "$f"
+}
+# dp <인자...>: 가짜 실행자만 보이는 PATH와 모래상자 HOME으로 dispatch.sh를 부른다(진짜 CLI는 PATH에 없다)
+dp() {
+  env PATH="$sandbox/fakebin:$sandbox/toolbin:/usr/bin:/bin" HOME="$sandbox/home" FAKE_LOG="$sandbox/fakelog" FAKE_EXIT="${FAKE_EXIT:-0}" FAKE_SLEEP="${FAKE_SLEEP:-}" \
+    "$here/dispatch.sh" --root "$sandbox/dp" --state-dir "$sandbox/dpst" "$@"
+}
+lastlog() { ls -t "$sandbox/fakelog/$1".* 2>/dev/null | grep -v '\.prompt$' | head -1; }
+dpreset() { git -C "$sandbox/dp" reset -q --hard; git -C "$sandbox/dp" clean -fdq; }
+
+t_dispatch() {
+  local d="$sandbox/dp" st="$sandbox/dpst" out="$sandbox/dry.txt" fx="$sandbox/fix.md" base l bg
+  dp_box || { echo "FAIL 모래상자 저장소를 못 만듦"; fails=$((fails+1)); return; }
+  base=$(git -C "$d" rev-parse HEAD)
+  printf '리뷰 지적: 시험 이름을 고친다.\n' > "$fx"
+  # 미리보기: 보호 원칙·코드 형태·주의사항 전부와 수정 지시
+  dp --dry-run R5 --fix "$fx" --quota-json "$(quota agy grok codex claude)" > "$out" 2>&1
+  expect "dry-run exit 0" 0 "" dp --dry-run R5 --fix "$fx" --quota-json "$(quota agy grok codex claude)"
+  expect "dry-run 출력에 보호 원칙" 0 "" grep -qF "준용 자유: GM은 규칙을 빌려 쓴다." "$out"
+  expect "dry-run 출력에 주의사항" 0 "" grep -qF '2026-11-28: "공통 유효 줄"' "$out"
+  expect "dry-run 출력에 수정 지시" 0 "" grep -qF "리뷰 지적: 시험 이름을 고친다." "$out"
+  expect "dry-run 출력은 brief.sh --check를 통과" 0 "" env HOME="$sandbox/home" "$here/brief.sh" --root "$d" --check "$out"
+  expect "dry-run은 아무것도 쓰지 않는다" 1 "" ls "$st"
+  # 고르기: 우선순위·잔량·--skip
+  expect "우선순위 첫째 agy" 0 "실행자: agy  모델: Gemini 4 Neon (Medium)" dp --dry-run R5 --quota-json "$(quota agy grok codex claude)"
+  expect "agy 미달이면 grok" 0 "실행자: grok  모델: grok-4.7-xhigh" dp --dry-run R5 --quota-json "$(quota grok codex claude)"
+  expect "--skip grok이면 codex(effort)" 0 "실행자: codex  모델: gpt-6.2-sol (high)" dp --dry-run R5 --skip grok --quota-json "$(quota grok codex claude)"
+  expect "셋 다 미달이면 Claude" 0 "실행자: claude  모델: opus" dp --dry-run R5 --quota-json "$(quota claude)"
+  expect "건너뛴 사유를 보인다" 0 "agy: 잔량 미달(시험 agy)" dp --dry-run R5 --quota-json "$(quota claude)"
+  expect "중 등급은 중 모델" 0 "모델: Gemini 4 Carbon (Medium)" dp --dry-run R5b --grade 중 --quota-json "$(quota agy)"
+  expect "등급 없는 행은 거부" 2 "등급: 상|중" dp --dry-run R5b --quota-json "$(quota agy)"
+  expect "행 등급과 다른 --grade는 거부" 2 "등급은 상" dp --dry-run R5 --grade 중 --quota-json "$(quota agy)"
+  expect "명령 틀의 자리표를 채운다" 0 "--workspace $(cd "$d" && pwd -P) --model grok-4.7-xhigh" dp --dry-run R5 --quota-json "$(quota grok)"
+  expect "미리보기에 실행자 hook 환경" 0 "core.hooksPath=" dp --dry-run R5 --quota-json "$(quota agy)"
+  # 옛 브리프: 출처가 바뀌면 거부
+  env HOME="$sandbox/home" "$here/brief.sh" --root "$d" R5 > "$sandbox/old-brief.md"
+  printf '\n추가 지시: 행 맞춤.\n' >> "$sandbox/old-brief.md"
+  expect "출처가 같은 --brief는 받는다(덧붙인 지시 포함)" 0 "추가 지시: 행 맞춤." dp --dry-run R5 --brief "$sandbox/old-brief.md" --quota-json "$(quota agy)"
+  printf -- '- [유효] 2026-12-08: "새로 생긴 주의사항"\n' >> "$d/docs/plans/cautions.md"
+  expect "출처를 바꾼 뒤 옛 브리프 → 거부" 2 "새 주의사항: brief.sh 다시" dp --dry-run R5 --brief "$sandbox/old-brief.md" --quota-json "$(quota agy)"
+  expect "거부에 바뀐 출처 이름" 2 "- docs/plans/cautions.md" dp --dry-run R5 --brief "$sandbox/old-brief.md" --quota-json "$(quota agy)"
+  expect "표지 없는 브리프는 거부" 2 "머리 표지 없음" dp --dry-run R5 --brief "$fx" --quota-json "$(quota agy)"
+  git -C "$d" -c user.name=t -c user.email=t@t commit -qam "주의사항 추가"; base=$(git -C "$d" rev-parse HEAD)
+  # 실제 발송(가짜 agy): 상태 기록, 커밋 거부, 세션
+  expect "가짜 agy 발송 exit 0" 0 '"conversation_id": "conv-agy-1"' dp R5 --quota-json "$(quota agy grok codex claude)"
+  l=$(lastlog agy)
+  expect "실행자 환경에서 커밋 거부" 0 "실행자는 커밋·푸시하지 않는다. 변경을 남기고 보고하라" cat "$l"
+  expect "--no-verify 커밋도 거부" 0 "commit-no-verify rc=128" cat "$l"
+  [ "$(git -C "$d" rev-parse HEAD)" = "$base" ] && echo "ok   실행자가 HEAD를 움직이지 못했다" || { echo "FAIL 실행자 커밋이 들어감"; fails=$((fails+1)); }
+  expect "실행자 환경에 AUTOPILOT_EXECUTOR" 0 "AUTOPILOT_EXECUTOR=agy" cat "$l"
+  expect "실행자는 행 worktree에서 돈다" 0 "cwd=$(cd "$d" && pwd -P)" cat "$l"
+  expect "모델은 낱말 하나로" 0 "arg=Gemini 4 Neon (Medium)" cat "$l"
+  expect "allow 설정에 검사 명령" 0 'command(make verify *)' cat "$l"
+  expect "브리프는 인자 하나로" 0 "준용 자유" cat "$l.prompt"
+  expect "상태: 실행자" 0 "agy" "$here/rowstate.sh" --state-dir "$st" get R5 executor
+  expect "상태: 기준 커밋" 0 "$base" "$here/rowstate.sh" --state-dir "$st" get R5 base
+  expect "상태: 세션" 0 "conv-agy-1" "$here/rowstate.sh" --state-dir "$st" get R5 session
+  expect "상태: 끝나면 pid는 지운다" 1 "" "$here/rowstate.sh" --state-dir "$st" get R5 pid
+  expect "상태: 필수 필드가 다 있다" 0 "" "$here/rowstate.sh" --state-dir "$st" check R5
+  # 수정(같은 세션): 브리프 전체 + 새 주의사항 차이 + 수정 지시
+  printf -- '- [유효] 2026-12-08: "발송 뒤 생긴 주의사항"\n' >> "$d/docs/plans/cautions.md"
+  expect "--fix는 기록된 세션을 잇는다" 0 "재개 conv-agy-1" dp R5 --fix "$fx" --quota-json "$(quota agy)"
+  l=$(lastlog agy)
+  expect "재개 명령에 --conversation" 0 "arg=--conversation" cat "$l"
+  expect "재개 프롬프트도 브리프 전체(보호 원칙)" 0 "준용 자유" cat "$l.prompt"
+  expect "재개 프롬프트에 다시 읽으라는 머리" 0 "아래 브리프 전체를 처음부터 다시 읽고" cat "$l.prompt"
+  expect "새 주의사항 차이" 0 "발송 뒤 생긴 주의사항" sh -c 'sed -n "/^## 새 주의사항/,\$p" "$1"' _ "$l.prompt"
+  expect "차이에는 옛 줄이 없다" 1 "" sh -c 'sed -n "/^## 새 주의사항/,/^## 수정 지시/p" "$1" | grep -qF "공통 유효 줄"' _ "$l.prompt"
+  expect "수정 지시를 붙인다" 0 "리뷰 지적: 시험 이름을 고친다." cat "$l.prompt"
+  expect "잔량과 상관없이 같은 실행자로 잇는다" 0 "재개 conv-agy-1" dp R5 --fix "$fx" --quota-json "$(quota claude)"
+  # 실행자 교체(인계): 깨끗한 기준 트리에서만
+  expect "더러운 트리에서 인계는 거부" 2 "깨끗하지 않다" dp R5 --skip agy --fix "$fx" --quota-json "$(quota agy grok codex)"
+  dpreset
+  expect "인계: --skip agy → grok" 0 '"session_id": "sess-grok-1"' dp R5 --skip agy --fix "$fx" --quota-json "$(quota agy grok codex)"
+  expect "grok 환경에서도 커밋 거부" 0 "실행자는 커밋·푸시하지 않는다" cat "$(lastlog cursor-agent)"
+  expect "인계 프롬프트에 수정 지시" 0 "리뷰 지적" cat "$(lastlog cursor-agent).prompt"
+  expect "인계 뒤 상태: 실행자 grok" 0 "grok" "$here/rowstate.sh" --state-dir "$st" get R5 executor
+  expect "인계 뒤에도 기준 커밋은 그대로" 0 "$base" "$here/rowstate.sh" --state-dir "$st" get R5 base
+  dpreset
+  expect "codex: 세션은 로그에서" 0 "세션: 0199-fake-codex" dp R5 --skip agy --skip grok --quota-json "$(quota agy grok codex)"
+  expect "codex 결과 파일" 0 "가짜 codex 마지막 메시지" dp R5 --resume 0199-fake-codex --quota-json "$(quota codex)"
+  expect "codex 환경에서도 커밋 거부" 0 "실행자는 커밋·푸시하지 않는다" cat "$(lastlog codex)"
+  expect "codex 재개 명령" 0 "arg=resume" cat "$(lastlog codex)"
+  # 실패와 시간 한도
+  dpreset
+  FAKE_EXIT=7 expect "실행자 실패는 exit 1" 1 "exit 7" dp R5 --skip codex --skip grok --quota-json "$(quota agy)"
+  dpreset
+  FAKE_SLEEP=8 expect "시간 한도(설정 4초)를 넘기면 exit 1과 사유" 1 "시간 한도 4초를 넘겨 멈췄다" dp R5 --skip codex --skip grok --quota-json "$(quota agy)"
+  expect "한도 뒤 pid는 지운다" 1 "" "$here/rowstate.sh" --state-dir "$st" get R5 pid
+  # 점유와 중복
+  dpreset
+  ( FAKE_SLEEP=3 dp R5 --skip codex --skip grok --quota-json "$(quota agy)" >/dev/null 2>&1 ) & bg=$!
+  for l in 1 2 3 4 5 6 7 8 9 10; do "$here/rowstate.sh" --state-dir "$st" get R5 pid >/dev/null 2>&1 && break; sleep 0.2; done
+  expect "같은 행을 두 번 띄우지 않는다" 2 "이미 실행 중" dp R5 --fix "$fx" --quota-json "$(quota agy)"
+  expect "다른 행은 점유된 실행자를 건너뛴다" 0 "agy: 행 R5 이 점유" dp --dry-run R6 --grade 중 --quota-json "$(quota agy grok)"
+  expect "통과한 실행자가 모두 점유면 exit 31" 31 "점유" dp R6 --grade 중 --quota-json "$(quota agy)"
+  wait "$bg"
+  expect "통과한 실행자가 없으면 exit 30과 recheck_at" 30 "claude.recheck_at 1796725200" dp R6 --grade 중 --quota-json "$(quota)"
+  # Claude 차례: 메인이 Agent로
+  "$here/rowstate.sh" --state-dir "$st" set R5 status=완료
+  git -C "$d" checkout -q -b srd-R6 "$base"; dpreset
+  expect "Claude가 고르면 exit 20과 프롬프트 경로·모델" 20 "Agent 도구(model: sonnet)" dp R6 --grade 중 --quota-json "$(quota claude)"
+  expect "Claude 발송도 상태를 쓴다" 0 "claude" "$here/rowstate.sh" --state-dir "$st" get R6 executor
+  expect "Claude 프롬프트 파일" 0 "" sh -c 'ls "$1"/*-claude/prompt.md' _ "$sandbox/runs/R6"
+  expect "진행 중인 Claude 행이 있으면 Claude는 점유" 0 "claude: 행 R6 이 점유" dp --dry-run R5 --quota-json "$(quota claude)"
+  "$here/rowstate.sh" --state-dir "$st" set R6 session=agent-1
+  expect "Claude 재개는 SendMessage" 20 "SendMessage(to: agent-1)" dp R6 --grade 중 --fix "$fx" --quota-json "$(quota)"
+  # 행 브랜치가 아니면 거부
+  expect "행 브랜치가 아니면 거부" 2 "행 브랜치 srd-R5b" dp R5b --grade 중 --quota-json "$(quota agy)"
+}
+
+t_claude-hook() {
+  local h="$here/claude-hook.sh" d="$sandbox/hook-proj"
+  # hk <tool> <agent_id|-> <명령 또는 프롬프트>: PreToolUse JSON을 stdin으로 넣고 hook의 stdout과 exit를 "exit=N <출력>"으로 낸다
+  hk() {
+    local tool="$1" aid="$2" body="$3" json out rc
+    json=$(jq -n --arg t "$tool" --arg a "$aid" --arg b "$body" --arg cwd "$d" \
+      '{tool_name:$t, cwd:$cwd} + (if $a == "-" then {} else {agent_id:$a} end)
+       + (if $t == "Bash" then {tool_input:{command:$b}} elif $t == "REPL" then {tool_input:{code:$b}} else {tool_input:{prompt:$b}} end)')
+    out=$(printf '%s' "$json" | "$h" 2>&1); rc=$?
+    printf 'exit=%s %s' "$rc" "$out"
+  }
+  # chk <설명> <기대 조각 또는 빈 값(=출력 없음)> <hk 결과>
+  chk() {
+    local desc="$1" frag="$2" got="$3"
+    case "$got" in exit=0*) ;; *) echo "FAIL $desc: exit 0이 아님: $got"; fails=$((fails+1)); return ;; esac
+    if [ -z "$frag" ]; then
+      if [ "$got" = "exit=0 " ]; then echo "ok   $desc"; else echo "FAIL $desc: 통과여야 하는데 출력이 있음: $got"; fails=$((fails+1)); fi
+    else
+      case "$got" in *"$frag"*) echo "ok   $desc" ;; *) echo "FAIL $desc: 출력에 '$frag' 없음: $got"; fails=$((fails+1)) ;; esac
+    fi
+  }
+  command -v jq >/dev/null || { echo "FAIL jq 없음"; fails=$((fails+1)); return; }
+  rm -rf "$d"; mkdir -p "$d" && git -C "$d" init -q
+
+  chk "git commit --no-verify 거부" '"permissionDecision": "deny"' "$(hk Bash - 'git commit --no-verify -m x')"
+  chk "거부 메시지가 고칠 방법을 말한다" 'make verify로 도장을' "$(hk Bash - 'git commit -m x --no-verify')"
+  chk "git commit -n 거부" '--no-verify 금지' "$(hk Bash - 'git commit -n -m x')"
+  chk "git push --no-verify 거부" '--no-verify 금지' "$(hk Bash - 'git -C /x push --no-verify origin main')"
+  chk "git -c core.hooksPath 거부" 'core.hooksPath 금지' "$(hk Bash - 'git -c core.hooksPath=/dev/null commit -m x')"
+  chk "core.hookspath 대소문자 무시" 'core.hooksPath 금지' "$(hk Bash - 'git -c core.hookspath=/x status')"
+  chk "git branch -D 거부" 'git branch -D 금지' "$(hk Bash - 'git branch -D srd-06-11')"
+  chk "git branch -fD 거부" 'git branch -D 금지' "$(hk Bash - 'git branch -fD srd-06-11')"
+  chk "&& 뒤의 거부 명령도 잡는다" '--no-verify 금지' "$(hk Bash - 'cd /x && git commit --no-verify')"
+  chk "; 뒤의 거부 명령도 잡는다" 'git branch -D 금지' "$(hk Bash - 'git branch -d a; git branch -D b')"
+  chk "환경 변수 접두를 건너뛴다" '--no-verify 금지' "$(hk Bash - 'FOO=1 git commit --no-verify')"
+  chk "서브에이전트의 git commit 거부" '서브에이전트의 git commit 금지' "$(hk Bash sub1 'git commit -m x')"
+  chk "서브에이전트의 git push 거부" '서브에이전트의 git push 금지' "$(hk Bash sub1 'git push origin main')"
+  chk "서브에이전트의 git -C 병합 거부" '서브에이전트의 git merge 금지' "$(hk Bash sub1 'git -C /x merge --no-ff srd-x')"
+  chk "메인의 git commit은 통과" '' "$(hk Bash - 'git commit -m x')"
+  chk "메인의 git merge·push는 통과" '' "$(hk Bash - 'git merge --no-ff srd-x && git push')"
+  chk "서브에이전트의 git status·diff·add는 통과" '' "$(hk Bash sub1 'git status && git diff && git add -A')"
+  chk "git branch -d는 통과" '' "$(hk Bash - 'git branch -d srd-x')"
+  chk "문자열 안의 git 문구는 통과" '' "$(hk Bash - 'echo "git commit --no-verify"')"
+  chk "git 아닌 명령의 --no-verify는 통과" '' "$(hk Bash - 'npm publish --no-verify')"
+  # REPL 호출 자체는 입력이 무엇이든 통과(REPL을 거부하면 code mode 전체가 막힌다)
+  chk "REPL: --no-verify 문구도 통과" '' "$(hk REPL - 'await $\`git commit --no-verify\`')"
+  chk "REPL: 서브에이전트여도 통과" '' "$(hk REPL sub1 'await $\`git push\`')"
+  chk "REPL: git branch -D 통과" '' "$(hk REPL - 'git branch -D x')"
+  chk "모르는 도구 이름은 통과" '' "$(hk Edit - 'git commit --no-verify')"
+  # fail open
+  chk "깨진 JSON은 통과" '' "exit=0 $(printf 'not json{' | "$h" 2>&1)"
+  chk "빈 입력은 통과" '' "exit=0 $(printf '' | "$h" 2>&1)"
+  # D4: 표지(.autopilot/active)가 있을 때만, 거부가 아니라 경고
+  chk "표지 없으면 Agent 프롬프트는 통과" '' "$(hk Agent - '그냥 작업해')"
+  mkdir -p "$d/.autopilot" && : > "$d/.autopilot/active"
+  chk "표지 있고 brief 표지 없는 Agent는 경고" 'brief.sh 표지' "$(hk Agent - '그냥 작업해')"
+  case "$(hk Agent - '그냥 작업해')" in *deny*) echo "FAIL D4 경고가 거부를 냈다"; fails=$((fails+1)) ;; *) echo "ok   D4는 경고만(거부 아님)" ;; esac
+  chk "SendMessage도 경고" 'brief.sh 표지' "$(hk SendMessage - '계속해')"
+  chk "brief 표지가 있으면 통과" '' "$(hk Agent - '<!-- brief.sh 행=06-11 계획=x.md -->
+작업')"
+  rm -rf "$d"
+  # 보조임을 고정: 1차 층(git hook·brief.sh 시험)은 이 스크립트를 부르지 않는다
+  if grep -l 'claude-hook' "$here"/*.sh | grep -v -e 'claude-hook.sh' -e 'selftest.sh' | grep -q .; then echo "FAIL 다른 스크립트가 claude-hook.sh에 기댄다(보조 층이어야 한다)"; fails=$((fails+1)); else echo "ok   다른 스크립트는 claude-hook.sh에 기대지 않는다"; fi
 }
 
 sandbox=$(mktemp -d "${TMPDIR:-/tmp}/ap-selftest.XXXXXX") || exit 1

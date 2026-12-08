@@ -8,6 +8,7 @@
 #     exists <행>                 있으면 exit 0, 없으면 1
 #     get <행> <필드>             값을 stdout에(없거나 null이면 exit 1)
 #     set <행> <필드=값>...       검증한 뒤 원자적으로 쓴다(없으면 만든다). 형식이 틀리면 exit 2
+#     unset <행> <필드>...         필드를 지운다(끝난 실행의 pid, 다른 실행자의 옛 session). row·folded는 못 지운다
 #     fold <행> <from> <to>       stdin 줄들을 접힌 커밋 목록으로 .folded 끝에 더한다(changeset.sh)
 #     check <행>                  스키마·상태별 필수 필드를 검사해 문제를 줄마다 낸다. 있으면 exit 10
 # 쓰기는 같은 디렉터리의 임시 파일에 쓴 뒤 mv한다. 필드 정본은 이 파일의 spec 함수다.
@@ -25,7 +26,7 @@ spec() {
     base     sha    "dispatch.sh"              "행을 시작한 기준 커밋" \
     head     sha    "메인(병합 대기로 올릴 때)" "그때 브랜치 끝 커밋" \
     executor str    "dispatch.sh"              "실행자 이름" \
-    pid      int    "dispatch.sh"              "실행자 프로세스 pid(Claude 서브에이전트는 없음)" \
+    pid      int    "dispatch.sh"              "도는 동안의 ap-run.sh pid(끝나면 지운다. Claude 서브에이전트는 없음)" \
     session  str    "dispatch.sh"              "실행자 세션 ID(재개용)" \
     started_at time "dispatch.sh"              "실행 시작 시각(UTC, YYYY-MM-DDTHH:MM:SSZ)" \
     folded   list   "changeset.sh"             "실행자가 몰래 만든 커밋을 접은 기록(끝에만 더한다)"
@@ -61,10 +62,10 @@ while [ $# -gt 0 ]; do
     *) break ;;
   esac
 done
-[ $# -ge 1 ] || die "사용: rowstate.sh [--root <dir>] [--state-dir <dir>] dir|fields|rows|exists|get|set|fold|check ..."
+[ $# -ge 1 ] || die "사용: rowstate.sh [--root <dir>] [--state-dir <dir>] dir|fields|rows|exists|get|set|unset|fold|check ..."
 cmd="$1"; shift
 
-if [ -z "$state_dir" ]; then
+if [ -z "$state_dir" ] && [ "$cmd" != fields ]; then
   main_wt=$(git -C "${root:-.}" worktree list --porcelain 2>/dev/null | awk '/^worktree /{print substr($0,10); exit}')
   [ -n "$main_wt" ] || die "git 저장소 밖이다: --root 또는 --state-dir"
   state_dir="$main_wt/.autopilot/rows"
@@ -118,6 +119,14 @@ case "$cmd" in
     else
       atomic "$f" jq -n --arg row "$row" "${args[@]}" "{row: \$row} | $expr"
     fi ;;
+  unset)
+    [ $# -ge 2 ] || die "사용: unset <행> <필드>..."
+    row="$1"; shift; f=$(file_of "$row"); [ -f "$f" ] || die "상태 파일 $f 이 없다"
+    for k in "$@"; do
+      ftype "$k" >/dev/null || die "스키마에 없는 필드 $k (rowstate.sh fields)"
+      case "$k" in row|folded) die "$k 는 지울 수 없다" ;; esac
+    done
+    atomic "$f" jq 'reduce $ARGS.positional[] as $k (.; del(.[$k]))' "$f" --args "$@" ;;
   fold)
     [ $# -eq 3 ] || die "사용: fold <행> <from> <to> (stdin: 커밋 줄들)"
     f=$(file_of "$1"); [ -f "$f" ] || die "상태 파일 $f 이 없다"
