@@ -32,4 +32,5 @@
 - `scripts/brief.sh <행>`: `보호 원칙` 절·`검사` 절·전역 `## 코드 형태`·`주의사항` 파일의 유효 줄·계획 행으로 브리프를 조립한다. 출처 절이 없거나 비거나, 보호 원칙 표의 `make` 타깃이 Makefile에 없으면 exit 2. `--check <브리프>`는 빠진 항목 목록과 exit 2를 낸다(`scripts/selftest.sh brief brief-cautions brief-sources brief-check`).
 - `scripts/ap-start.sh`: 시작 점검 한 번(설정 검사 → 실행자 잔량 4행 표 → 절전 방지를 Claude 세션에 묶기 → 도장 hook 설치 확인 → `ap-status.sh`). 사람이 볼 것이 있으면 exit 10.
 - `scripts/ap-status.sh`: 행 상태 파일과 계획 행 상태를 git(브랜치·병합·head·worktree·pid)과 대조한 표. 어긋나면 exit 10.
+- `scripts/claude-hook.sh`: Claude Code PreToolUse 보조 hook(`--no-verify`·`-c core.hooksPath`·`git branch -D`·서브에이전트의 `git commit|push|merge` 거부, 표지가 있을 때 brief.sh 표지 없는 Agent는 경고). 다른 프로젝트는 `.claude/settings.json`의 `hooks.PreToolUse`에 `{"matcher":"Bash","hooks":[{"type":"command","command":"$HOME/.claude/skills/autopilot/scripts/claude-hook.sh"}]}`를 등록한다(matcher는 `Bash`만, REPL은 걸지 않는다). 시험은 `scripts/selftest.sh claude-hook`.
 - `scripts/rowstate.sh`: 행 상태 파일(`<본 저장소>/.autopilot/rows/<행>.json`, 프로젝트 `.gitignore`에 `.autopilot/`)의 필드 스키마 정본과 읽기·쓰기 도우미(`rowstate.sh fields`). 계획 파일에는 사람용 상태만 둔다.

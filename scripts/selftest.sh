@@ -3,7 +3,7 @@
 # 새 스크립트는 t_<이름> 함수를 더하고 NAMES에 이름을 적는다.
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
-NAMES=(ap-config changeset rowstate status start brief brief-cautions brief-sources brief-check)
+NAMES=(ap-config changeset rowstate status start brief brief-cautions brief-sources brief-check claude-hook)
 fails=0
 sandbox=""
 cleanup() { [ -n "$sandbox" ] && rm -rf "$sandbox"; }
@@ -329,6 +329,71 @@ t_brief-check() {
   expect "없는 파일" 2 "없다" brief --check "$sandbox/none.md"
 }
 
+
+t_claude-hook() {
+  local h="$here/claude-hook.sh" d="$sandbox/hook-proj"
+  # hk <tool> <agent_id|-> <명령 또는 프롬프트>: PreToolUse JSON을 stdin으로 넣고 hook의 stdout과 exit를 "exit=N <출력>"으로 낸다
+  hk() {
+    local tool="$1" aid="$2" body="$3" json out rc
+    json=$(jq -n --arg t "$tool" --arg a "$aid" --arg b "$body" --arg cwd "$d" \
+      '{tool_name:$t, cwd:$cwd} + (if $a == "-" then {} else {agent_id:$a} end)
+       + (if $t == "Bash" then {tool_input:{command:$b}} elif $t == "REPL" then {tool_input:{code:$b}} else {tool_input:{prompt:$b}} end)')
+    out=$(printf '%s' "$json" | "$h" 2>&1); rc=$?
+    printf 'exit=%s %s' "$rc" "$out"
+  }
+  # chk <설명> <기대 조각 또는 빈 값(=출력 없음)> <hk 결과>
+  chk() {
+    local desc="$1" frag="$2" got="$3"
+    case "$got" in exit=0*) ;; *) echo "FAIL $desc: exit 0이 아님: $got"; fails=$((fails+1)); return ;; esac
+    if [ -z "$frag" ]; then
+      if [ "$got" = "exit=0 " ]; then echo "ok   $desc"; else echo "FAIL $desc: 통과여야 하는데 출력이 있음: $got"; fails=$((fails+1)); fi
+    else
+      case "$got" in *"$frag"*) echo "ok   $desc" ;; *) echo "FAIL $desc: 출력에 '$frag' 없음: $got"; fails=$((fails+1)) ;; esac
+    fi
+  }
+  command -v jq >/dev/null || { echo "FAIL jq 없음"; fails=$((fails+1)); return; }
+  rm -rf "$d"; mkdir -p "$d" && git -C "$d" init -q
+
+  chk "git commit --no-verify 거부" '"permissionDecision": "deny"' "$(hk Bash - 'git commit --no-verify -m x')"
+  chk "거부 메시지가 고칠 방법을 말한다" 'make verify로 도장을' "$(hk Bash - 'git commit -m x --no-verify')"
+  chk "git commit -n 거부" '--no-verify 금지' "$(hk Bash - 'git commit -n -m x')"
+  chk "git push --no-verify 거부" '--no-verify 금지' "$(hk Bash - 'git -C /x push --no-verify origin main')"
+  chk "git -c core.hooksPath 거부" 'core.hooksPath 금지' "$(hk Bash - 'git -c core.hooksPath=/dev/null commit -m x')"
+  chk "core.hookspath 대소문자 무시" 'core.hooksPath 금지' "$(hk Bash - 'git -c core.hookspath=/x status')"
+  chk "git branch -D 거부" 'git branch -D 금지' "$(hk Bash - 'git branch -D srd-06-11')"
+  chk "git branch -fD 거부" 'git branch -D 금지' "$(hk Bash - 'git branch -fD srd-06-11')"
+  chk "&& 뒤의 거부 명령도 잡는다" '--no-verify 금지' "$(hk Bash - 'cd /x && git commit --no-verify')"
+  chk "; 뒤의 거부 명령도 잡는다" 'git branch -D 금지' "$(hk Bash - 'git branch -d a; git branch -D b')"
+  chk "환경 변수 접두를 건너뛴다" '--no-verify 금지' "$(hk Bash - 'FOO=1 git commit --no-verify')"
+  chk "서브에이전트의 git commit 거부" '서브에이전트의 git commit 금지' "$(hk Bash sub1 'git commit -m x')"
+  chk "서브에이전트의 git push 거부" '서브에이전트의 git push 금지' "$(hk Bash sub1 'git push origin main')"
+  chk "서브에이전트의 git -C 병합 거부" '서브에이전트의 git merge 금지' "$(hk Bash sub1 'git -C /x merge --no-ff srd-x')"
+  chk "메인의 git commit은 통과" '' "$(hk Bash - 'git commit -m x')"
+  chk "메인의 git merge·push는 통과" '' "$(hk Bash - 'git merge --no-ff srd-x && git push')"
+  chk "서브에이전트의 git status·diff·add는 통과" '' "$(hk Bash sub1 'git status && git diff && git add -A')"
+  chk "git branch -d는 통과" '' "$(hk Bash - 'git branch -d srd-x')"
+  chk "문자열 안의 git 문구는 통과" '' "$(hk Bash - 'echo "git commit --no-verify"')"
+  chk "git 아닌 명령의 --no-verify는 통과" '' "$(hk Bash - 'npm publish --no-verify')"
+  # REPL 호출 자체는 입력이 무엇이든 통과(REPL을 거부하면 code mode 전체가 막힌다)
+  chk "REPL: --no-verify 문구도 통과" '' "$(hk REPL - 'await $\`git commit --no-verify\`')"
+  chk "REPL: 서브에이전트여도 통과" '' "$(hk REPL sub1 'await $\`git push\`')"
+  chk "REPL: git branch -D 통과" '' "$(hk REPL - 'git branch -D x')"
+  chk "모르는 도구 이름은 통과" '' "$(hk Edit - 'git commit --no-verify')"
+  # fail open
+  chk "깨진 JSON은 통과" '' "exit=0 $(printf 'not json{' | "$h" 2>&1)"
+  chk "빈 입력은 통과" '' "exit=0 $(printf '' | "$h" 2>&1)"
+  # D4: 표지(.autopilot/active)가 있을 때만, 거부가 아니라 경고
+  chk "표지 없으면 Agent 프롬프트는 통과" '' "$(hk Agent - '그냥 작업해')"
+  mkdir -p "$d/.autopilot" && : > "$d/.autopilot/active"
+  chk "표지 있고 brief 표지 없는 Agent는 경고" 'brief.sh 표지' "$(hk Agent - '그냥 작업해')"
+  case "$(hk Agent - '그냥 작업해')" in *deny*) echo "FAIL D4 경고가 거부를 냈다"; fails=$((fails+1)) ;; *) echo "ok   D4는 경고만(거부 아님)" ;; esac
+  chk "SendMessage도 경고" 'brief.sh 표지' "$(hk SendMessage - '계속해')"
+  chk "brief 표지가 있으면 통과" '' "$(hk Agent - '<!-- brief.sh 행=06-11 계획=x.md -->
+작업')"
+  rm -rf "$d"
+  # 보조임을 고정: 1차 층(git hook·brief.sh 시험)은 이 스크립트를 부르지 않는다
+  if grep -l 'claude-hook' "$here"/*.sh | grep -v -e 'claude-hook.sh' -e 'selftest.sh' | grep -q .; then echo "FAIL 다른 스크립트가 claude-hook.sh에 기댄다(보조 층이어야 한다)"; fails=$((fails+1)); else echo "ok   다른 스크립트는 claude-hook.sh에 기대지 않는다"; fi
+}
 
 t_rowstate() {
   local rsh="$here/rowstate.sh" d="$sandbox/rs"
