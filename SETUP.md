@@ -17,6 +17,7 @@
 | `브랜치` | 필수 | 행 브랜치 이름 규칙, `{행}`이 행 ID | `srd-{행}` |
 | `병합` | 선택 | 병합 방식 옵션 | `--no-ff` |
 | `보호 원칙` | 필수 | 서브에이전트 브리프에 항상 넣을 규칙이 있는 CLAUDE.md 절 제목 | `서브에이전트 브리프에 항상 넣을 규칙` |
+| `주의사항` | 선택 | 사용자 주의사항 원문 파일, 루트 기준 경로. 줄은 `- [표지] 원문`(표지 `유효`·`만료(<날짜>, <대체한 줄>)`·`메인 전용`), 절은 `## 공통`과 `## <계획 파일 이름>`. `scripts/brief.sh`가 `유효`만 넣는다. 계획 파일에는 두지 않는다 | `docs/plans/cautions.md` |
 | `의도 diff` | 선택 | 기준 커밋을 받아 의도 검사의 변경을 내는 명령(빈 출력=변경 없음). 없으면 SKILL.md §1의 예전 기준으로 판정 | `scripts/intent-diff.sh <기준 커밋>` |
 | `T1 경로` | 선택 | 되돌리기 어려운 변경의 경로 glob, 공백으로 나열. `의도 diff`가 없는 프로젝트는 전송 타입·정본 문서도 여기에 둔다 | `server/internal/store/migrations/ docs/design.md` |
 | `리뷰 강도` | 선택 | 코드·시험·문서 행별 리뷰 패스(본문 기본값보다 우선) | `코드=2 시험=1 문서=0` |
@@ -28,3 +29,4 @@
 - `scripts/ap-config.sh --check`: 필수 키 누락, 형식이 틀린 키, 표에 없는 키, 중복 키마다 한 줄을 내고 하나라도 있으면 exit 2. 프로젝트 루트는 `git rev-parse --show-toplevel`이고 `--root <dir>`로 바꾼다.
 - `scripts/ap-config.sh <키>`: 값을 stdout에 낸다. 키가 없거나 형식이 틀리면 exit 2와 `키 X: SETUP.md 형식(…)`. 선택 키가 없을 때의 기본값은 호출하는 쪽이 `|| …`로 정한다.
 - `scripts/selftest.sh ap-config`: 모래상자 CLAUDE.md로 위 동작을 시험한다.
+- `scripts/brief.sh <행>`: `보호 원칙` 절·`검사` 절·전역 `## 코드 형태`·`주의사항` 파일의 유효 줄·계획 행으로 브리프를 조립한다. 출처 절이 없거나 비거나, 보호 원칙 표의 `make` 타깃이 Makefile에 없으면 exit 2. `--check <브리프>`는 빠진 항목 목록과 exit 2를 낸다(`scripts/selftest.sh brief brief-cautions brief-sources brief-check`).

@@ -15,6 +15,7 @@ spec() {
     "브랜치")    printf '필수\t행 브랜치 이름 규칙({행}이 행 ID)\tsrd-{행}\n' ;;
     "병합")      printf '선택\t병합 방식 옵션\t--no-ff\n' ;;
     "보호 원칙") printf '필수\t브리프에 항상 넣을 규칙이 있는 CLAUDE.md 절 제목\t서브에이전트 브리프에 항상 넣을 규칙\n' ;;
+    "주의사항")  printf '선택\t표지 단 주의사항 원문 파일(루트 기준 경로)\tdocs/plans/cautions.md\n' ;;
     "의도 diff") printf '선택\t기준 커밋을 받아 의도 검사의 변경을 내는 명령\tscripts/intent-diff.sh <기준 커밋>\n' ;;
     "T1 경로")   printf '선택\t되돌리기 어려운 변경의 경로 glob(공백으로 나열)\tserver/internal/store/migrations/ docs/design.md\n' ;;
     "리뷰 강도") printf '선택\t코드·시험·문서 행별 리뷰 패스(공백으로 나열)\t코드=2 시험=1 문서=0\n' ;;
@@ -25,7 +26,7 @@ spec() {
   esac
 }
 
-ALL_KEYS=("계획 파일" "검사" "전체 검사" "브랜치" "병합" "보호 원칙" "의도 diff" "T1 경로" "리뷰 강도" "시간 한도" "병렬" "절전 방지")
+ALL_KEYS=("계획 파일" "검사" "전체 검사" "브랜치" "병합" "보호 원칙" "주의사항" "의도 diff" "T1 경로" "리뷰 강도" "시간 한도" "병렬" "절전 방지")
 
 # valid <키> <값>: 형식에 맞으면 0
 valid() {

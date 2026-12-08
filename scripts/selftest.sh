@@ -3,7 +3,7 @@
 # 새 스크립트는 t_<이름> 함수를 더하고 NAMES에 이름을 적는다.
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
-NAMES=(ap-config changeset)
+NAMES=(ap-config changeset brief brief-cautions brief-sources brief-check)
 fails=0
 sandbox=""
 cleanup() { [ -n "$sandbox" ] && rm -rf "$sandbox"; }
@@ -71,6 +71,7 @@ t_ap-config() {
   rm -f "$sandbox/CLAUDE.md"
   expect "CLAUDE.md 없음" 2 "CLAUDE.md" "$cfg" --root "$sandbox" 검사
   mk -e ''
+  expect "선택 키 읽기: 주의사항" 2 "키 주의사항: SETUP.md 형식" "$cfg" --root "$sandbox" 주의사항
   expect "모르는 키 직접 읽기" 2 "SETUP.md에 없는 키" "$cfg" --root "$sandbox" 없는키
   expect "저장소 밖 기본 루트" 2 "--root" env -C "$sandbox" "$cfg" 검사
 }
@@ -169,6 +170,162 @@ t_changeset() {
   expect "의도 diff 명령 실패도 판단 사유" 10 'intent_diff_failed' "$cs" --root "$d" --base "$base"
   sed -i.bak -e 's#`false`#`true`#' "$d/CLAUDE.md" && rm -f "$d/CLAUDE.md.bak"
   expect "의도 diff 출력이 비면 통과" 0 '"needs_judgment": []' "$cs" --root "$d" --base "$base"
+}
+
+# brief_box: brief.sh 시험용 모래상자(프로젝트 루트 $sandbox, 전역 HOME $sandbox/home)
+brief_box() {
+  rm -rf "$sandbox/docs" "$sandbox/home"; mkdir -p "$sandbox/docs/plans" "$sandbox/home/.claude"
+  { good_md | sed '/^- `보호 원칙`/a\
+- `주의사항`: `docs/plans/cautions.md`
+'
+    cat <<'MD'
+
+## 검사 (커밋 전)
+- 검사 도장 없이 커밋하지 않는다.
+
+## 서브에이전트 브리프에 항상 넣을 규칙
+- 시작 전 디스크를 본다.
+- 준용 자유: GM은 규칙을 빌려 쓴다.
+
+| 규칙과 의도 | 지키는 검사 |
+|---|---|
+| 룰셋 중립: 엔진에 5e 어휘를 두지 않는다. | `make lint` |
+| 범위 축소 금지 | 장부 시험 |
+MD
+  } > "$sandbox/CLAUDE.md"
+  printf 'lint:\n\tgo vet ./...\nverify: lint\n' > "$sandbox/Makefile"
+  cat > "$sandbox/home/.claude/CLAUDE.md" <<'MD'
+# 전역
+
+## 코드 형태
+가장 깔끔한 구조가 정답이다.
+
+## 다른 것
+- 무관한 줄
+MD
+  cat > "$sandbox/docs/plans/plan_a.md" <<'MD'
+# 계획 A
+
+## 행
+- [ ] **R5 빠진 경로 재건:** [설계](design_a.md)와 `docs/plans/plan_b.md`를 본다
+- [ ] R5b 전투 합류
+- [x] R4 끝난 행 — 넘김: 남은 몫은 R5로
+- [ ] R6 다른 일 — R5로부터 받은 메모
+
+#### R5
+행 R5의 상세.
+
+#### R6
+행 R6의 상세.
+MD
+  echo "# 설계" > "$sandbox/docs/plans/design_a.md"
+  cat > "$sandbox/docs/plans/plan_b.md" <<'MD'
+# 계획 B
+
+## 행
+| 행 | 상태 |
+| --- | --- |
+| T1-2c. 주사위 | 남음 |
+| T1-2b. 개입 | 남음 |
+MD
+  cat > "$sandbox/docs/plans/cautions.md" <<'MD'
+# 주의사항
+
+설명 문단은 읽지 않는다.
+
+## 공통
+
+- [유효] 2026-11-28: "공통 유효 줄"
+- [메인 전용] 2026-11-30: "메인 전용 줄"
+- [만료(2026-12-08, 12-01 줄)] 2026-11-29: "만료된 줄"
+
+## plan_a
+
+- [유효] 계획 A만의 줄
+
+## plan_b
+
+- [유효] 계획 B만의 줄
+MD
+}
+# brief <인자...>: 모래상자 HOME으로 brief.sh를 부른다
+brief() { env HOME="$sandbox/home" "$here/brief.sh" --root "$sandbox" "$@"; }
+
+t_brief() {
+  local out="$sandbox/out.md"
+  brief_box
+  expect "R5 조립" 0 "" brief R5
+  brief R5 > "$out" 2>&1
+  expect "머리: 행과 계획" 0 "" grep -qF "<!-- brief.sh 행=R5 계획=docs/plans/plan_a.md -->" "$out"
+  expect "머리: 출처 해시" 0 "" grep -qE "^<!-- 출처: docs/plans/cautions.md sha256:[0-9a-f]{64} -->$" "$out"
+  expect "행 줄(굵은 ID)" 0 "" grep -qF "R5 빠진 경로 재건" "$out"
+  expect "R5b는 R5가 아니다" 1 "" grep -qF "R5b 전투" "$out"
+  expect "행 ID 제목 절" 0 "" grep -qF "행 R5의 상세." "$out"
+  expect "다른 행 제목 절은 없음" 1 "" grep -qF "행 R6의 상세." "$out"
+  expect "넘김 메모" 0 "" grep -qF "남은 몫은 R5로" "$out"
+  expect "'R5로부터'는 넘김이 아니다" 1 "" grep -qF "R5로부터" "$out"
+  expect "먼저 읽을 문서(링크)" 0 "" grep -qxF -- "- docs/plans/design_a.md" "$out"
+  expect "먼저 읽을 문서(루트 경로)" 0 "" grep -qxF -- "- docs/plans/plan_b.md" "$out"
+  expect "보호 원칙 표" 0 "" grep -qF "| 룰셋 중립: 엔진에 5e 어휘를 두지 않는다. |" "$out"
+  expect "검사 명령과 절" 0 "" grep -qF "검사 도장 없이 커밋하지 않는다." "$out"
+  expect "전역 코드 형태" 0 "" grep -qF "가장 깔끔한 구조가 정답이다." "$out"
+  expect "전역 다른 절은 없음" 1 "" grep -qF "무관한 줄" "$out"
+  expect "표지 T1-2c(표 행)" 0 "T1-2c. 주사위" brief T1-2c
+}
+
+t_brief-cautions() {
+  local out="$sandbox/out.md"
+  brief_box
+  brief R5 > "$out" 2>&1
+  expect "유효 줄은 표지 없이" 0 "" grep -qxF -- '- 2026-11-28: "공통 유효 줄"' "$out"
+  expect "메인 전용 빠짐" 1 "" grep -qF "메인 전용 줄" "$out"
+  expect "만료 빠짐" 1 "" grep -qF "만료된 줄" "$out"
+  expect "행의 계획 절 포함" 0 "" grep -qF "계획 A만의 줄" "$out"
+  expect "다른 계획 절도 포함" 0 "" grep -qF "계획 B만의 줄" "$out"
+  expect "절마다 ### 제목" 0 "" grep -qxF "### plan_b" "$out"
+  printf -- '- 표지 없는 줄\n' >> "$sandbox/docs/plans/cautions.md"
+  expect "표지 없는 줄은 exit 2" 2 "cautions.md:18: 표지가 없거나 틀리다" brief R5
+  brief_box
+  sed -i.bak 's/^- \[유효\] 2026-11-28/- [유요] 2026-11-28/' "$sandbox/docs/plans/cautions.md"
+  expect "모르는 표지는 exit 2" 2 "표지가 없거나 틀리다" brief R5
+  brief_box
+  printf '# 주의사항\n\n## 공통\n\n- [메인 전용] M\n' > "$sandbox/docs/plans/cautions.md"
+  expect "유효 줄 0은 exit 2" 2 "유효 줄이 없다" brief R5
+  rm -f "$sandbox/docs/plans/cautions.md"
+  expect "키가 가리키는 파일 없음" 2 "주의사항 키의 파일" brief R5
+}
+
+t_brief-sources() {
+  brief_box
+  sed -i.bak 's/^## 서브에이전트 브리프에 항상 넣을 규칙$/## 실행자 규칙/' "$sandbox/CLAUDE.md"
+  expect "보호 원칙 제목을 바꾼 사본" 2 "보호 원칙 절 '## 서브에이전트 브리프에 항상 넣을 규칙'이 CLAUDE.md에 없다" brief R5
+  expect "--check도 같은 출처 오류" 2 "보호 원칙 절" brief --check "$sandbox/CLAUDE.md"
+  brief_box
+  printf '# 전역\n' > "$sandbox/home/.claude/CLAUDE.md"
+  expect "전역 코드 형태 없음" 2 "'## 코드 형태' 절이 없다" brief R5
+  brief_box
+  printf 'verify:\n' > "$sandbox/Makefile"
+  expect "표의 make 타깃이 Makefile에 없음" 2 '`make lint`: 루트 Makefile에 그 타깃이 없다' brief R5
+  brief_box
+  expect "없는 행" 2 "행 R9 를 계획 파일" brief R9
+  printf -- '- [ ] R5 같은 ID\n' >> "$sandbox/docs/plans/plan_b.md"
+  expect "두 곳에 있는 행" 2 "행 R5 가 여러 곳에 있다" brief R5
+}
+
+t_brief-check() {
+  local out="$sandbox/out.md"
+  brief_box
+  brief R5 > "$out"
+  expect "조립한 브리프는 완전" 0 "" brief --check "$out"
+  grep -vF "준용 자유" "$out" | grep -vF "가장 깔끔한" | grep -vF "공통 유효 줄" > "$sandbox/old.md"
+  expect "누락 목록: 보호 원칙 이름" 2 "- 보호 원칙: 준용 자유" brief --check "$sandbox/old.md"
+  expect "누락 목록: 코드 형태" 2 "- 코드 형태" brief --check "$sandbox/old.md"
+  expect "누락 목록: 주의사항 줄 번호" 2 "- 주의사항 docs/plans/cautions.md:7" brief --check "$sandbox/old.md"
+  grep -vF "계획 A만의 줄" "$out" > "$sandbox/old.md"
+  expect "계획 절 주의사항도 본다" 2 "cautions.md:13" brief --check "$sandbox/old.md"
+  sed 's/^| 룰셋 중립.*/| 룰셋 중립: 바뀐 글 |/' "$out" > "$sandbox/old.md"
+  expect "표 행이 바뀌면 누락" 2 "- 보호 원칙 표: 룰셋 중립" brief --check "$sandbox/old.md"
+  expect "없는 파일" 2 "없다" brief --check "$sandbox/none.md"
 }
 
 sandbox=$(mktemp -d "${TMPDIR:-/tmp}/ap-selftest.XXXXXX") || exit 1
