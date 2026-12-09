@@ -165,10 +165,21 @@ if [ -n "$start_dir" ]; then
   start_target="$target"; start_branch="$want"
   root=$(cd "$main_wt" && pwd -P)
   # 프롬프트에 싣는 행 worktree 경로: 만들기 전이라 아직 없는 디렉터리를, 있는 가장 가까운 윗 디렉터리의 pwd -P에 이어 만든다(8단계가 같은 값인지 확인)
-  start_wt="${start_dir%/}"; start_tail=""
+  start_wt="$start_dir"
   case "$start_wt" in /*) ;; *) start_wt="$PWD/$start_wt" ;; esac
-  while [ ! -d "$start_wt" ]; do start_tail="/${start_wt##*/}$start_tail"; start_wt="${start_wt%/*}"; [ -n "$start_wt" ] || start_wt=/; done
-  start_wt="$(cd "$start_wt" && pwd -P)$start_tail"; start_wt="${start_wt//\/\//\/}"
+  # 정규화: 끝의 / 와 /. , 겹친 / , /./ 를 걷어낸다(git이 만드는 경로와 같게)
+  while :; do case "$start_wt" in */.) start_wt="${start_wt%/.}" ;; */) start_wt="${start_wt%/}" ;; *) break ;; esac; done
+  slash=/
+  while [[ "$start_wt" == *//* ]]; do start_wt=${start_wt//\/\//$slash}; done
+  while [[ "$start_wt" == */./* ]]; do start_wt=${start_wt//\/.\//$slash}; done
+  start_tail=""
+  while [ ! -d "$start_wt" ]; do
+    [ "${start_wt##*/}" != .. ] || die "--start 경로 $start_dir 의 없는 부분에 .. 이 있다: .. 없는 경로를 준다"
+    start_tail="/${start_wt##*/}$start_tail"; start_wt="${start_wt%/*}"; [ -n "$start_wt" ] || start_wt=/
+  done
+  start_base=$(cd "$start_wt" && pwd -P) || die "--start 경로의 윗 디렉터리 $start_wt 에 들어갈 수 없다"
+  [ "$start_base" != / ] || start_base=""
+  start_wt="$start_base$start_tail"
   start_dir="$start_wt"
   [ "$dry" -eq 0 ] || echo "== --start(미리보기): $target 끝에서 행 브랜치 $want 와 worktree $start_dir 를 만든다"
 fi

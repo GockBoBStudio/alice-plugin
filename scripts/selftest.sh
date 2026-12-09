@@ -824,7 +824,8 @@ t_dispatch() {
 
 ## 작업 디렉터리 (dispatch.sh)
 행 worktree: $(cd "$d" && pwd -P)" dp --dry-run R5 --skip agy --skip grok --skip codex --fix "$fx" --quota-json "$(quota claude)"
-  expect "셸 실행자(agy) 프롬프트에는 작업 디렉터리 절이 없다" 1 "" sh -c 'cd "$2" && "$@" | grep -qF "## 작업 디렉터리"' _ "$here/dispatch.sh" "$d"
+  expect "셸 실행자(agy) 미리보기가 실제로 뜬다" 0 "실행자: agy" dp --dry-run R5 --quota-json "$(quota agy)"
+  expect "셸 실행자(agy) 프롬프트에는 작업 디렉터리 절이 없다" 1 "" sh -c 'dp() { "$@"; }; "$@" | grep -qF "## 작업 디렉터리"' _ env PATH="$sandbox/fakebin:$sandbox/toolbin:/usr/bin:/bin" HOME="$sandbox/home" "$here/dispatch.sh" --root "$d" --state-dir "$st" --dry-run R5 --quota-json "$(quota agy)"
   expect "중 등급은 중 모델" 0 "모델: Gemini 4 Carbon (Medium)" dp --dry-run R5b --grade 중 --quota-json "$(quota agy)"
   expect "등급 없는 행은 거부" 2 "등급: 상|중" dp --dry-run R5b --quota-json "$(quota agy)"
   expect "행 등급과 다른 --grade는 거부" 2 "등급은 상" dp --dry-run R5 --grade 중 --quota-json "$(quota agy)"
@@ -982,6 +983,19 @@ t_dispatch() {
   dpreset; git -C "$d" checkout -q main
   expect "--start 미리보기는 만들지 않는다" 0 "--start(미리보기)" dp --dry-run R5b --grade 중 --start "$sandbox/dp-R5b" --quota-json "$(quota agy)"
   expect "--start 미리보기 프롬프트(Claude)는 만들 worktree의 경로" 0 "행 worktree: $(cd "$sandbox" && pwd -P)/dp-R5b" dp --dry-run R5b --grade 중 --start "$sandbox/dp-R5b" --quota-json "$(quota claude)"
+  local pw; pw="$(cd "$sandbox" && pwd -P)"
+  expect "--start 경로 정규화: 끝의 /" 0 "행 worktree: $pw/dp-n1
+" dp --dry-run R5b --grade 중 --start "$sandbox/dp-n1/" --quota-json "$(quota claude)"
+  expect "--start 경로 정규화: 끝의 /." 0 "행 worktree: $pw/dp-n1
+" dp --dry-run R5b --grade 중 --start "$sandbox/dp-n1/." --quota-json "$(quota claude)"
+  expect "--start 경로 정규화: // 와 /./" 0 "행 worktree: $pw/dp-n1/a/b
+" dp --dry-run R5b --grade 중 --start "$sandbox//dp-n1/./a//b" --quota-json "$(quota claude)"
+  expect "--start 경로 정규화: 있는 부분의 .." 0 "행 worktree: $pw/dp-n1
+" dp --dry-run R5b --grade 중 --start "$sandbox/dp/../dp-n1" --quota-json "$(quota claude)"
+  expect "--start: 아직 없는 부분의 ..은 만들기 전에 거부" 2 "없는 부분에 .." dp --dry-run R5b --grade 중 --start "$sandbox/dp-n1/../dp-n2" --quota-json "$(quota claude)"
+  expect "--start: 상대 경로는 지금 디렉터리 기준" 0 "행 worktree: $pw/dp-rel
+" sh -c 'cd "$1" && shift && "$@"' _ "$sandbox" env PATH="$sandbox/fakebin:$sandbox/toolbin:/usr/bin:/bin" HOME="$sandbox/home" "$here/dispatch.sh" --root "$d" --state-dir "$st" --dry-run R5b --grade 중 --start dp-rel/ --quota-json "$(quota claude)"
+  [ ! -e "$sandbox/dp-n1" ] && [ ! -e "$sandbox/dp-rel" ] || { echo "FAIL 미리보기가 디렉터리를 만들었다"; fails=$((fails+1)); }
   [ ! -e "$sandbox/dp-R5b" ] && echo "ok   미리보기 뒤 worktree가 없다" || { echo "FAIL --start 미리보기가 worktree를 만들었다"; fails=$((fails+1)); }
   expect "--start는 시작할 수 없는 행을 만들기 전에 거부" 2 "의존한 행 R5 이 아직 열려 있다" dp R7 --grade 중 --start "$sandbox/dp-R7" --quota-json "$(quota agy)"
   [ ! -e "$sandbox/dp-R7" ] && echo "ok   거부 뒤 worktree가 없다" || { echo "FAIL 거부했는데 worktree를 만들었다"; fails=$((fails+1)); }
