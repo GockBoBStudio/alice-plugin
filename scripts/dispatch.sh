@@ -362,19 +362,24 @@ wt_section() {
 
 # 7. 명령과 환경
 secs=$(cfg "시간 한도") || exit 2
-# {allow_tests}: 설정 "실행자 시험"(;로 나눈 명령 앞말)을 허용 규칙 JSON 조각 ,"command(<앞말> *)"… 으로.
-# 전체 검사(설정 "검사")는 실행자에게 주지 않는다: 실행자는 바꾼 패키지 시험만 돌리고 전체 검사는 메인이 한 번에 하나씩 돈다.
-allow_tests=""
-exec_tests=$(cfg "실행자 시험" 2>/dev/null || true)
-if [ -n "$exec_tests" ]; then
-  case "$exec_tests" in *'"'*|*\\*) die "설정 \"실행자 시험\"에 \" 나 \\ 가 있어 허용 규칙(JSON 문자열)에 넣을 수 없다: $exec_tests" ;; esac
+# {allow_tests}: 시험 설정을 허용 규칙 JSON 조각 ,"command(…)"… 으로. "실행자 시험"은 명령 앞말이라 "command(<앞말> *)",
+# "기준선 시험"은 완전한 명령이라 "command(<명령>*)".
+# 전체 검사(설정 "검사")는 실행자에게 주지 않는다: 실행자는 바꾼 패키지 시험과 기준선 시험만 돌리고 전체 검사는 메인이 한 번에 하나씩 돈다.
+# allow_rules <키> <명령 뒤 꼬리>: 설정 키(;로 나눈 명령)의 허용 규칙 조각. JSON 문자열 안이라 " 나 \ 가 든 값은 거부한다
+allow_rules() {
+  local key="$1" tail="$2" v c out="" old_ifs
+  v=$(cfg --optional "$key") || exit 2
+  case "$v" in *'"'*|*\\*) die "설정 \"$key\"에 \" 나 \\ 가 있어 허용 규칙(JSON 문자열)에 넣을 수 없다: $v" ;; esac
   old_ifs=$IFS; IFS=';'
-  for c in $exec_tests; do
+  for c in $v; do
     c=$(printf '%s' "$c" | sed -e 's/^ *//' -e 's/ *$//')
-    [ -n "$c" ] && allow_tests="$allow_tests,\"command($c *)\""
+    [ -n "$c" ] && out="$out,\"command($c$tail)\""
   done
   IFS=$old_ifs
-fi
+  printf '%s' "$out"
+}
+allow_tests=$(allow_rules "실행자 시험" " *") || exit 2
+allow_tests="$allow_tests$(allow_rules "기준선 시험" "*")" || exit 2
 if [ "$mode" = resume ]; then tpl="$t_resume"; else tpl="$t_start"; fi
 argv=()
 build_argv() { # <틀> <출력 디렉터리>

@@ -17,7 +17,8 @@ spec_rows() {
 계획 파일	필수	계획 파일 경로 glob(루트 기준). 행은 `- [ ] [보류-<종류>(<사유>) ]<ID> <목표> — 인수: <명령|사람: …|비용: …> — 의존: <ID, …|없음>` 한 줄이고 끝난 행은 지운다(ap-status.sh가 읽는다)	docs/plans/plan_*.md
 검사	필수	한 줄로 통과/실패가 갈리는 명령. 메인만 돌린다(row-check.sh·merge-row.sh). 서브에이전트 실행자는 claude-hook.sh가 막는다	make verify
 전체 검사	선택	통합 시험까지 도는 명령(row-check.sh --full, 도장 확인이 요구할 때 merge-row.sh)	make verify-full
-실행자 시험	선택	실행자에게 허락할 시험 명령 앞말(;로 나열). 브리프의 시험 절과 agy 허용 목록이 된다. 전체 검사는 넣지 않는다	go test; flutter test
+실행자 시험	선택	실행자에게 허락할 시험 명령 앞말(;로 나열, 빈 명령 없이). 브리프의 시험 절(바꾼 패키지·파일에만)과 agy 허용 목록(앞말 뒤 인자)이 된다. 전체 검사는 넣지 않는다	go test; flutter test
+기준선 시험	선택	실행자가 끝내기 전에 바꾼 패키지와 무관하게 늘 돌리는 완전한 명령(;로 나열, 빈 명령 없이. 기준선 파일을 읽는 래칫 시험처럼 바꾼 패키지 밖의 시험). 브리프의 시험 절과 agy 허용 목록(그 명령 그대로)이 된다. 전체 검사는 넣지 않는다	go test ./internal/repocheck -count=1 -run '^TestRatchet$'
 사전 점검	선택	dispatch.sh가 실행자를 띄우기 전에 행 worktree(--start면 만들기 전이라 같은 트리인 본 worktree)에서 돌리는 명령(디스크·시계 등, 파일을 쓰지 않는다). 실패하면 띄우지 않는다(exit 2)	scripts/preflight.sh
 브랜치	필수	행 브랜치 이름 규칙({행}이 행 ID). dispatch.sh --start가 대상에서 이 이름으로 만든다	srd-{행}
 병합	선택	병합 방식 옵션(없으면 --no-ff)	--no-ff
@@ -46,6 +47,10 @@ valid() {
     "병렬")      [ "$v" = "켬" ] || [ "$v" = "끔" ] ;;
     "브랜치")    case "$v" in *"{행}"*) return 0 ;; *) return 1 ;; esac ;;
     "상태 기록") case "$v" in *"<행>"*) return 0 ;; *) return 1 ;; esac ;;
+    "실행자 시험"|"기준선 시험") # ;로 나눈 명령 목록: 앞뒤 공백을 뺀 명령이 하나도 비지 않는다.
+      # 끝 구분자 하나(뒤 공백 포함)는 빈 명령이 아니다: 끝 공백과 ; 하나를 떼고 나서 모든 명령을 ;로 닫아 본다
+      t="${v%"${v##*[![:space:]]}"}"; t="${t%;}"
+      printf '%s;' "$t" | awk 'BEGIN { RS = ";" } { gsub(/^[ \t\n]+|[ \t\n]+$/, "") } $0 == "" { bad = 1 } END { exit bad || NR == 0 }' ;;
     "리뷰 강도")
       for t in $v; do
         printf '%s\n' "$t" | grep -Eq '^(코드|시험|문서)=[0-9]+$' || return 1

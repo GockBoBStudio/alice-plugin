@@ -5,7 +5,7 @@
 #                                           빠지면 exit 2와 누락 목록
 # 출처: 프로젝트 CLAUDE.md의 "보호 원칙" 키가 가리키는 절, 전역 ~/.claude/CLAUDE.md "## 코드 형태",
 #       "주의사항" 키 파일의 유효 줄 전부(절마다 ### 제목으로), "계획 파일" 키의 행 줄과 그 아래 들여 쓴 하위 줄(왜·인계·결정)과
-#       그 행 ID 제목 절, 행이 가리키는 문서 경로, "실행자 시험" 키(시험 절). 전체 검사("검사"·"전체 검사")는 메인 몫이라 싣지 않는다.
+#       그 행 ID 제목 절, 행이 가리키는 문서 경로, "실행자 시험"·"기준선 시험" 키(시험 절). 전체 검사("검사"·"전체 검사")는 메인 몫이라 싣지 않는다.
 #       고정 절 "일하는 법"(설계 순서·의도 검사·경계·영역·보고)은 이 파일의 work_rules가 정본이다.
 # 머리: "<!-- brief.sh 행=<행> 계획=<계획 파일> -->"과 출처 파일마다 "<!-- 출처: <경로> sha256:<값> -->"(경로는 루트 기준, 루트 밖은 절대).
 # 보호 원칙 표의 make 타깃은 루트 Makefile에 있어야 한다(없으면 exit 2).
@@ -251,6 +251,9 @@ docs=$(printf '%s\n%s\n' "$row_text" "$detail" | grep -o '[A-Za-z0-9_./-]*\.md' 
   fi
 done | sort -u)
 exec_tests=$(cfg --optional "실행자 시험") || exit 2
+base_tests=$(cfg --optional "기준선 시험") || exit 2
+# cmd_list <;로 나눈 명령>: `명령`, `명령` 꼴 한 줄
+cmd_list() { printf '%s' "$1" | tr ';' '\n' | sed -e 's/^ *//' -e 's/ *$//' -e '/^$/d' -e 's/.*/`&`/' | paste -sd ',' - | sed 's/,/, /g'; }
 
 printf '<!-- brief.sh 행=%s 계획=%s -->\n' "$row" "$plan_file"
 for f in "$md" "$gmd" ${cautions_file:+"$cautions_file"} "$root/$plan_file"; do
@@ -265,11 +268,11 @@ if [ -n "$docs" ]; then printf '%s\n' "$docs" | sed 's/^/- /'; else echo "(없�
 printf '\n## 보호 원칙 (CLAUDE.md `## %s`)\n%s\n' "$guard_title" "$guard"
 printf '\n## 시험\n'
 if [ -n "$exec_tests" ]; then
-  tests=$(printf '%s' "$exec_tests" | tr ';' '\n' | sed -e 's/^ *//' -e 's/ *$//' -e '/^$/d' -e 's/.*/`&`/' | paste -sd ',' - | sed 's/,/, /g')
-  printf -- '- 돌려도 되는 시험 명령(설정 `실행자 시험`): %s. 바꾼 패키지·파일에만 돌리고, 행의 인수 명령을 돌려 결과를 보고한다.\n' "$tests"
+  printf -- '- 돌려도 되는 시험 명령(설정 `실행자 시험`): %s. 바꾼 패키지·파일에만 돌리고, 행의 인수 명령을 돌려 결과를 보고한다.\n' "$(cmd_list "$exec_tests")"
 else
   printf -- '- 바꾼 패키지·파일의 시험과 행의 인수 명령만 돌린다.\n'
 fi
+[ -z "$base_tests" ] || printf -- '- 끝내기 전에 늘 돌린다(바꾼 패키지와 무관, 설정 `기준선 시험`): %s.\n' "$(cmd_list "$base_tests")"
 printf -- '- 전체 검사는 돌리지 않는다: 메인이 한 번에 하나씩 돌린다.\n'
 printf '\n## 일하는 법\n'
 work_rules

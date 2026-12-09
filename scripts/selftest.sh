@@ -29,6 +29,7 @@ good_md() {
 - `검사`: `make verify`
 - `전체 검사`: `make verify-full`
 - `실행자 시험`: `go test; dart format`
+- `기준선 시험`: `go test ./x -count=1 -run '^TestR$|^TestS$'; go -C server test ./y -count=1`
 - `브랜치`: `srd-{행}` → 병합 → main.
 - `병합`: `--no-ff`
 - `보호 원칙`: `서브에이전트 브리프에 항상 넣을 규칙`
@@ -50,6 +51,21 @@ t_ap-config() {
   expect "값 읽기: 계획 파일(값 뒤 백틱 무시)" 0 "docs/plans/plan_*.md" "$cfg" --root "$sandbox" "계획 파일"
   expect "정상 --check" 0 "" "$cfg" --root "$sandbox" --check
   expect "따옴표 없는 두 낱말 키" 0 "3600" "$cfg" --root "$sandbox" 시간 한도
+  expect "값 읽기: 기준선 시험(완전한 명령 그대로)" 0 "go test ./x -count=1 -run '^TestR$|^TestS$'; go -C server test ./y -count=1" "$cfg" --root "$sandbox" 기준선 시험
+  # ;로 나눈 명령 목록(실행자 시험·기준선 시험): 빈 명령이 있으면 형식 오류
+  local lk lv
+  for lk in "기준선 시험" "실행자 시험"; do
+    for lv in 'go test ./x;; go test ./y' 'go test ./x;;' 'go test ./x;; ' '; go test ./x' ' ;' ' '; do
+      good_md | awk -v k="$lk" -v v="$lv" 'BEGIN { p = sprintf("- %c%s%c: ", 96, k, 96) } index($0, p) == 1 { printf "%s%c%s%c\n", p, 96, v, 96; next } { print }' > "$sandbox/CLAUDE.md"
+      expect "$lk '$lv' 는 형식 오류(빈 명령)" 2 "키 $lk: 설정 형식" "$cfg" --root "$sandbox" --check
+    done
+    # 끝 구분자 하나는 뒤 공백이 있든 없든 빈 명령이 아니다
+    for lv in 'go test ./x;' 'go test ./x; ' 'go test ./x ; go test ./y;  '; do
+      good_md | awk -v k="$lk" -v v="$lv" 'BEGIN { p = sprintf("- %c%s%c: ", 96, k, 96) } index($0, p) == 1 { printf "%s%c%s%c\n", p, 96, v, 96; next } { print }' > "$sandbox/CLAUDE.md"
+      expect "$lk '$lv' 는 통과(끝 구분자)" 0 "" "$cfg" --root "$sandbox" --check
+    done
+  done
+  mk -e ''
   mk -e '/^- `전체 검사`/d'
   expect "선택 키 누락은 --check 통과" 0 "" "$cfg" --root "$sandbox" --check
   expect "선택 키 누락을 직접 읽으면 exit 2" 2 "키 전체 검사: 설정 형식" "$cfg" --root "$sandbox" "전체 검사"
@@ -103,7 +119,7 @@ t_ap-config() {
   # --table: spec_rows 하나에서 키 표를 낸다(저장소 밖에서도). 모든 키가 한 줄씩 있고 칸 안의 |는 \|
   expect "--table은 저장소 밖에서도 exit 0" 0 "| 키 | 필수 | 값 형식 | 예 |" env -C "$sandbox" "$cfg" --table
   local k n=0 pat
-  for k in "계획 파일" 검사 "전체 검사" "실행자 시험" "사전 점검" 브랜치 병합 "도장 확인" "상태 기록" "보호 원칙" 주의사항 "의도 diff" "T1 경로" "리뷰 강도" "시간 한도" 병렬 "절전 방지"; do
+  for k in "계획 파일" 검사 "전체 검사" "실행자 시험" "기준선 시험" "사전 점검" 브랜치 병합 "도장 확인" "상태 기록" "보호 원칙" 주의사항 "의도 diff" "T1 경로" "리뷰 강도" "시간 한도" 병렬 "절전 방지"; do
     pat=$(printf '| \140%s\140 |' "$k")
     if "$cfg" --table | grep -qF -e "$pat"; then n=$((n+1)); else echo "FAIL --table에 키 $k 줄이 없다"; fails=$((fails+1)); fi
   done
@@ -313,6 +329,8 @@ t_brief() {
   expect "프로젝트 검사 절(전체 검사 안내)은 싣지 않는다" 1 "" grep -qF "검사 도장 없이 커밋하지 않는다." "$out"
   expect "전체 검사 명령은 싣지 않는다" 1 "" grep -qF "make verify" "$out"
   expect "시험 절: 실행자 시험 명령" 0 "" grep -qF '`go test`, `dart format`' "$out"
+  expect "시험 절: 실행자 시험 문장은 그대로(바꾼 패키지·파일에만)" 0 "" grep -qF '바꾼 패키지·파일에만 돌리고, 행의 인수 명령을 돌려 결과를 보고한다.' "$out"
+  expect "시험 절: 기준선 시험은 따로 늘 돌린다" 0 "" grep -qxF -- "- 끝내기 전에 늘 돌린다(바꾼 패키지와 무관, 설정 \`기준선 시험\`): \`go test ./x -count=1 -run '^TestR$|^TestS$'\`, \`go -C server test ./y -count=1\`." "$out"
   expect "시험 절: 전체 검사는 메인 몫" 0 "" grep -qF "전체 검사는 돌리지 않는다" "$out"
   expect "고정 절: 일하는 법" 0 "" grep -qxF "## 일하는 법" "$out"
   expect "일하는 법: 의도 검사 실패 때 할 일" 0 "" grep -qF "검사·예외 표시는 고치지 않는다" "$out"
@@ -357,6 +375,9 @@ t_brief-sources() {
   expect "표의 make 타깃이 Makefile에 없음" 2 '`make lint`: 루트 Makefile에 그 타깃이 없다' brief R5
   brief_box
   expect "없는 행" 2 "행 R9 를 계획 파일" brief R9
+  sed -i.bak -e '/^- `기준선 시험`/d' "$sandbox/CLAUDE.md"; rm -f "$sandbox/CLAUDE.md.bak"
+  brief R5 > "$sandbox/out.md" 2>&1
+  expect "기준선 시험 키가 없으면 그 줄도 없다" 1 "" grep -qF "끝내기 전에 늘 돌린다" "$sandbox/out.md"
   printf -- '- [ ] R5 같은 ID\n' >> "$sandbox/docs/plans/plan_b.md"
   expect "두 곳에 있는 행" 2 "행 R5 가 여러 곳에 있다" brief R5
 }
@@ -862,6 +883,7 @@ t_dispatch() {
   expect "실행자는 행 worktree에서 돈다" 0 "cwd=$(cd "$d" && pwd -P)" cat "$l"
   expect "모델은 낱말 하나로" 0 "arg=Gemini 4 Neon (Medium)" cat "$l"
   expect "allow 설정에 실행자 시험 명령" 0 'command(git diff*)","command(go test *)","command(dart format *)"' cat "$l"
+  expect "allow 설정에 기준선 시험 명령(완전한 명령 뒤에 *)" 0 "\"command(dart format *)\",\"command(go test ./x -count=1 -run '^TestR$|^TestS$'*)\",\"command(go -C server test ./y -count=1*)\"]" cat "$l"
   expect "allow 설정에 전체 검사는 없다" 1 "" grep -qF 'make verify' "$l"
   expect "push --no-verify(원격 이름)는 막힌다" 0 "push-no-verify rc=1" cat "$l"
   expect "push --no-verify(경로)도 막힌다" 0 "push-path rc=1" cat "$l"
@@ -951,6 +973,12 @@ t_dispatch() {
   # 실행자 시험에 " 나 \ 가 있으면 허용 규칙(JSON 안)에 넣지 않고 거부
   sed -i.bak -e 's/^- `실행자 시험`: `go test; dart format`/- `실행자 시험`: `go test -run "X"`/' "$d/CLAUDE.md"; rm -f "$d/CLAUDE.md.bak"
   expect "실행자 시험의 따옴표는 거부" 2 "JSON 문자열" dp --dry-run R5 --quota-json "$(quota agy)"
+  git -C "$d" checkout -q -- CLAUDE.md
+  # 기준선 시험도 같은 규칙: " 나 \ 가 있으면 거부
+  sed -i.bak -e 's#^- `기준선 시험`: .*#- `기준선 시험`: `go test ./x -run "X"`#' "$d/CLAUDE.md"; rm -f "$d/CLAUDE.md.bak"
+  expect "기준선 시험의 따옴표는 거부" 2 "JSON 문자열" dp --dry-run R5 --quota-json "$(quota agy)"
+  sed -i.bak -e 's#^- `기준선 시험`: .*#- `기준선 시험`: `go test ./x -run a\\\\b`#' "$d/CLAUDE.md"; rm -f "$d/CLAUDE.md.bak"
+  expect "기준선 시험의 역빗금은 거부" 2 "JSON 문자열" dp --dry-run R5 --quota-json "$(quota agy)"
   git -C "$d" checkout -q -- CLAUDE.md
   # Claude 차례: 메인이 Agent로
   "$here/rowstate.sh" --state-dir "$st" set R5 status=완료
@@ -1161,6 +1189,7 @@ git push origin x')"
 MD
   printf 'verify:\n\t@scripts/verify.sh\nverify-full:\n\t@scripts/verify.sh full\nlint:\n\tgo vet ./...\n' > "$d/Makefile"
   chk "서브에이전트의 make verify 거부" '전체 검사(make verify)를 돌리지 않는다' "$(hk Bash sub1 'make verify')"
+  chk "거부 사유는 돌릴 시험으로 기준선 시험도 든다" '설정 \"기준선 시험\"' "$(hk Bash sub1 'make verify')"
   chk "거부 메시지가 할 일을 말한다" '바꾼 패키지의 시험' "$(hk Bash sub1 'make verify')"
   mkdir -p "$d/server/scripts" "$d/scripts" && : > "$d/scripts/verify.sh" && : > "$d/server/scripts/verify.sh"
   chk "서브에이전트의 make verify-full 거부" '전체 검사(make verify-full)' "$(hk Bash sub1 'cd server && make verify-full')"
