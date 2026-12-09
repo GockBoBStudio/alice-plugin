@@ -819,6 +819,12 @@ t_dispatch() {
   expect "--skip grok이면 codex(effort)" 0 "실행자: codex  모델: gpt-6.2-sol (high)" dp --dry-run R5 --skip grok --quota-json "$(quota grok codex claude)"
   expect "셋 다 미달이면 Claude" 0 "실행자: claude  모델: opus" dp --dry-run R5 --quota-json "$(quota claude)"
   expect "건너뛴 사유를 보인다" 0 "agy: 잔량 미달(시험 agy)" dp --dry-run R5 --quota-json "$(quota claude)"
+  expect "Claude 미리보기 프롬프트에 행 worktree 경로" 0 "행 worktree: $(cd "$d" && pwd -P)" dp --dry-run R5 --quota-json "$(quota claude)"
+  expect "Claude 인계 미리보기: 인계 머리 바로 뒤에 행 worktree 경로" 0 "# 인계: 행 R5
+
+## 작업 디렉터리 (dispatch.sh)
+행 worktree: $(cd "$d" && pwd -P)" dp --dry-run R5 --skip agy --skip grok --skip codex --fix "$fx" --quota-json "$(quota claude)"
+  expect "셸 실행자(agy) 프롬프트에는 작업 디렉터리 절이 없다" 1 "" sh -c 'cd "$2" && "$@" | grep -qF "## 작업 디렉터리"' _ "$here/dispatch.sh" "$d"
   expect "중 등급은 중 모델" 0 "모델: Gemini 4 Carbon (Medium)" dp --dry-run R5b --grade 중 --quota-json "$(quota agy)"
   expect "등급 없는 행은 거부" 2 "등급: 상|중" dp --dry-run R5b --quota-json "$(quota agy)"
   expect "행 등급과 다른 --grade는 거부" 2 "등급은 상" dp --dry-run R5 --grade 중 --quota-json "$(quota agy)"
@@ -951,6 +957,8 @@ t_dispatch() {
   expect "Claude가 고르면 exit 20과 프롬프트 경로·모델" 20 "Agent 도구(model: sonnet)" dp R6 --grade 중 --quota-json "$(quota claude)"
   expect "Claude 발송도 상태를 쓴다" 0 "claude" "$here/rowstate.sh" --state-dir "$st" get R6 executor
   expect "Claude 프롬프트 파일" 0 "" sh -c 'ls "$1"/*-claude/prompt.md' _ "$sandbox/runs/R6"
+  expect "Claude 새 위임 프롬프트에 행 worktree 절대 경로" 0 "행 worktree: $(cd "$d" && pwd -P)" cat "$(ls -d "$sandbox/runs/R6"/*-claude | tail -1)/prompt.md"
+  expect "Claude 새 위임 프롬프트에 그 경로에서만 일한다" 0 "이 경로에서만 일한다" cat "$(ls -d "$sandbox/runs/R6"/*-claude | tail -1)/prompt.md"
   expect "Claude 차례는 pid를 남기지 않는다" 1 "" "$here/rowstate.sh" --state-dir "$st" get R6 pid
   [ ! -f "$sandbox/runs/R6/sent.md" ] && echo "ok   보내기 전에는 발송 기록(sent.md)을 쓰지 않는다" || { echo "FAIL Claude 차례에 sent.md를 미리 씀"; fails=$((fails+1)); }
   expect "진행 중인 Claude 행이 있으면 Claude는 점유" 0 "claude: 행 R6 이 점유" dp --dry-run R5 --quota-json "$(quota claude)"
@@ -959,6 +967,10 @@ t_dispatch() {
   expect "--sent 뒤 sent.md" 0 "brief.sh 행=R6" cat "$sandbox/runs/R6/sent.md"
   expect "--sent의 세션" 0 "agent-1" "$here/rowstate.sh" --state-dir "$st" get R6 session
   expect "Claude 재개는 SendMessage" 20 "SendMessage(to: agent-1)" dp R6 --grade 중 --fix "$fx" --quota-json "$(quota)"
+  expect "Claude 재개 프롬프트에도 행 worktree 경로(머리 바로 뒤)" 0 "# 이어 가는 지시: 행 R6
+
+## 작업 디렉터리 (dispatch.sh)
+행 worktree: $(cd "$d" && pwd -P)" cat "$(ls -d "$sandbox/runs/R6"/*-claude | tail -1)/prompt.md"
   # 행 브랜치가 아니면 거부
   expect "행 브랜치가 아니면 거부" 2 "행 브랜치 srd-R5b" dp R5b --grade 중 --quota-json "$(quota agy)"
   # executors.tsv의 빈 칸(탭 두 개)은 뒤 칸을 밀지 않고 거부된다
@@ -969,6 +981,7 @@ t_dispatch() {
   # --start: 대상 브랜치 끝에서 행 브랜치·worktree를 만들고 거기서 위임한다
   dpreset; git -C "$d" checkout -q main
   expect "--start 미리보기는 만들지 않는다" 0 "--start(미리보기)" dp --dry-run R5b --grade 중 --start "$sandbox/dp-R5b" --quota-json "$(quota agy)"
+  expect "--start 미리보기 프롬프트(Claude)는 만들 worktree의 경로" 0 "행 worktree: $(cd "$sandbox" && pwd -P)/dp-R5b" dp --dry-run R5b --grade 중 --start "$sandbox/dp-R5b" --quota-json "$(quota claude)"
   [ ! -e "$sandbox/dp-R5b" ] && echo "ok   미리보기 뒤 worktree가 없다" || { echo "FAIL --start 미리보기가 worktree를 만들었다"; fails=$((fails+1)); }
   expect "--start는 시작할 수 없는 행을 만들기 전에 거부" 2 "의존한 행 R5 이 아직 열려 있다" dp R7 --grade 중 --start "$sandbox/dp-R7" --quota-json "$(quota agy)"
   [ ! -e "$sandbox/dp-R7" ] && echo "ok   거부 뒤 worktree가 없다" || { echo "FAIL 거부했는데 worktree를 만들었다"; fails=$((fails+1)); }
@@ -1012,6 +1025,8 @@ t_dispatch() {
   expect "Claude 차례에도 상태의 worktree" 0 "$(cd "$sandbox/dp-R10" && pwd -P)" "$here/rowstate.sh" --state-dir "$st" get R10 worktree
   local pd
   pd=$("$here/rowstate.sh" --state-dir "$st" get R10 pending)
+  expect "--start + Claude 프롬프트는 새 worktree의 경로(본 worktree가 아니다)" 0 "행 worktree: $(cd "$sandbox/dp-R10" && pwd -P)
+" cat "$pd/prompt.md"
   expect "발송 대기 sha는 prompt.md(끝 줄바꿈 뺌)" 0 "$(printf '%s' "$(cat "$pd/prompt.md")" | shasum -a 256 | cut -c1-64)" "$here/rowstate.sh" --state-dir "$st" get R10 pending_sha
   expect "--sent로 발송 기록" 0 "발송 기록" dp R10 --sent "$pd" --session agent-9
   expect "--sent가 발송 대기를 지운다" 1 "" "$here/rowstate.sh" --state-dir "$st" get R10 pending_sha

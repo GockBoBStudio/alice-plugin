@@ -164,6 +164,12 @@ if [ -n "$start_dir" ]; then
   # 만들기 전 판정(브리프·등급·사전 점검·병렬·실행자)은 대상 끝과 같은 트리인 본 worktree에서 한다. 만드는 것은 8단계(잠금 안)
   start_target="$target"; start_branch="$want"
   root=$(cd "$main_wt" && pwd -P)
+  # 프롬프트에 싣는 행 worktree 경로: 만들기 전이라 아직 없는 디렉터리를, 있는 가장 가까운 윗 디렉터리의 pwd -P에 이어 만든다(8단계가 같은 값인지 확인)
+  start_wt="${start_dir%/}"; start_tail=""
+  case "$start_wt" in /*) ;; *) start_wt="$PWD/$start_wt" ;; esac
+  while [ ! -d "$start_wt" ]; do start_tail="/${start_wt##*/}$start_tail"; start_wt="${start_wt%/*}"; [ -n "$start_wt" ] || start_wt=/; done
+  start_wt="$(cd "$start_wt" && pwd -P)$start_tail"; start_wt="${start_wt//\/\//\/}"
+  start_dir="$start_wt"
   [ "$dry" -eq 0 ] || echo "== --start(미리보기): $target 끝에서 행 브랜치 $want 와 worktree $start_dir 를 만든다"
 fi
 
@@ -309,13 +315,25 @@ fi
 # 6. 프롬프트
 cautions_of() { awk '/^## 주의사항/ { on = 1; next } /^## / { on = 0 } on && /^- / { print }' "$1"; }
 prompt="$tmp/prompt.md"
+# Claude 실행자(템플릿 "-")는 Agent로 보내져 작업 디렉터리를 프롬프트로만 안다: 행 worktree 경로를 여기서 싣는다.
+# --start면 아직 없는 새 worktree의 경로(start_wt)다: 8단계가 만든 경로와 같은지 확인한다
+if [ "$mode" = resume ]; then tpl_pre="$t_resume"; else tpl_pre="$t_start"; fi
+prompt_wt="${start_wt:-$root}"
+wt_section() {
+  [ "$tpl_pre" = "-" ] || return 0
+  printf '## 작업 디렉터리 (dispatch.sh)\n행 worktree: %s\n이 경로에서만 일한다: 모든 명령은 이 경로에서 돌리고 파일은 이 경로 아래에서만 읽고 고친다(절대 경로 사용). 다른 worktree·본 저장소는 고치지 않는다.\n\n' "$prompt_wt"
+}
 {
   if [ "$mode" = resume ]; then
     printf '# 이어 가는 지시: 행 %s\n\n' "$row"
+    wt_section
     printf '같은 세션을 잇는다. 아래 브리프 전체를 처음부터 다시 읽고 그대로 따른다. 맨 끝의 "새 주의사항"과 "수정 지시"가 이번에 더해진 것이다. 커밋·푸시·병합 금지.\n\n'
   elif [ "$handover" = 1 ]; then
     printf '# 인계: 행 %s\n\n' "$row"
+    wt_section
     printf '앞 실행자의 작업을 이어받는다. 이 worktree에는 기준 커밋 위에 앞 실행자가 남긴 변경이 있다(git status·git diff로 본다). 버리거나 처음부터 다시 쓰지 말고, 기준 커밋 위 변경을 이어받아 맨 끝의 "수정 지시"대로 고친다. 아래 브리프 전체를 읽고 그대로 따른다. 커밋·푸시·병합 금지.\n\n'
+  else
+    wt_section
   fi
   cat "$tmp/brief.md"
   if [ "$mode" = resume ] && [ -f "$runs/sent.md" ]; then
@@ -407,6 +425,7 @@ if [ -n "$start_dir" ]; then
   git -C "$main_wt" worktree add -q -b "$start_branch" "$start_dir" "$start_target" || die "worktree $start_dir 를 만들지 못했다"
   # 이 실행이 만든 것: 행 상태를 새로 쓰기(begin) 전에 끝나면 on_exit가 지운다
   created_wt=$(cd "$start_dir" && pwd -P); created_branch="$start_branch"
+  [ "$created_wt" = "$prompt_wt" ] || die "만든 worktree $created_wt 가 프롬프트에 적은 경로 $prompt_wt 와 다르다"
   root="$created_wt"; st_base=""; st_wt=""
   make_env
   echo "dispatch: 행 $row 시작: $start_target 끝에서 브랜치 $start_branch, worktree $root"
