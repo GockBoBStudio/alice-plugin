@@ -1237,6 +1237,95 @@ MD
   chk "server에서 cd ..로 행 worktree에 오면 같은 디렉터리다" '' "$(HKCWD="$d/server" hk Bash sub1 'cd .. && AUTOPILOT_EXECUTOR=x ./scripts/verify.sh')"
   printf '{"row":"R7","status":"병합 대기","worktree":"%s","session":"sub1"}\n' "$d" > "$d/.autopilot/rows/R7.json"
   chk "진행이 아닌 행의 인수는 허용하지 않는다" '전체 검사(scripts/verify.sh)' "$(hk Bash sub1 'AUTOPILOT_EXECUTOR=x ./scripts/verify.sh; echo $?')"
+  # 지움 보호(02-15): 서브에이전트는 등록된 행 worktree(와 조상)·.autopilot/을 지우거나 옮기지 못한다. worktree 안의 파일은 지운다
+  local W='worktree를 지우는' nogo
+  mkdir -p "$d-wt/server/tmp" "$sandbox/hk-other" "$sandbox/hk-ghost"
+  printf '{"row":"R8","status":"진행","worktree":"%s"}\n' "$sandbox/hk-ghost" > "$d/.autopilot/rows/R8.json"
+  printf '{"row":"R9","status":"진행","worktree":"%s"}\n' "$d-wt" > "$d/.autopilot/rows/R9.json"
+  chk "사고 꼴: 저장소 밖 cwd에서 행 worktree들의 조상을 rm -rf 거부" "$W" "$(HKCWD=/ CLAUDE_PROJECT_DIR="$d" hk Bash sub1 "rm -rf $sandbox")"
+  chk "프로젝트 디렉터리 없이도 대상이 든 저장소에서 보호 경로를 모은다" "$W" "$(HKCWD=/ CLAUDE_PROJECT_DIR= hk Bash sub1 "rm -rf $d-wt")"
+  chk "본 worktree에서 다른 행 worktree를 rm -rf 거부" "$W" "$(hk Bash sub1 "rm -rf $d-wt")"
+  chk "glob으로 잡은 worktree도 거부" "$W" "$(HKCWD=/ hk Bash sub1 "cd $sandbox && rm -rf hook-proj*")"
+  chk "자기 worktree 자체(rm -rf .)도 거부" "$W" "$(HKCWD="$d-wt" hk Bash sub1 'rm -rf .')"
+  chk "끝 / 붙은 꼴도 거부" "$W" "$(hk Bash sub1 "rm -rf $d-wt/")"
+  chk "본 worktree(.autopilot/의 조상) rm -rf 거부" "$W" "$(HKCWD=/ hk Bash sub1 "rm -rf $d")"
+  chk "행 상태 파일 rm 거부" "$W" "$(hk Bash sub1 'rm .autopilot/rows/R7.json')"
+  chk "git에 없고 행 상태에만 적힌 worktree도 보호" "$W" "$(hk Bash sub1 "rm -rf $sandbox/hk-ghost")"
+  ln -s "$sandbox" "$sandbox-link"
+  chk "심볼릭 링크 조상으로 쓴 경로도 실제 경로로 거부" "$W" "$(hk Bash sub1 "rm -rf $sandbox-link/hook-proj-wt")"
+  chk "링크 자체를 지우는 것은 통과(대상은 남는다)" '' "$(hk Bash sub1 "rm -f $sandbox-link")"
+  chk "worktree를 mv로 옮기기 거부" "$W" "$(hk Bash sub1 "mv $d-wt $sandbox/moved")"
+  chk ".autopilot/ mv 거부" "$W" "$(hk Bash sub1 'mv .autopilot /tmp/ap-old')"
+  chk "mv -t 꼴의 원본도 본다" "$W" "$(hk Bash sub1 "mv -t $sandbox/hk-other $d-wt")"
+  chk "git worktree remove 거부" "$W" "$(hk Bash sub1 "git worktree remove --force $d-wt")"
+  chk "git worktree move 거부" "$W" "$(hk Bash sub1 "git worktree move $d-wt $sandbox/x")"
+  chk "git -C <행 worktree> clean -fdx 거부" "$W" "$(HKCWD=/ hk Bash sub1 "git -C $d-wt clean -fdx")"
+  chk "본 worktree의 git clean 거부" "$W" "$(hk Bash sub1 'git clean -fdX')"
+  chk "find <조상> -delete 거부" "$W" "$(hk Bash sub1 "find $sandbox -name x -delete")"
+  chk "find -exec rm 거부" "$W" "$(hk Bash sub1 "find $sandbox -maxdepth 1 -exec rm -rf {} +")"
+  for nogo in "bash -c 'rm -rf $sandbox'" "sudo rm -rf $d-wt" "eval rm -rf $d-wt" "cd $d-wt/server && rm -rf ../" "xargs rm -rf $d-wt" "rmdir $d-wt" "trash $d-wt"; do
+    chk "감싼 꼴도 거부: $nogo" "$W" "$(hk Bash sub1 "$nogo")"
+  done
+  chk "worktree 안의 하위 디렉터리·파일 지움은 통과" '' "$(HKCWD="$d-wt" hk Bash sub1 'rm -rf server/tmp && rm -f a.txt && mv a b')"
+  chk "worktree 안 find -delete는 통과" '' "$(HKCWD="$d-wt" hk Bash sub1 "find . -name '*.orig' -delete")"
+  chk "git clean -n(미리보기)은 통과" '' "$(HKCWD="$d-wt" hk Bash sub1 'git clean -ndx')"
+  chk "보호 경로와 무관한 형제 디렉터리는 통과" '' "$(hk Bash sub1 "rm -rf $sandbox/hk-other")"
+  chk "알 수 없는 변수 대상은 통과(보조 층의 한계)" '' "$(hk Bash sub1 'rm -rf "$tmp"')"
+  chk "메인의 git worktree remove는 통과(abort-row 등)" '' "$(hk Bash - "git worktree remove --force $d-wt")"
+  chk "메인의 rm -rf 조상도 통과" '' "$(hk Bash - "rm -rf $sandbox")"
+  # 리뷰 1차(02-15): 대소문자 표기, 같은 명령의 변수, worktree를 비우는 꼴, .git, git clean 하위 폴더, trap, mv 목적지, 저장소 밖 cwd
+  local up lo
+  up=$(printf '%s' "$d-wt" | tr '[:lower:]' '[:upper:]'); lo=$(printf '%s' "$d-wt" | tr '[:upper:]' '[:lower:]')
+  if [ -d "$up" ]; then
+    chk "대문자 표기 worktree도 거부(대소문자 무시 파일 시스템)" "$W" "$(hk Bash sub1 "rm -rf $up")"
+    chk "소문자 표기 worktree도 거부" "$W" "$(hk Bash sub1 "rm -rf $lo")"
+  else
+    echo "ok   대소문자 구분 파일 시스템: 대소문자 표기 시험은 해당 없음"
+  fi
+  chk "같은 명령의 NAME=값 대입을 따라간다" "$W" "$(hk Bash sub1 "D=$d-wt; rm -rf \"\$D\"")"
+  chk "export NAME=값과 \${NAME}도 따라간다" "$W" "$(hk Bash sub1 "export S=$sandbox && rm -rf \"\${S}/hook-proj-wt\"")"
+  chk "for 목록의 값을 따라간다" "$W" "$(hk Bash sub1 "for D in $sandbox/hk-other $d-wt; do rm -rf \"\$D\"; done")"
+  chk "모르는 변수는 여전히 통과" '' "$(hk Bash sub1 "D=$sandbox/hk-other; rm -rf \"\$D\" \"\$tmp\"")"
+  chk "worktree에서 거르개 없는 find . -delete 거부" "$W" "$(HKCWD="$d-wt" hk Bash sub1 'find . -delete')"
+  chk "worktree에서 find . -mindepth 1 -delete 거부" "$W" "$(HKCWD="$d-wt" hk Bash sub1 'find . -mindepth 1 -delete')"
+  chk "worktree에서 find . -type f -delete(이름 거르개 없음) 거부" "$W" "$(HKCWD="$d-wt" hk Bash sub1 'find . -type f -delete')"
+  chk "worktree의 루트 글롭 rm -rf ./* 거부" "$W" "$(HKCWD="$d-wt" hk Bash sub1 'rm -rf ./*')"
+  chk "worktree의 루트 글롭 rm -rf * .* 거부" "$W" "$(HKCWD="$d-wt" hk Bash sub1 'rm -rf * .*')"
+  chk "worktree 하위 글롭 rm -rf server/*는 통과" '' "$(HKCWD="$d-wt" hk Bash sub1 'rm -rf server/*')"
+  chk "worktree의 .git 항목 rm 거부" "$W" "$(HKCWD="$d-wt" hk Bash sub1 'rm -f .git')"
+  chk "본 worktree의 .git rm -rf 거부" "$W" "$(hk Bash sub1 'rm -rf .git')"
+  chk "git clean 대상이 worktree 하위 폴더면 통과" '' "$(HKCWD="$d-wt" hk Bash sub1 'git clean -fdx server')"
+  chk "하위 폴더에서 부른 git clean도 통과" '' "$(hk Bash sub1 "git -C $d-wt/server clean -fd")"
+  chk "trap 글 안의 지움도 본다" "$W" "$(hk Bash sub1 "trap 'rm -rf $d-wt' EXIT")"
+  chk "mv 목적지가 행 상태 파일이면 거부" "$W" "$(hk Bash sub1 'mv x .autopilot/rows/R7.json')"
+  chk "mv -t 목적지가 .autopilot/ 아래면 거부" "$W" "$(hk Bash sub1 'mv -t .autopilot/rows x')"
+  chk "mv 목적지가 worktree면 통과(안으로 옮김)" '' "$(hk Bash sub1 "mv $sandbox/hk-other $d-wt/server/")"
+  chk "프로젝트 디렉터리 없고 cwd·대상이 저장소 밖이어도 아래의 worktree를 찾아 거부" "$W" "$(HKCWD=/ CLAUDE_PROJECT_DIR= hk Bash sub1 "rm -rf $sandbox")"
+  # 아래 찾기는 이미 모은 보호 경로로 판정한 뒤에만: 느린 find(시간 한도 넘김)가 있어도 아는 조상 지움은 곧바로 거부한다
+  mkdir -p "$sandbox/slowfind" && printf '#!/bin/sh\nsleep 4\n' > "$sandbox/slowfind/find" && chmod +x "$sandbox/slowfind/find"
+  chk "느린 아래 찾기에도 아는 조상 지움은 거부(fail open 아님)" "$W" "$(PATH="$sandbox/slowfind:$PATH" AP_HOOK_TIMEOUT=2 HKCWD=/ CLAUDE_PROJECT_DIR="$d" hk Bash sub1 "rm -rf $sandbox")"
+  rm -rf "$sandbox/slowfind"
+  # 리뷰 2차(02-15): 보호는 행 상태가 있는 저장소의 본 worktree·행 worktree·그 .git·.autopilot/뿐(리뷰어의 임시 클론·worktree는 지운다),
+  #   글롭은 상위 디렉터리마다 한 번 판정, < 판정의 .autopilot/은 같거나 아래만, 글롭의 . .. 는 뺀다
+  git clone -q "$d" "$sandbox/hk-clone" && git -C "$d" worktree add -q --detach "$sandbox/hk-tmpwt"
+  chk "임시 클론(행 상태 없는 저장소) 삭제는 통과" '' "$(HKCWD=/ CLAUDE_PROJECT_DIR="$d" hk Bash sub1 "rm -rf $sandbox/hk-clone")"
+  chk "행 상태에 없는 임시 worktree 삭제는 통과" '' "$(hk Bash sub1 "rm -rf $sandbox/hk-tmpwt")"
+  chk "행 상태에 없는 임시 worktree의 git worktree remove는 통과" '' "$(hk Bash sub1 "git worktree remove --force $sandbox/hk-tmpwt")"
+  chk "임시 클론 안 git clean은 통과" '' "$(HKCWD="$sandbox/hk-clone" hk Bash sub1 'git clean -fdx')"
+  chk "행 worktree는 여전히 거부" "$W" "$(hk Bash sub1 "rm -rf $d-wt")"
+  chk "행 worktree의 조상은 여전히 거부" "$W" "$(HKCWD=/ CLAUDE_PROJECT_DIR= hk Bash sub1 "rm -rf $sandbox")"
+  chk "본 worktree 루트의 이름 거르개 find -delete는 통과" '' "$(hk Bash sub1 "find . -name '*.orig' -delete")"
+  chk "하위 폴더의 rm -rf .* 는 . .. 를 빼고 통과" '' "$(HKCWD="$d-wt/server" hk Bash sub1 'rm -rf .*')"
+  mkdir -p "$sandbox/hk-many" && (cd "$sandbox/hk-many" && for i in $(seq 1 1200); do : > "f$i"; done)
+  local t0 t1 gout
+  t0=$(date +%s); gout=$(hk Bash sub1 "rm -rf $sandbox/hk-many/f*"); t1=$(date +%s)
+  chk "1200개 글롭(통과)" '' "$gout"
+  if [ $((t1 - t0)) -le 3 ]; then echo "ok   1200개 글롭 판정이 3초 안"; else echo "FAIL 1200개 글롭 판정 $((t1 - t0))초"; fails=$((fails+1)); fi
+  t0=$(date +%s); gout=$(hk Bash sub1 "rm -rf $sandbox/hk-many/f* $sandbox/hook-proj*"); t1=$(date +%s)
+  chk "1200개 글롭과 행 worktree 글롭(거부)" "$W" "$gout"
+  if [ $((t1 - t0)) -le 3 ]; then echo "ok   1200개 글롭 거부 판정이 3초 안"; else echo "FAIL 1200개 글롭 거부 판정 $((t1 - t0))초"; fails=$((fails+1)); fi
+  git -C "$d" worktree remove --force "$sandbox/hk-tmpwt" 2>/dev/null; rm -rf "$sandbox/hk-clone" "$sandbox/hk-tmpwt" "$sandbox/hk-many" "$d/.autopilot/rows/R9.json"
+  rm -f "$sandbox-link" "$d/.autopilot/rows/R8.json"; rm -rf "$sandbox/hk-other" "$sandbox/hk-ghost"
   # 2차 M-B: 예약어·붙은 재지정·source·감싸는 명령의 다른 꼴
   for c in 'if make verify; then echo ok; fi' 'if ! make verify; then :; fi' '! make verify' 'for i in 1; do make verify; done' \
     'while true; do make verify; break; done' 'time -p make verify' 'make verify>/tmp/x 2>&1' 'source scripts/verify.sh' '. scripts/verify.sh' \

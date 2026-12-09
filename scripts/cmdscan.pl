@@ -3,7 +3,18 @@
 #   perl cmdscan.pl <cwd>   (stdin: 명령 글)
 #   출력 줄: 종류 \x1e 디렉터리 \x1e 전체 낱말 \x1e 핵심 낱말 \x1e 덧붙임   (낱말 목록은 \x1f로 잇는다)
 #     종류   git(덧붙임 = 하위 명령\x1fhooksPath 바꿈\x1f--no-verify\x1fbranch -D, 0|1) · make(디렉터리 = 저장소를 볼 곳, 덧붙임 = 타깃들)
-#            · script(덧붙임 = 스크립트의 실제 절대 경로) · cmd(그 밖)
+#            · script(덧붙임 = 스크립트의 실제 절대 경로)
+#            · remove(지우거나 옮기는 명령, 덧붙임 = 표지 붙은 실제 절대 경로들):
+#              "=경로" 그 경로와 그 아래 전부가 사라지거나 옮겨지거나 비워진다: rm·rmdir·unlink·trash의 인자, mv의 원본, git worktree
+#                remove|move의 worktree, git clean(-n 아님)의 대상(없으면 도는 곳), 이름 거르개 없는 find … -delete|-exec rm의 시작 경로,
+#                모두 맞는 글롭(*, .*, ./* 등 마지막 이름이 와일드카드뿐)의 디렉터리
+#              "*경로\x1d이름\x1d…" 그 디렉터리의 그 자식들이 사라진다: rm 등의 글롭(. .. 는 뺀다)을 상위 디렉터리마다 한 줄로 묶는다
+#              "<경로" 그 아래 일부가 지워진다: 이름 거르개(-name·-path·-newer 등)가 있는 find … -delete|-exec rm의 시작 경로
+#              "+경로" mv의 목적지(덮이거나 들어간다)
+#              ~·.·..·끝 /·glob(*?[{)은 풀고, 마지막 이름이 심볼릭 링크면 링크 자체다. 같은 명령 글 안의 NAME=리터럴 대입(export·local 등
+#              포함)과 for 이름 in 목록을 기억해 $NAME·${NAME}을 풀고(없으면 환경 변수), 그 밖의 변수·명령 치환·xargs|find 자리표 {}가
+#              든 인자는 알 수 없어 뺀다. -exec rm의 {}가 아닌 고정 인자도 보지 않는다. trap의 글은 명령으로 다시 본다
+#            · cmd(그 밖)
 #     디렉터리  그 명령이 도는 곳(앞 토막의 cd를 따라간 실제 경로)
 #     전체 낱말 앞 예약어와 재지정을 뺀 낱말(환경 대입·감싸는 명령 포함). 인수 허용 대조에 쓴다
 #     핵심 낱말 환경 대입·감싸는 명령을 벗긴 뒤의 낱말
@@ -15,6 +26,7 @@ use strict;
 use warnings;
 use Cwd qw(abs_path);
 use File::Basename qw(dirname basename);
+use File::Glob qw(bsd_glob GLOB_BRACE GLOB_TILDE GLOB_NOCHECK GLOB_QUOTE);
 
 my $MAXDEPTH = 4;
 my %RESERVED = map { $_ => 1 } ('if', 'then', 'elif', 'else', 'fi', 'do', 'done', 'while', 'until', '!', '{', '}', 'esac');
@@ -37,6 +49,10 @@ my %WRAP = (
   xcrun => { long => ['--sdk', '--toolchain'] },
 );
 my %SHELL = map { $_ => 1 } qw(bash sh zsh dash ksh);
+my %REMOVE = map { $_ => 1 } qw(rm rmdir unlink trash);
+# 같은 명령 글 안에서 본 셸 변수: 이름 => [값 낱말]. 대입(NAME=리터럴)과 for 목록이 채운다
+my %VARS;
+my %DECL = map { $_ => 1 } qw(export local declare typeset readonly);
 
 my $cwd0 = shift(@ARGV) // '.';
 $cwd0 = abs_path($cwd0) // $cwd0;
@@ -151,9 +167,10 @@ sub scan {
     my @full = @w[$k .. $#w];
     if (($full[0] eq 'cd' || $full[0] eq 'pushd')) {
       my @a = grep { !/^-[LPe@]+$/ } @full[1 .. $#full];
-      if (!@a) { $cwd = $ENV{HOME} // $cwd } else { my $d = absdir($cwd, $a[0]); $cwd = $d if defined $d }
+      if (!@a) { $cwd = $ENV{HOME} // $cwd } else { my ($e) = expand($a[0]); my $d = defined $e ? absdir($cwd, $e) : undef; $cwd = $d if defined $d }
       next;
     }
+    remember($cwd, @full);
     command($cwd, \@full, $depth, [map { $$_ } @{ $c->{in} }]);
   }
 }
@@ -221,8 +238,159 @@ sub command {
   if (($core[0] eq 'source' || $core[0] eq '.') && @core > 1) { script($dir, $full, \@core, $core[1]); return }
   if ($b eq 'make' || $b eq 'gmake') { make($dir, $full, \@core); return }
   if ($b eq 'git') { git($dir, $full, \@core); return }
+  if ($REMOVE{$b}) { emit('remove', $dir, $full, \@core, targets($dir, '=', operands([@core[1 .. $#core]], {}))); return }
+  if ($b eq 'trap') { scan($core[1], $dir, $depth + 1) if @core > 1 && $core[1] !~ /^-/; return }
+  if ($b eq 'mv') { mv($dir, $full, \@core); return }
+  if ($b eq 'find') { return if find($dir, $full, \@core) }
   if ($core[0] =~ m{/}) { script($dir, $full, \@core, $core[0]); return }
   emit('cmd', $dir, $full, \@core);
+}
+
+# remember <디렉터리> <낱말...>: 대입만 있는 명령(앞 export 등 허용)과 for 머리의 변수를 %VARS에 적는다(풀 수 없는 값이면 지운다)
+sub remember {
+  my ($dir, @w) = @_;
+  if (@w >= 3 && $w[0] eq 'for' && $w[2] eq 'in') {
+    my @v;
+    for my $x (@w[3 .. $#w]) {
+      my @e = expand($x);
+      if (!@e || !defined $e[0]) { delete $VARS{$w[1]}; return }
+      push @v, map { /[*?[]/ ? bsd_glob(m{^/} ? $_ : "$dir/$_", GLOB_BRACE | GLOB_TILDE | GLOB_NOCHECK) : $_ } @e;
+    }
+    $VARS{$w[1]} = \@v;
+    return;
+  }
+  my $i = 0;
+  if ($DECL{$w[0]}) { $i++; $i++ while $i < @w && $w[$i] =~ /^[-+]/ }
+  my @as = @w[$i .. $#w];
+  return unless @as && !grep { !/^[A-Za-z_][A-Za-z0-9_]*=/s } @as;
+  for my $a (@as) {
+    my ($n, $v) = $a =~ /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/s;
+    my @e = expand($v);
+    if (@e == 1 && defined $e[0]) { $VARS{$n} = [$e[0]] } else { delete $VARS{$n} }
+  }
+}
+
+# expand <낱말>: $NAME·${NAME}을 %VARS(없으면 PWD·OLDPWD 밖의 환경 변수: hook의 환경이라 도는 곳은 다르다)로 푼 낱말들(for 목록이면 여럿). 풀 수 없으면 (undef)
+sub expand {
+  my ($w) = @_;
+  return ($w) unless $w =~ /[\$\x60]/;
+  return (undef) if $w =~ /\x60|\$\(/;
+  my @out = ('');
+  while (length $w) {
+    if ($w =~ s/^\$\{([A-Za-z_][A-Za-z0-9_]*)\}// || $w =~ s/^\$([A-Za-z_][A-Za-z0-9_]*)//) {
+      my $vals = $VARS{$1} // ($1 ne 'PWD' && $1 ne 'OLDPWD' && defined $ENV{$1} ? [$ENV{$1}] : undef);
+      return (undef) unless defined $vals;
+      @out = map { my $p = $_; map { "$p$_" } @$vals } @out;
+      return (undef) if @out > 64;
+    } elsif ($w =~ s/^([^\$]+)//) {
+      my $lit = $1; $_ .= $lit for @out;
+    } else {
+      return (undef);
+    }
+  }
+  return @out;
+}
+
+# operands <낱말 목록> <값 옵션 표>: 옵션을 뺀 피연산자(-- 뒤는 모두 피연산자). 표 = { 옵션 => 1 }(값을 받는 옵션)
+sub operands {
+  my ($w, $val) = @_;
+  my @out;
+  for (my $i = 0; $i < @$w; $i++) {
+    my $o = $w->[$i];
+    if ($o eq '--') { push @out, @$w[$i + 1 .. $#$w]; last }
+    if ($val->{$o}) { $i++; next }
+    next if $o =~ /^-./;
+    push @out, $o;
+  }
+  return @out;
+}
+
+# targets <디렉터리> <표지> <인자...>: 인자를 표지 붙은 실제 절대 경로로(변수·glob은 푼다). 알 수 없는 인자는 뺀다.
+#   마지막 이름이 와일드카드뿐인 글롭(*, .*, {*,.*})은 그 디렉터리를 비우므로 디렉터리도 "=" 대상으로 더한다
+sub targets {
+  my ($dir, $mark, @args) = @_;
+  my @out;
+  for my $a0 (@args) {
+    for my $a (expand($a0)) {
+      next if !defined $a || $a eq '' || index($a, '{}') >= 0;
+      my $p = $a =~ m{^(/|~)} ? $a : "$dir/$a";
+      if ($a =~ /[*?[{]/) {
+        (my $q = $p) =~ s{/+$}{};
+        if (basename($q) =~ /^[*.?{},\[\]!]+$/ && basename($q) =~ /\*/) { my $r = resolve(dirname($q)); push @out, "=$r" if defined $r }
+        my @m = grep { my $b = basename($_); $b ne '.' && $b ne '..' } bsd_glob($p, GLOB_BRACE | GLOB_TILDE | GLOB_NOCHECK | GLOB_QUOTE);
+        if ($mark eq '=') {
+          # 상위 디렉터리마다 한 줄: "*디렉터리\x1d이름\x1d이름…"(그 디렉터리의 이 자식들이 사라진다)
+          my (%by, @order);
+          for my $x (@m) { (my $y = $x) =~ s{(?<=.)/+$}{}; my $pd = dirname($y); push @order, $pd unless $by{$pd}; push @{ $by{$pd} }, basename($y) }
+          for my $pd (@order) { my $r = resolve($pd); push @out, join("\x1d", "*$r", @{ $by{$pd} }) if defined $r }
+        } else {
+          push @out, map { my $r = resolve($_); defined $r ? "$mark$r" : () } @m;
+        }
+      } else {
+        my $r = resolve($p); push @out, "$mark$r" if defined $r;
+      }
+    }
+  }
+  return @out;
+}
+
+# resolve <절대 경로>: 실제 경로. 마지막 이름이 심볼릭 링크면(끝 / 없이) 링크 자체를 가리킨다
+sub resolve {
+  my ($p) = @_;
+  $p =~ s{^~(?=/|$)}{$ENV{HOME} // '~'}e;
+  my $slash = $p =~ m{./+$};
+  $p =~ s{(?<=.)/+$}{};
+  if (-l $p && !$slash) {
+    my $d = abs_path(dirname($p));
+    return defined $d ? ($d eq '/' ? '' : $d) . '/' . basename($p) : undef;
+  }
+  return abs_path($p) if -e $p;
+  my $d = abs_path(dirname($p));
+  return defined $d ? ($d eq '/' ? '' : $d) . '/' . basename($p) : undef;
+}
+
+# mv: 원본(-t 대상이면 피연산자 전부, 아니면 마지막을 뺀 것)이 옮겨지고(=), 목적지(-t 값 또는 마지막 피연산자)가 덮인다(+)
+sub mv {
+  my ($dir, $full, $core) = @_;
+  my @c = @$core[1 .. $#$core];
+  my (@ops, $tdest);
+  for (my $i = 0; $i < @c; $i++) {
+    my $o = $c[$i];
+    if ($o eq '--') { push @ops, @c[$i + 1 .. $#c]; last }
+    if ($o =~ /^--target-directory=(.*)$/s) { $tdest = $1; next }
+    if ($o eq '--target-directory') { $tdest = $c[++$i]; next }
+    if ($o eq '-S' || $o eq '--suffix') { $i++; next }
+    if ($o =~ /^-([a-zA-Z]+)$/ && index($1, 't') >= 0) { my $r = substr($1, index($1, 't') + 1); $tdest = length $r ? $r : $c[++$i]; next }
+    next if $o =~ /^-./;
+    push @ops, $o;
+  }
+  my $dest = defined $tdest ? $tdest : @ops >= 2 ? pop @ops : undef;
+  emit('remove', $dir, $full, $core, targets($dir, '=', @ops), defined $dest ? targets($dir, '+', $dest) : ());
+}
+
+# find: -delete이거나 -exec|-execdir|-ok|-okdir로 지우는 명령(rm 등)을 부르면 시작 경로 아래를 지운다. 이름 거르개가 없으면 시작 경로를
+#   통째로 비우는 것(=), 있으면 그 아래 일부(<)다(-type·-mindepth만으로는 거르지 않는다). 지우지 않으면 0(그냥 cmd)
+sub find {
+  my ($dir, $full, $core) = @_;
+  my @c = @$core[1 .. $#$core];
+  my $del = 0;
+  for my $i (0 .. $#c) {
+    $del = 1 if $c[$i] eq '-delete';
+    $del = 1 if $c[$i] =~ /^-(exec|execdir|ok|okdir)$/ && $i < $#c && ($REMOVE{basename($c[$i + 1])} || basename($c[$i + 1]) eq 'mv');
+  }
+  return 0 unless $del;
+  my $i = 0;
+  while ($i < @c && $c[$i] =~ /^-[HLPEXdsx]+$/) { $i++ }
+  my @starts;
+  while ($i < @c) {
+    if ($c[$i] eq '-f' && $i < $#c) { push @starts, $c[$i + 1]; $i += 2; next }
+    last if $c[$i] =~ /^[-(!]/;
+    push @starts, $c[$i]; $i++;
+  }
+  @starts = ('.') unless @starts;
+  my $filtered = grep { /^-(i?name|i?path|i?wholename|i?regex|newer\w*|[acmB](time|min)|size|empty|perm|user|group|nouser|nogroup|links|inum|samefile|i?lname|prune|uid|gid)$/ } @c[$i .. $#c];
+  emit('remove', $dir, $full, $core, targets($dir, $filtered ? '<' : '=', @starts));
+  return 1;
 }
 
 sub script {
@@ -290,6 +458,7 @@ sub git {
     if ($o eq '-c') { $hooks = 1 if lc($c[$i + 1] // '') =~ /^core\.hookspath/; $i += 2; next }
     if ($o =~ /^-c(.+)$/s) { $hooks = 1 if lc($1) =~ /^core\.hookspath/; $i++; next }
     if ($o =~ /^--config-env=(.*)$/s) { $hooks = 1 if lc($1) =~ /^core\.hookspath/; $i++; next }
+    if ($o eq '-C') { my $d = absdir($dir, $c[$i + 1]); $dir = $d if defined $d; $i += 2; next }
     if ($val{$o}) { $hooks = 1 if $o eq '--config-env' && lc($c[$i + 1] // '') =~ /^core\.hookspath/; $i += 2; next }
     if ($o =~ /^-/) { $i++; next }
     $sc = $o; $i++; last;
@@ -301,6 +470,17 @@ sub git {
       for my $l (split //, $1) { if ($l eq 'n') { $nv = 1; last } last if index('mFCct', $l) >= 0 }
     }
     $bD = 1 if $sc eq 'branch' && $o =~ /^-[a-zA-Z]*D/;
+  }
+  my @rest = @c[$i .. $#c];
+  if ($sc eq 'worktree' && @rest && ($rest[0] eq 'remove' || $rest[0] eq 'move')) {
+    my @ops = operands([@rest[1 .. $#rest]], {});
+    emit('remove', $dir, $full, $core, targets($dir, '=', @ops ? $ops[0] : ()));
+    return;
+  }
+  if ($sc eq 'clean' && !grep { $_ eq '--dry-run' || /^-[a-zA-Z]*n/ } @rest) {
+    my @ops = operands(\@rest, { '-e' => 1, '--exclude' => 1 });
+    emit('remove', $dir, $full, $core, targets($dir, '=', @ops ? @ops : ('.')));
+    return;
   }
   emit('git', $dir, $full, $core, $sc, $hooks, $nv, $bD);
 }
