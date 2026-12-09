@@ -95,6 +95,13 @@ else
   fi
 fi
 
+echo "== 메인 전용 주의사항"
+if cf=$("$here/ap-config.sh" --root "$root" --optional "주의사항" 2>/dev/null) && [ -n "$cf" ] && [ -f "$root/$cf" ]; then
+  grep -F -- '- [메인 전용]' "$root/$cf" || echo "없음"
+else
+  echo "해당 없음(설정 주의사항 없음)"
+fi
+
 echo "== 검사 도장 hook"
 if [ -d "$root/scripts/git-hooks" ]; then
   hp=$(git -C "$root" config core.hooksPath || true)
