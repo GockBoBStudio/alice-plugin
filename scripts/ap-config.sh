@@ -28,7 +28,7 @@ spec_rows() {
 의도 diff	선택	기준 커밋을 받아 의도 검사·검증 장치의 변경을 내는 명령(빈 출력=변경 없음). 끝에 커밋을 하나 더 주면 작업 트리 대신 그 커밋을 본다(출력이 있으면 merge-row.sh exit 10)	scripts/intent-diff.sh <기준 커밋>
 T1 경로	선택	되돌리기 어려운 변경의 경로 glob(공백으로 나열, changeset.sh가 T1 후보로 낸다)	server/internal/store/migrations/ docs/design.md
 리뷰 강도	선택	변경 종류별 리뷰 패스(코드·시험·문서 셋 다). merge-row.sh가 바뀐 파일 가운데 가장 높은 요구를 행 상태 reviews와 비교한다. 없으면 코드=2 시험=1 문서=0	코드=2 시험=1 문서=0
-시간 한도	필수	초 단위 양의 정수(실행자 한 번·검사 한 번, ap-run.sh)	3600
+시간 한도	필수	초 단위 양의 정수(실행자 한 번·검사 한 번, ap-run.sh)	7200
 병렬	선택	켬 또는 끔(없으면 켬). 끔이면 dispatch.sh가 다른 행이 진행·병합 대기일 때 새 위임을 미룬다(exit 31)	끔
 절전 방지	선택	절전 방지 명령(옵션만). ap-start.sh가 -w <Claude 세션 pid>를 덧붙인다. -t·-d·-w가 든 값은 무시한다. 없으면 caffeinate -ims	caffeinate -ims
 EOF

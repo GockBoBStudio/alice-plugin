@@ -67,7 +67,7 @@ t_ap-config() {
   mk -e 's/`3600` 초/60분/'
   expect "시간 한도 백틱 값 없음" 2 "키 시간 한도: 설정 형식" "$cfg" --root "$sandbox" --check
   mk -e 's/`3600`/`60분`/'
-  expect "형식 안내에 예 값이 보임" 2 '예 `3600`' "$cfg" --root "$sandbox" "시간 한도"
+  expect "형식 안내에 예 값이 보임" 2 '예 `7200`' "$cfg" --root "$sandbox" "시간 한도"
   expect "시간 한도 숫자 아님" 2 "키 시간 한도" "$cfg" --root "$sandbox" "시간 한도"
   mk -e 's/`3600`/`0`/'
   expect "시간 한도 0" 2 "키 시간 한도" "$cfg" --root "$sandbox" --check
