@@ -1293,7 +1293,7 @@ if git rev-parse -q --verify MERGE_HEAD >/dev/null; then
   [ ! -e MOVEMAIN ] || git -C "$(dirname "$c")" commit -q --allow-empty --no-verify -m "검사 도중 대상이 움직임"
   [ ! -e MOVEBRANCH ] || { b=$(git symbolic-ref --short HEAD); n=$(git commit-tree "HEAD^{tree}" -p HEAD -m "검사 도중 몰래"); git update-ref "refs/heads/$b" "$n"; }
 fi
-idx=$(mktemp); cp "$(git rev-parse --path-format=absolute --git-path index)" "$idx"
+idx=$(mktemp); cp -p "$(git rev-parse --path-format=absolute --git-path index)" "$idx"
 GIT_INDEX_FILE="$idx" git add -A && t=$(GIT_INDEX_FILE="$idx" git write-tree); rm -f "$idx"
 mkdir -p "$c/stamps" || exit 1
 level="${1:-unit}"; [ "$level" = unit ] && [ "$(cat "$c/stamps/$t" 2>/dev/null)" = full ] && exit 0
@@ -1698,7 +1698,7 @@ MD
 # key.sh worktree|index|commit <rev>: docs/plans/를 뺀 트리 해시
 idx=$(mktemp)
 case "$1" in
-  worktree) cp "$(git rev-parse --path-format=absolute --git-path index)" "$idx"; GIT_INDEX_FILE="$idx" git add -A ;;
+  worktree) cp -p "$(git rev-parse --path-format=absolute --git-path index)" "$idx"; GIT_INDEX_FILE="$idx" git add -A ;;
   index) cp "$(git rev-parse --path-format=absolute --git-path index)" "$idx" ;;
   commit) GIT_INDEX_FILE="$idx" git read-tree "$2^{tree}" ;;
 esac

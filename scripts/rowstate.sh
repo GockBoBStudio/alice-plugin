@@ -88,11 +88,12 @@ file_of() {
   printf '%s/%s.json' "$state_dir" "$1"
 }
 # worktree_tree <worktree>: 그 worktree의 지금 내용(커밋 안 한 변경·untracked 포함, ignore 제외)의 트리 해시. 인덱스는 건드리지 않는다
+# cp -p: 사본이 원본 index의 mtime을 지켜야 git의 racy 검사가 산다(그렇지 않으면 마지막 index 쓰기와 같은 초에 같은 크기로 고친 파일을 안 바뀐 것으로 읽는다)
 worktree_tree() {
   local idx src rc
   idx=$(mktemp "${TMPDIR:-/tmp}/rowstate-idx.XXXXXX") || return 1
   src=$(git -C "$1" rev-parse --path-format=absolute --git-path index 2>/dev/null) || { rm -f "$idx"; return 1; }
-  if [ -f "$src" ]; then cp "$src" "$idx"; else rm -f "$idx"; fi
+  if [ -f "$src" ]; then cp -p "$src" "$idx"; else rm -f "$idx"; fi
   GIT_INDEX_FILE="$idx" git -C "$1" add -A . >/dev/null 2>&1 && GIT_INDEX_FILE="$idx" git -C "$1" write-tree; rc=$?
   rm -f "$idx"
   return "$rc"
