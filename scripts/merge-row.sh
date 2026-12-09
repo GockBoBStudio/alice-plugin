@@ -484,7 +484,13 @@ $left" >&2
       wait "$rec_pid"; rc=$?; rec_pid=""
       # 기록 명령이 쓴 계획 파일은 곧바로 stage한다: 커밋도 되돌림(undo4)도 이 경로만 다룬다
       mg add -u -- "${plan_in[@]}" || fail4 "④ 기록한 계획 파일을 stage하지 못했다"
-      [ "$rc" -eq 0 ] || fail4 "④ 상태 기록이 exit $rc(출력 $out_dir)"
+      if [ "$rc" -ne 0 ]; then
+        # make를 거치면 rowaccept의 exit 3이 2로 바뀐다: 승인 대기는 출력의 표지로 가린다
+        if grep -rqsF '사용자 승인 필요' "$out_dir"; then
+          fail4 "④ 사용자 승인 필요: 행 $row 아래에 사용자가 승인 줄을 적은 뒤 다시 병합한다(출력 $out_dir)"
+        fi
+        fail4 "④ 상태 기록이 exit $rc(출력 $out_dir)"
+      fi
       same_merge || fail4 "④ 상태 기록 도중 병합 상태(HEAD·MERGE_HEAD)가 바뀌었다: 기록 명령은 git 상태를 바꾸지 않고 계획 파일만 쓴다"
       outside=$({ mg diff --name-only "$snap" -- . "${plan_out[@]}"; mg diff --cached --name-only "$snap" -- . "${plan_out[@]}"; } | sort -u)
       [ -z "$outside" ] || fail4 "④ 상태 기록 뒤 계획 파일(설정 \"계획 파일\") 밖의 경로가 바뀌었다(기록 명령은 계획 파일만 쓴다. 이 실행 밖의 변경일 수 있어 그 경로는 그대로 둔다): $(echo $outside)"

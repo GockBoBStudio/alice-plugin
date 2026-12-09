@@ -1696,6 +1696,8 @@ row="$1" tr="$2" tip="$3" p=docs/plans/plan_x.md
 [ -n "$tip" ] && git rev-parse -q --verify "$tip^{commit}" >/dev/null || { echo "끝 자리가 커밋이 아니다: '$tip'"; exit 2; }
 [ ! -e RECSLOW ] || sleep 8
 [ ! -e RECFAIL ] || { echo "인수 실패: $row"; exit 1; }
+# RECAPPROVE: make를 거친 rowaccept처럼 승인 대기를 exit 2와 표지 문구로 낸다
+[ ! -e RECAPPROVE ] || { echo "사용자 승인 필요: $row"; exit 2; }
 [ ! -e RECCODE ] || echo changed >> a.txt
 [ ! -e RECBADTR ] || echo "형식 아님" >> "$tr"
 [ ! -e RECROW ] || echo "Row: X" >> "$tr"
@@ -1789,9 +1791,9 @@ t_merge-record() {
   expect "red가 없으면 Accept-Red 트레일러도 없다" 0 "" sh -c "test -z \"\$(git -C '$d' log -1 --format='%(trailers:key=Accept-Red,valueonly)' main)\""
 
   # 기록 실패: 대상·계획 파일·본 worktree 그대로, 행은 병합 대기
-  for c in RECFAIL:"exit 1" RECCODE:"계획 파일(설정 \"계획 파일\") 밖의 경로가 바뀌었다" RECBADTR:"'키: 값' 형식이 아니다" RECROW:"Row·Accept-Red 트레일러를 남겼다"; do
+  for c in RECFAIL:"exit 1" RECAPPROVE:"④ 사용자 승인 필요" RECCODE:"계획 파일(설정 \"계획 파일\") 밖의 경로가 바뀌었다" RECBADTR:"'키: 값' 형식이 아니다" RECROW:"Row·Accept-Red 트레일러를 남겼다"; do
     local mark="${c%%:*}" frag="${c#*:}" r
-    case "$mark" in RECFAIL) r=R3 ;; RECCODE) r=R4 ;; RECBADTR) r=R5 ;; RECROW) r=R7 ;; esac
+    case "$mark" in RECFAIL) r=R3 ;; RECAPPROVE) r=R24 ;; RECCODE) r=R4 ;; RECBADTR) r=R5 ;; RECROW) r=R7 ;; esac
     mr_row "$d" "$sd" "$r" "--with=$mark" || { echo "FAIL $r 준비"; fails=$((fails+1)); return; }
     before=$(git -C "$d" rev-parse main)
     expect "$mark → exit 4" 4 "$frag" "$mr" --root "$d" --state-dir "$sd" "$r"
