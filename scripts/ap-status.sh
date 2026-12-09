@@ -1,27 +1,39 @@
 #!/bin/bash
-# ap-status.sh [--root <dir>] [--state-dir <dir>] [--target <브랜치>]
-# 행 상태 파일(rowstate.sh)과 계획 파일의 행 상태를 git(브랜치 존재·병합 여부·HEAD·worktree·pid)과 대조해 표로 낸다.
+# ap-status.sh [--root <dir>] [--state-dir <dir>] [--target <브랜치>] [--next | --can-start <행> | --accept-kind <행> | --accept-cmd <행>]
+# 행 상태 파일(rowstate.sh)을 계획 파일의 행 줄과 git(브랜치 존재·병합 여부·HEAD·worktree·pid)에 대조해 표로 낸다.
 #   exit 0  어긋남 없음
 #   exit 10 어긋남이 있다(표 아래에 사유를 줄마다)
 #   exit 2  쓰는 법·설정 오류
-# 표에는 상태 파일이 있거나, 계획 상태가 남음이 아니거나, 행 브랜치가 있는 행만 나온다.
-# 기록 없는 행 브랜치는 참고로만 보인다(어긋남이 아님: 상태 파일은 dispatch.sh부터 쓴다).
+# --next            실행 가능한 행 ID를 계획 순서대로 줄마다 낸다(없으면 exit 1과 열린 행마다 막힌 까닭을 stderr에).
+#                   실행 가능 = --can-start를 통과하고 행 상태 파일이 진행·병합 대기가 아님
+# --can-start <행>  새로 시작할 수 있는지: 열린 행이고, 보류 접두가 없고, 의존 칸이 있고, 의존한 행이 모두 닫혔고(어느 계획
+#                   파일에도 열린 행 줄이 없고, 닫힌 것이 확인된다: 행 상태 기록이 완료·취소이거나 대상 브랜치에 Row: 트레일러가 있다.
+#                   어디에도 없으면 모르는 의존), 행 상태 기록이 완료·취소가 아니다(끝난 행인데 줄이 남음).
+#                   되면 exit 0, 아니면 exit 1과 까닭(dispatch.sh가 부른다)
+# --accept-kind <행> 열린 행의 인수 종류: 명령, 사람("인수: 사람: …"), 비용("인수: 비용: …"), 칸이 없으면 없음.
+#                   열린 행이 아니면 exit 1(merge-row.sh가 red를 요구할지 정한다)
+# --accept-cmd <행>  열린 행의 인수가 명령이면 그 명령 글을 낸다. 아니면 exit 1(claude-hook.sh가 실행자의 인수 실행을 허용한다)
+# 행 줄은 계획 파일의 "## 행" 절 안(그 절이 없으면 파일 전체)에서, 코드 펜스(```) 밖의 "- [ ] " 줄만 읽는다.
+# 계획 파일은 상태 글자를 쓰지 않는다. 행 줄 "- [ ] [보류-<종류>(<사유>) ]<ID> … — 의존: <ID, …|없음> …"이 있으면 열린 행,
+#   보류 접두가 있으면 그 보류, 줄이 없으면 닫힌 행(끝난 행은 지운다)이다. 기록과 짝이 맞는 조합:
+#   기록 진행·병합 대기 → 보류 접두 없는 열린 행 / 기록 완료·취소 → 행 줄 없음 / 기록 보류-* → 같은 보류 접두
+# 표에는 상태 파일이나 행 브랜치가 있는 행만 나온다. 기록 없는 행 브랜치는 참고로만 보인다(상태 파일은 dispatch.sh부터 쓴다).
 # 대상 브랜치 기본값은 본 저장소 worktree가 가리키는 브랜치다.
-#
-# 계획 상태와 기록 상태가 짝이 맞는 조합(계획 파일의 정본은 대상 브랜치라 병합 대기는 행 브랜치에만 적힐 수 있다)
-#   기록 진행 → 계획 진행 / 기록 병합 대기 → 계획 진행·병합 대기 / 기록 완료 → 계획 완료·행 없음
-#   기록 보류-* → 계획 같은 보류-* / 기록 취소 → 계획 취소·행 없음
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
 die() { echo "ap-status: $*" >&2; exit 2; }
 command -v jq >/dev/null || die "jq가 필요하다"
 
-root=""; state_dir=""; target=""
+root=""; state_dir=""; target=""; mode=table; ask=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --root) [ $# -ge 2 ] || die "--root에 디렉터리가 필요하다"; root="$2"; shift 2 ;;
     --state-dir) [ $# -ge 2 ] || die "--state-dir에 디렉터리가 필요하다"; state_dir="$2"; shift 2 ;;
     --target) [ $# -ge 2 ] || die "--target에 브랜치가 필요하다"; target="$2"; shift 2 ;;
+    --next) mode=next; shift ;;
+    --can-start) [ $# -ge 2 ] || die "--can-start에 행이 필요하다"; mode=can; ask="$2"; shift 2 ;;
+    --accept-kind) [ $# -ge 2 ] || die "--accept-kind에 행이 필요하다"; mode=accept; ask="$2"; shift 2 ;;
+    --accept-cmd) [ $# -ge 2 ] || die "--accept-cmd에 행이 필요하다"; mode=acceptcmd; ask="$2"; shift 2 ;;
     *) die "알 수 없는 인자 $1" ;;
   esac
 done
@@ -32,40 +44,120 @@ cd "$root" || die "$root 로 갈 수 없다"
 root=$(pwd -P)
 rs() { "$here/rowstate.sh" --root "$root" ${state_dir:+--state-dir "$state_dir"} "$@"; }
 
+glob=$("$here/ap-config.sh" --root "$root" "계획 파일") || exit 2
+plans=$(cd "$root" && for f in $glob; do [ -f "$f" ] && printf '%s\n' "$f"; done)
+[ -n "$plans" ] || die "계획 파일($glob)이 없다"
+
+# 계획 파일의 열린 행: "<ID><TAB><보류 종류 또는 -><TAB><의존: 쉼표 목록, 없음이면 빈 값, 칸이 없으면 ?><TAB><파일>:<줄><TAB><인수 종류><TAB><인수 글>"
+plan_rows() {
+  printf '%s\n' "$plans" | while IFS= read -r f; do
+    awk -v file="$f" '
+    FNR == 1 { sect = 0; fence = 0; while ((getline l < FILENAME) > 0) if (l ~ /^## 행( |$)/) { sect = 1; break }; close(FILENAME); insect = !sect }
+    /^```/ { fence = !fence; next }
+    fence { next }
+    /^## / { if (sect) insect = ($0 ~ /^## 행( |$)/); next }
+    !insect { next }
+    /^- \[ \] / {
+      s = substr($0, 7); hold = "-"
+      if (match(s, /^보류-[^ (]+(\([^)]*\))? /)) {
+        hold = substr(s, 1, RLENGTH - 1); sub(/\(.*/, "", hold); s = substr(s, RLENGTH + 1)
+      }
+      split(s, w, " "); id = w[1]; gsub(/\*/, "", id); sub(/[:.]$/, "", id)
+      deps = "?"; acc = "없음"; atext = ""
+      n = split($0, parts, " — ")
+      for (i = 2; i <= n; i++) {
+        p = parts[i]
+        if (deps == "?" && sub(/^의존: */, "", p)) {
+          gsub(/ /, "", p)
+          deps = (p == "없음") ? "" : p
+        } else if (acc == "없음" && sub(/^인수: */, "", p)) {
+          acc = (p ~ /^사람:/) ? "사람" : (p ~ /^비용:/) ? "비용" : "명령"
+          atext = p
+        }
+      }
+      gsub(/\t/, " ", atext)
+      print id "\t" hold "\t" deps "\t" file ":" FNR "\t" acc "\t" atext
+    }' "$root/$f"
+  done
+}
+plan=$(plan_rows)
+field_of() { printf '%s\n' "$plan" | awk -F'\t' -v r="$1" -v k="$2" '$1 == r { print $k; found = 1; exit } END { exit found ? 0 : 1 }'; }
+# plan_of <행>: 열림, 보류-<종류>, 또는 없음
+plan_of() {
+  local h
+  if h=$(field_of "$1" 2); then
+    if [ "$h" = "-" ]; then echo 열림; else echo "$h"; fi
+  else
+    echo 없음
+  fi
+}
+if [ "$mode" = accept ]; then
+  field_of "$ask" 5 && exit 0
+  echo "행 $ask 은 계획 파일($glob)에 열린 행 줄이 없다" >&2; exit 1
+fi
+if [ "$mode" = acceptcmd ]; then
+  k=$(field_of "$ask" 5) || { echo "행 $ask 은 계획 파일($glob)에 열린 행 줄이 없다" >&2; exit 1; }
+  [ "$k" = 명령 ] || { echo "행 $ask 의 인수는 $k 다(명령이 아니다)" >&2; exit 1; }
+  field_of "$ask" 6; exit 0
+fi
+
 state_dir=$(rs dir) || exit 2
 state_rows=$(rs rows)
-glob=$("$here/ap-config.sh" --root "$root" "계획 파일") || exit 2
-pattern=$("$here/ap-config.sh" --root "$root" "브랜치") || exit 2
-plans=$(ls $root/$glob 2>/dev/null)
-[ -n "$plans" ] || die "계획 파일($glob)이 없다"
+is_state() { printf '%s\n' "$state_rows" | grep -Fxq "$1"; }
+rec_of() { if is_state "$1"; then rs get "$1" status 2>/dev/null || true; fi; }
 if [ -z "$target" ]; then
   target=$(git worktree list --porcelain | awk '/^worktree /{n++} n==1 && /^branch /{sub("refs/heads/","",$2); print $2; exit}')
   [ -n "$target" ] || die "대상 브랜치를 알 수 없다(본 저장소가 분리된 HEAD): --target"
 fi
 git rev-parse --verify -q "refs/heads/$target" >/dev/null || die "대상 브랜치 $target 이 없다"
+# 대상 브랜치의 Row: 트레일러(merge-row.sh가 병합 커밋에 쓴다): 닫힌 의존을 확인할 때 한 번 읽는다
+row_trailers=""; have_trailers=0
+closed_known() {
+  case "$(rec_of "$1")" in 완료|취소) return 0 ;; esac
+  if [ "$have_trailers" = 0 ]; then
+    row_trailers=$(git log --format='%(trailers:key=Row,valueonly)' "refs/heads/$target" 2>/dev/null | sed '/^$/d')
+    have_trailers=1
+  fi
+  printf '%s\n' "$row_trailers" | grep -Fxq "$1"
+}
+# can_start <행>: 새로 시작할 수 있으면 0, 아니면 1과 까닭을 stdout에
+can_start() {
+  local h deps d open="" unknown="" rec
+  h=$(field_of "$1" 2) || { echo "행 $1 은 계획 파일($glob)에 열린 행 줄이 없다"; return 1; }
+  [ "$h" = "-" ] || { echo "행 $1 은 $h 다: 보류를 푼 뒤(접두를 지운 뒤) 시작한다"; return 1; }
+  rec=$(rec_of "$1")
+  case "$rec" in 완료|취소) echo "행 $1 은 기록이 $rec 인데 계획에 행 줄이 남아 있다: 끝난 행 줄을 지운다"; return 1 ;; esac
+  deps=$(field_of "$1" 3)
+  [ "$deps" != "?" ] || { echo "행 $1 줄에 의존 칸이 없다: '— 의존: <ID, …|없음>'을 적는다"; return 1; }
+  for d in $(printf '%s' "$deps" | tr ',' ' '); do
+    if field_of "$d" 1 >/dev/null; then open="$open $d"
+    elif ! closed_known "$d"; then unknown="$unknown $d"; fi
+  done
+  [ -z "$open" ] || { echo "행 $1 은 의존한 행$open 이 아직 열려 있다"; return 1; }
+  [ -z "$unknown" ] || { echo "행 $1 의 의존$unknown 은 모르는 행이다(열린 행 줄도, 완료·취소 기록도, $target 의 Row: 트레일러도 없다): 의존 칸의 ID를 고친다"; return 1; }
+  return 0
+}
+if [ "$mode" = can ]; then
+  why=$(can_start "$ask") && exit 0
+  echo "$why"; exit 1
+fi
+
+if [ "$mode" = next ]; then
+  got=0; blocked=""
+  for id in $(printf '%s\n' "$plan" | cut -f1); do
+    if ! why=$(can_start "$id"); then blocked="$blocked- $why"$'\n'; continue; fi
+    rec=$(rec_of "$id")
+    case "$rec" in 진행|"병합 대기") blocked="$blocked- 행 $id 은 이미 $rec 다"$'\n'; continue ;; esac
+    printf '%s\n' "$id"; got=1
+  done
+  [ "$got" -eq 1 ] && exit 0
+  { echo "실행 가능한 행이 없다:"; printf '%s' "${blocked:-- 열린 행이 없다}"$'\n'; } >&2
+  exit 1
+fi
+
+pattern=$("$here/ap-config.sh" --root "$root" "브랜치") || exit 2
 wt_list=$(git worktree list --porcelain | awk '/^worktree /{print substr($0,10)}')
 
-# 계획 파일의 행: "<ID><TAB><상태>". 상태는 보류-* 접두, 줄 안 마지막 "상태: <값>", [x]면 완료, 아니면 남음
-plan_rows() {
-  awk '
-  /^- \[[ x]\] / {
-    mark = substr($0, 4, 1); s = substr($0, 7); st = ""
-    if (match(s, /^보류-[^ (]+(\([^)]*\))? /)) {
-      st = substr(s, 1, RLENGTH - 1); sub(/\(.*/, "", st); s = substr(s, RLENGTH + 1)
-    }
-    split(s, w, " "); id = w[1]
-    if (st == "") {
-      n = split($0, parts, "상태: ")
-      if (n > 1 && match(parts[n], /^(남음|진행|병합 대기|완료|취소|보류-[^ (,)]+)/)) st = substr(parts[n], 1, RLENGTH)
-    }
-    if (st == "") st = (mark == "x") ? "완료" : "남음"
-    print id "\t" st
-  }' $plans
-}
-plan=$(plan_rows)
-plan_of() { printf '%s\n' "$plan" | awk -F'\t' -v r="$1" '$1 == r { print $2; exit }'; }
-
-is_state() { printf '%s\n' "$state_rows" | grep -Fxq "$1"; }
 branch_of() { # <행>: 기록된 브랜치, 없으면 규칙
   local b
   if is_state "$1" && b=$(rs get "$1" branch 2>/dev/null); then printf '%s\n' "$b"; return; fi
@@ -79,15 +171,13 @@ branch_rows() { # 규칙에 맞는 행 브랜치의 행 ID
   done
 }
 
-ids=$( { printf '%s\n' "$state_rows"; printf '%s\n' "$plan" | awk -F'\t' '$2 != "남음" { print $1 }'; branch_rows; } | sort -u | grep -v '^$' )
+ids=$( { printf '%s\n' "$state_rows"; branch_rows; } | sort -u | grep -v '^$' )
 
-rows_out=""; problems=""; remaining=$(printf '%s\n' "$plan" | awk -F'\t' '$2 == "남음"' | wc -l | tr -d ' ')
-nprob=0
-probs=""
+rows_out=""; problems=""; nprob=0; probs=""
 add() { if [ -n "$probs" ]; then probs="$probs; $1"; else probs="$1"; fi; }
 while IFS= read -r id; do
   [ -n "$id" ] || continue
-  rec=""; plst=$(plan_of "$id"); [ -n "$plst" ] || plst="(계획에 없음)"
+  rec=""; plst=$(plan_of "$id")
   have=false; if is_state "$id"; then have=true; fi
   br=$(branch_of "$id"); tip=""; bstate="없음"
   if git rev-parse --verify -q "refs/heads/$br" >/dev/null; then
@@ -114,13 +204,18 @@ EOF
       if kill -0 "$pid" 2>/dev/null; then pidcol="$pid 살아 있음"; else pidcol="$pid 없음"; fi
     fi
     case "$rec" in
-      진행) okp="진행" ;;
-      "병합 대기") okp="진행 병합 대기" ;;
-      완료|취소) okp="$rec (계획에 없음)" ;;
+      진행|"병합 대기") okp="열림" ;;
+      완료|취소) okp="없음" ;;
       보류-*) okp="$rec" ;;
       *) okp="" ;;
     esac
-    case " $okp " in *" $plst "*) ;; *) if [ -n "$okp" ]; then add "계획 상태 '$plst' 가 기록 '$rec' 와 짝이 안 맞는다"; fi ;; esac
+    if [ -n "$okp" ] && [ "$okp" != "$plst" ]; then
+      case "$okp" in
+        열림) add "기록이 $rec 인데 계획의 행이 $plst 다(열린 행 줄이 보류 접두 없이 있어야 한다)" ;;
+        없음) add "기록이 $rec 인데 계획에 행 줄이 $plst 로 남아 있다(끝난 행은 지운다)" ;;
+        *) add "기록이 $rec 인데 계획의 행이 $plst 다(같은 보류 접두여야 한다)" ;;
+      esac
+    fi
     case "$rec" in
       진행|"병합 대기")
         if [ "$bstate" = "없음" ]; then add "브랜치 없음($br)"; fi
@@ -143,14 +238,9 @@ EOF
       완료) if [ "$bstate" = "있음" ]; then add "완료인데 브랜치 $br 가 병합되지 않았다"; fi ;;
       보류-막힘) if [ "$bstate" = "없음" ]; then add "보류-막힘인데 보존할 브랜치가 없다($br)"; fi ;;
     esac
-  else
-    case "$plst" in
-      진행|"병합 대기") add "계획 상태 '$plst' 인데 상태 파일이 없다" ;;
-    esac
-    if [ "$bstate" != "없음" ] && [ "$plst" = "남음" -o "$plst" = "(계획에 없음)" ]; then own="기록 없는 브랜치(참고)"; fi
+  elif [ "$bstate" != "없음" ]; then
+    own="기록 없는 브랜치(참고)"
   fi
-  # 표에는 기록·브랜치가 있거나 진행 중인 행만 올린다(완료·보류·남음은 아래 집계로)
-  if [ "$have" = false ] && [ "$bstate" = "없음" ] && [ "$plst" != "진행" ] && [ "$plst" != "병합 대기" ]; then continue; fi
   tshort="-"; if [ -n "$tip" ]; then tshort="${tip:0:8}"; fi
   verdict="ok"
   if [ -n "$probs" ]; then verdict="어긋남"; nprob=$((nprob+1)); problems="$problems$id: $probs"$'\n'
@@ -160,9 +250,9 @@ done <<EOF
 $ids
 EOF
 
-summary=$(printf '%s\n' "$plan" | awk -F'\t' '{ k = $2; sub(/^보류-.*/, "보류", k); n[k]++ } END { for (k in n) printf "%s %d  ", k, n[k] }')
-echo "대상 브랜치: $target / 상태 디렉터리: $(rs dir)"
-echo "계획 행: ${summary:-없음}(표에는 기록·브랜치가 있거나 진행 중인 행만)"
+summary=$(printf '%s\n' "$plan" | awk -F'\t' 'NF { k = ($2 == "-") ? "열림" : "보류"; n[k]++ } END { for (k in n) printf "%s %d  ", k, n[k] }')
+echo "대상 브랜치: $target / 상태 디렉터리: $state_dir"
+echo "계획 행: ${summary:-없음}(표에는 기록·브랜치가 있는 행만. 실행 가능한 행은 --next)"
 { printf '행\t계획\t기록\t브랜치\t끝\tworktree\tpid\t판정\n'; printf '%s' "$rows_out"; } | column -t -s $'\t'
 if [ "$nprob" -gt 0 ]; then
   echo "어긋남 $nprob 건:"

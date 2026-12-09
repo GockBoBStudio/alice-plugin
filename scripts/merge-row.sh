@@ -7,7 +7,20 @@
 #     --t1-approved  의도 diff가 비어 있어도 아니어도 진행한다. SKILL §1 인계철선으로 판정해 T1이 아닐 때(계획 행이 그 검사의
 #                    변경을 명시함), 또는 사용자가 그 변경을 승인했을 때만 준다
 # 단계(다시 부르면 끝난 단계는 건너뛴다):
+#   잠금: 검사·병합 잠금(<상태 디렉터리 옆>/check.lock, row-check.sh와 같은 잠금)을 잡고 끝까지 쥔다. 다른 검사·병합이 돌면 기다린다.
 #   ① 행 상태가 "병합 대기"인지, 기록(branch·worktree·head)이 git과 맞는지, 행 worktree와 본 worktree가 깨끗한지 본다.
+#      끝이 이미 대상에 들어 있으면: 이 행의 Row: 트레일러를 단 병합 커밋이 끝을 부모로 두면 지난 실행이 ④ 뒤 멈춘 것이라 ⑤부터.
+#      끝이 기준 커밋 그대로면(저장소 밖 작업처럼 행 브랜치에 커밋이 없다) 관문(리뷰·red)을 먼저 본 뒤 행 worktree에서 빈 커밋 하나를 얹어 같은 병합 길(관문·
+#      ②~④, 병합 커밋이 상태 기록을 담는다)로 들인다. 그 밖(merge-row 병합 없이 들어간 끝: hook 없는 fast-forward 등)은 거부한다.
+#      리뷰: 대상과 끝의 병합 기준에서 끝까지 바뀐 파일을 코드·시험·문서로 나눠 설정 "리뷰 강도"(없으면 코드=2 시험=1 문서=0)의 가장 높은 요구를
+#      행 상태 reviews와 비교하고, 모자라면 거부한다. 바뀐 파일이 없으면 가장 높은 요구. 바뀐 파일은 이름 바꾸기를 따로 보지 않는다
+#      (--no-renames: 옮긴 파일은 옛 이름과 새 이름 둘 다). 요구가 있으면 reviews와 함께 적힌 reviewed_tree(rowstate가 reviews를 쓸 때
+#      행 worktree의 트리)가 끝(대상 반영 커밋이면 그 첫 부모 쪽 행 끝)의 트리와 같아야 한다: 리뷰 뒤 바뀐 끝, 재위임 전 시도의 리뷰는
+#      세지 않는다. 코드 = 프로젝트 지침(CLAUDE.md·AGENTS.md·GEMINI.md)·
+#      .claude/ 아래·설정 "T1 경로" 아래, 그 밖에 시험 = test·tests·testdata·__tests__ 디렉터리 아래이거나 이름이
+#      *_test.*·*.test.*·*_spec.*·*.spec.*, 문서 = *.md·*.rst, 나머지(.txt 기준선 포함)는 코드.
+#      red: 행의 인수가 명령(사람:·비용:이 아님, 대상 계획 파일의 열린 행 줄을 ap-status.sh --accept-kind로 읽음)이면 행 상태 red가 있어야 한다.
+#      인수 칸이 없는 행은 거부한다(인수 종류를 모른다).
 #      "보류-*" 등 다른 상태는 거부하고 브랜치를 건드리지 않는다. "완료"인데 브랜치가 남았으면 ⑤·⑦만 한다.
 #      지난 실행이 ② 도중 멈췄으면(행 worktree에 대상 쪽 MERGE_HEAD가 남음, 기록된 head가 브랜치에 오르지 못한 반영 커밋)
 #      그것을 되돌리고 다시 시작한다. 지난 실행이 ④ 도중 멈춰 본 worktree에 이 행 브랜치 쪽 MERGE_HEAD가 남았으면 그 병합만
@@ -27,14 +40,13 @@
 #   ③ 대상..끝의 커밋에 Row: 트레일러가 있으면 거부한다(행은 ④의 병합 커밋이 끝낸다, --no-verify 커밋도 잡는다).
 #      설정 "도장 확인"(<커밋>·<대상> 자리)으로 브랜치 끝을 판정한다: --no-verify·cherry-pick·rebase처럼 hook을 거치지 않은 끝을
 #      대상이 움직이기 전에 잡는 백스톱. 본 worktree에서 돌려 대상 쪽 판정기를 쓴다. 설정이 없으면 건너뛴다고 출력한다.
-#      끝이 이미 대상에 들어 있으면(hook 없는 fast-forward 등) 판정만 돌려 통과하지 못할 때 경고한다.
 #   ④ 병합 직전에 본 worktree가 깨끗한지 다시 보고(②·③이 도는 동안 바뀌었을 수 있다), 본 worktree에서
 #      git merge <설정 "병합", 기본 --no-ff> --no-commit <판정한 끝>. 반영을 끝냈으므로 병합 트리는 판정한 트리와 같다.
 #      그 병합 트리를 스냅숏으로 잡는다. 설정 "상태 기록"(<행>·<트레일러>·<끝> 자리)이 있으면 병합 트리에서 ap-run.sh "시간 한도"로
 #      돌린다: 계획 파일에 행 완료를 쓰고(NatCrit은 행 줄 삭제와 인수 판정) <트레일러> 파일에 "키: 값" 줄을 남긴다. 계획 파일
 #      (설정 "계획 파일" glob)만 stage하고, HEAD·MERGE_HEAD가 그대로인지, 스냅숏과 다른 경로가 계획 파일 안뿐인지, 새 untracked가
 #      없는지, 그 트리가 여전히 "도장 확인"을 통과하는지 본다. 메시지는 "Merge: <행> (<브랜치>)"와 트레일러 Row: <행>,
-#      Accept-Red: <행 상태 red>(있을 때, 상태 기록이 있는데 없으면 경고), 기록 명령의 트레일러. 그래서 기록 커밋이 따로 생기지 않는다.
+#      Accept-Red: <행 상태 red>(있을 때), 기록 명령의 트레일러. 그래서 기록 커밋이 따로 생기지 않는다.
 #      설정이 없으면 기록 없이 같은 병합 커밋(Row·Accept-Red 트레일러)을 만들고 계획 파일은 메인이 쓴다.
 #      어느 쪽이든 커밋 직전에 git hook run --ignore-missing pre-merge-commit을 부르고(git commit은 병합을 끝낼 때 그 hook을
 #      부르지 않는다. git hook run이 없는 git이면 시작할 때 exit 2), git commit이 pre-commit·commit-msg hook을 부른다.
@@ -51,7 +63,7 @@
 # 끝에 병합 해시를 낸다(상태 기록이 없으면 계획 파일에 적을 해시). 검사가 길 수 있으므로 메인은 백그라운드로 띄우고 종료 코드로 판정한다.
 # exit 0  병합·정리 끝
 #      1  반영 단계 검사 실패(병합을 되돌림, ap-run 출력 경로를 냄)
-#      2  거부(상태·기록·깨끗함·행 브랜치 커밋의 Row 트레일러), 도장 없음, 쓰는 법·설정 오류, git hook run 없음,
+#      2  거부(상태·기록·깨끗함·리뷰 패스 모자람·red 없음·행 브랜치 커밋의 Row 트레일러), 도장 없음, 쓰는 법·설정 오류, git hook run 없음,
 #         "병합 안 됨: 원인 확인"(⑤·⑦), 대상 병합 실패, ④를 되돌릴 수 없음(HEAD·MERGE_HEAD가 이 실행의 것이 아님: 수동 확인)
 #      3  반영 단계 충돌(병합을 되돌림): 한 번 풀어 볼지 보류-막힘으로 둘지는 메인이 정한다
 #      4  ④ 상태 기록 실패(기록 명령 실패·트레일러 형식·계획 파일 밖 변경·새 untracked·병합 상태 바뀜·기록 뒤 도장 불일치·
@@ -92,6 +104,9 @@ st() { rs get "$row" "$1" 2>/dev/null || true; }
 cfg() { "$here/ap-config.sh" --root "$main_wt" "$@"; }
 mg() { git -C "$main_wt" "$@"; }
 [ -n "$state_dir" ] || state_dir=$(rs dir) || exit 2
+. "$here/aplock.sh"
+trap lock_release EXIT
+lock_take "$(dirname "$state_dir")/check.lock" 0 "merge-row.sh(행 $row)" || die "검사·병합 잠금을 잡지 못했다"
 
 # 선택 설정: 줄이 없으면 빈 값, 잘못 적었으면 멈춘다
 opt() { cfg --optional "$1" || die "설정 \"$1\"을 읽지 못했다(위 출력): CLAUDE.md ## autopilot을 고친 뒤 다시 부른다"; }
@@ -153,6 +168,87 @@ if ! tip=$(mg rev-parse -q --verify "refs/heads/$branch"); then
   die "행 브랜치 $branch 가 없다"
 fi
 
+# gates <끝>: 병합 전 관문(리뷰 패스·red). 거부면 die. 끝의 변경을 만들기 전에(빈 행의 빈 커밋 포함) 부른다
+gates() {
+  # ① 리뷰 패스: 바뀐 파일 종류의 가장 높은 요구 ≤ 행 상태 reviews
+  levels=$(opt "리뷰 강도") || exit 2
+  [ -n "$levels" ] || levels="코드=2 시험=1 문서=0"
+  t1_paths=$(opt "T1 경로") || exit 2
+  read -r -a t1_globs <<< "$t1_paths"
+  level_of() { local t; for t in $levels; do [ "${t%%=*}" != "$1" ] || { echo "${t#*=}"; return; }; done; echo 0; }
+  kind_of() {
+    local f="$1" b="${1##*/}" g
+    case "$b" in CLAUDE.md|AGENTS.md|GEMINI.md) echo 코드; return ;; esac
+    case "$f" in .claude/*|*/.claude/*) echo 코드; return ;; esac
+    for g in ${t1_globs[@]+"${t1_globs[@]}"}; do
+      case "$f" in $g|$g/*|$g*) echo 코드; return ;; esac
+    done
+    case "$f" in test/*|*/test/*|tests/*|*/tests/*|testdata/*|*/testdata/*|__tests__/*|*/__tests__/*) echo 시험; return ;; esac
+    case "$b" in *_test.*|*.test.*|*_spec.*|*.spec.*) echo 시험; return ;; esac
+    case "$b" in *.md|*.rst) echo 문서; return ;; esac
+    echo 코드
+  }
+  need=0; need_why=""; nfiles=0
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    nfiles=$((nfiles + 1))
+    k=$(kind_of "$f"); n=$(level_of "$k")
+    if [ "$n" -gt "$need" ]; then need="$n"; need_why="$k $f"; fi
+  done < <(mg diff --no-renames --name-only "$target_sha...$1")
+  if [ "$nfiles" -eq 0 ]; then
+    for t in $levels; do [ "${t#*=}" -le "$need" ] || need="${t#*=}"; done
+    need_why="없음(저장소 변경 없는 행은 가장 높은 요구)"
+  fi
+  got=$(st reviews); [ -n "$got" ] || got=0
+  [ "$got" -ge "$need" ] || die "리뷰 $need 패스가 필요한데 $got 패스다(바뀐 파일 $need_why, 리뷰 강도 '$levels'): 리뷰 패스를 마친 뒤 rowstate.sh set $row reviews=$need"
+  # 리뷰 패스 수는 그것을 적을 때의 행 worktree 트리에 묶인다: 병합할 끝의 트리와 다르면 리뷰하지 않은 변경이 있다
+  #   끝이 대상 반영 커밋(둘째 부모가 대상에 든 병합: ②가 만든 것)이면 그 첫 부모 쪽으로 내려가 행 자신의 끝과 대조한다
+  if [ "$need" -gt 0 ]; then
+    local rt c="$1"
+    rt=$(st reviewed_tree)
+    while [ -z "$rt" ] || [ "$rt" != "$(mg rev-parse "$c^{tree}")" ]; do
+      if [ -n "$rt" ] && p2=$(mg rev-parse -q --verify "$c^2") && mg merge-base --is-ancestor "$p2" "$target_sha"; then c=$(mg rev-parse "$c^1"); continue; fi
+      die "리뷰한 트리(${rt:-기록 없음})가 병합할 끝 ${1:0:12} 의 트리와 다르다: reviews를 적은 뒤 바뀐 변경을 리뷰하고 rowstate.sh set $row reviews=<n>을 다시 적는다(그때의 트리가 함께 적힌다)"
+    done
+  fi
+
+  # ① red: 명령 인수 행은 인수가 먼저 실패함을 보인 red 커밋이 있어야 한다(사람·비용 인수는 red가 없다). 인수 종류는 대상 계획 파일의 열린 행 줄에서 읽는다
+  if [ -z "$(st red)" ]; then
+    acc=$("$here/ap-status.sh" --root "$main_wt" --accept-kind "$row") || die "행 $row 이 대상 브랜치 계획 파일에 열린 행 줄로 없다: 인수 종류(명령·사람·비용)를 알 수 없어 red 요구를 판정하지 못한다"
+    case "$acc" in
+      사람|비용) ;;
+      없음) die "행 $row 줄에 인수 칸이 없다('— 인수: <명령|사람: …|비용: …>'): 인수 종류를 몰라 red 요구를 판정하지 못한다" ;;
+      *) die "red 커밋이 없다: 행 $row 의 인수($acc)가 먼저 실패함을 보인 커밋을 확인해 rowstate.sh set $row red=<커밋>으로 적는다(인수 --expect-red)" ;;
+    esac
+  fi
+}
+
+# 끝이 이미 대상에 들어 있는 병합 대기 행: 지난 실행의 ④ 병합 커밋이 있으면 ⑤부터, 끝이 기준 그대로(빈 행)면 빈 커밋을 얹어
+#   같은 병합 길로, 그 밖은 거부한다
+resume=0
+if [ "$status" = "병합 대기" ] && mg merge-base --is-ancestor "$tip" "$target_sha"; then
+  for c in $(mg rev-list --merges --ancestry-path "$tip..HEAD"); do
+    if [ "$(mg log -1 --format='%(trailers:key=Row,valueonly)' "$c" | head -n 1)" = "$row" ] && mg rev-list --parents -1 "$c" | tr ' ' '\n' | sed 1d | grep -qxF "$tip"; then
+      resume=1; break
+    fi
+  done
+  if [ "$resume" -eq 0 ]; then
+    base_c=$(mg rev-parse -q --verify "$(st base)^{commit}") || base_c=""
+    [ -n "$base_c" ] && [ "$tip" = "$base_c" ] || die "브랜치 끝 ${tip:0:12} 이 merge-row.sh의 병합 커밋(Row: $row) 없이 이미 $target 에 들어 있다(hook 없는 fast-forward 등): 리뷰·red 관문과 상태 기록을 거치지 않은 병합이다. 대상 브랜치를 확인한다"
+    [ -n "$wt" ] || die "행 $row 에 worktree 기록이 없다"
+    wt_c=$(canon "$wt") || die "기록된 worktree $wt 가 없다"
+    [ "$wt_c" != "$main_wt" ] || die "기록된 worktree가 본 worktree다: 행은 자기 worktree에서 일한다"
+    [ "$(git -C "$wt_c" symbolic-ref --short -q HEAD)" = "$branch" ] || die "worktree $wt_c 가 행 브랜치 $branch 에 서 있지 않다"
+    [ "$(git -C "$wt_c" rev-parse HEAD)" = "$tip" ] && [ "$(git -C "$wt_c" rev-parse -q --verify "$head^{commit}")" = "$tip" ] || die "브랜치 끝($tip)이 기록된 head($head)와 다르다"
+    [ -z "$(git -C "$wt_c" status --porcelain)" ] || die "행 worktree $wt_c 가 깨끗하지 않다: 빈 행(브랜치 끝 = 기준 커밋)인데 커밋하지 않은 변경이 있다"
+    gates "$tip"
+    git -C "$wt_c" commit -q --allow-empty -m "행 $row: 저장소 변경 없음(저장소 밖 작업)" || die "행 worktree에 빈 커밋을 만들지 못했다(위 hook 출력)"
+    tip=$(git -C "$wt_c" rev-parse HEAD); head="$tip"
+    rs set "$row" head="$tip" || exit 2
+    say "① 행 브랜치에 커밋이 없다(끝 = 기준 커밋): 빈 커밋 ${tip:0:12} 을 얹어 같은 병합 길로 들인다"
+  fi
+fi
+
 # stamp_ok <커밋>: 설정 "도장 확인"을 본 worktree(대상 쪽 판정기)에서 돌린다
 stamp_ok() {
   local c="${stamp_cmd//<커밋>/$1}"
@@ -180,6 +276,8 @@ if [ "$status" = "병합 대기" ] && ! mg merge-base --is-ancestor "$tip" "$tar
   fi
   [ "$tip" = "$(git -C "$wt_c" rev-parse "$head" 2>/dev/null)" ] || die "브랜치 끝($tip)이 기록된 head($head)와 다르다: 병합 대기 뒤 커밋이 생겼다. changeset.sh로 점검한 뒤 head를 다시 적는다"
   [ -z "$(git -C "$wt_c" status --porcelain)" ] || die "행 worktree $wt_c 가 깨끗하지 않다(커밋하지 않은 변경·untracked): 검사한 트리와 병합할 트리가 달라진다"
+
+  gates "$tip"
 
   # T1: 대상 쪽 의도 diff. 행 브랜치의 검사·hook이 도장을 쓰므로 그것을 바꾼 행은 반영 검사를 돌리기 전에 멈춘다
   if [ -n "$intent_cmd" ]; then
@@ -311,9 +409,6 @@ if [ "$status" = "병합 대기" ] && ! mg merge-base --is-ancestor "$tip" "$tar
   red=$(st red)
   if [ -n "$red" ] && ! mg merge-base --is-ancestor "$red" "$tip" 2>/dev/null; then
     die "행 상태의 red 커밋 $red 이 브랜치 끝 ${tip:0:12} 의 조상이 아니다: red를 다시 확인해 적는다(rowstate.sh set $row red=<커밋>)"
-  fi
-  if [ -n "$record_cmd" ] && [ -z "$red" ]; then
-    say "경고: 행 상태에 red가 없다: 병합 커밋에 Accept-Red 트레일러가 붙지 않는다(red 커밋은 SKILL §3 4단계에서 rowstate.sh set $row red=<커밋>으로 적는다)"
   fi
   untracked0=$(mg ls-files --others --exclude-standard)
   rec_pid=""; hook_pid=""; work=""
@@ -456,19 +551,10 @@ $left" >&2
     [ -z "$record_cmd" ] || recorded=1
     say "④ $target 에 병합: $(mg rev-parse --short HEAD)"
   fi
-elif [ "$status" = "병합 대기" ]; then
-  say "브랜치 끝 ${tip:0:12} 은 이미 $target 에 들어 있다: ⑤부터"
-  if [ -n "$record_cmd" ]; then
-    # 지난 실행이 ④ 병합 커밋까지 만들고 멈췄으면 그 커밋이 기록을 담았다(끝을 부모로 둔 병합 커밋의 Row 트레일러)
-    for c in $(mg rev-list --merges --ancestry-path "$tip..HEAD"); do
-      if [ "$(mg log -1 --format='%(trailers:key=Row,valueonly)' "$c" | head -n 1)" = "$row" ]; then recorded=1; break; fi
-    done
-    [ "$recorded" -eq 1 ] || say "경고: 이 끝은 merge-row.sh의 병합 커밋 없이 들어갔다(Row: $row 트레일러가 없다): 상태 기록을 쓰지 못했다. 계획 파일은 메인이 대상 브랜치에서 고친다"
-  fi
-  if [ -n "$stamp_cmd" ] && ! out=$(stamp_ok "$tip" 2>&1); then
-    echo "$out"
-    say "경고: 이미 $target 에 들어간 끝 ${tip:0:12} 이 도장 확인을 통과하지 못한다(hook을 거치지 않은 fast-forward 등으로 대상이 움직였다). 대상 브랜치의 검사를 확인한다"
-  fi
+elif [ "$resume" -eq 1 ]; then
+  # 지난 실행이 ④ 병합 커밋(끝을 부모로 둔 Row: $row 병합 커밋)까지 만들고 멈췄다: 그 커밋이 기록을 담았다
+  say "브랜치 끝 ${tip:0:12} 은 이미 $target 의 병합 커밋(Row: $row)에 들어 있다: ⑤부터"
+  [ -z "$record_cmd" ] || recorded=1
 fi
 
 # ⑤ 병합 확인: 브랜치의 지금 끝
@@ -496,7 +582,9 @@ fi
 say "완료: $row → $target $merged(브랜치 $branch 삭제)"
 if [ "$recorded" -eq 1 ]; then
   echo "계획 파일: 병합 커밋 $merged 가 행 $row 의 상태 기록을 담았다(따로 기록 커밋을 하지 않는다)"
+elif [ -n "$record_cmd" ]; then
+  echo "계획 파일: 이 실행은 상태 기록을 쓰지 않았다(행이 이미 완료였다): 대상 브랜치에 행 $row 줄이 남았으면 지운다(병합 $merged)"
 else
-  echo "계획 파일: 대상 브랜치에서 행 $row 를 완료로 적는다(병합 $merged)"
+  echo "계획 파일: 설정 \"상태 기록\"이 없다: 대상 브랜치에서 행 $row 줄을 지운다(병합 $merged)"
 fi
 exit 0

@@ -1,11 +1,12 @@
 #!/bin/bash
 # brief.sh: 실행자 브리프를 출처에서 조립하고, 이미 있는 브리프의 완전성을 본다.
 #   brief.sh [--root <dir>] <행>            브리프를 stdout에 낸다. 출처가 없거나 비면 exit 2와 무엇이 없는지
-#   brief.sh [--root <dir>] --check <파일>  보호 원칙의 줄·표 행, 전역 코드 형태, 유효 주의사항이 모두 들어 있는지 본다.
+#   brief.sh [--root <dir>] --check <파일>  보호 원칙의 줄·표 행, 전역 코드 형태, 유효 주의사항, 일하는 법이 모두 들어 있는지 본다.
 #                                           빠지면 exit 2와 누락 목록
-# 출처: 프로젝트 CLAUDE.md의 "보호 원칙" 키가 가리키는 절과 "검사" 절, 전역 ~/.claude/CLAUDE.md "## 코드 형태",
-#       "주의사항" 키 파일의 유효 줄 전부(절마다 ### 제목으로), "계획 파일" 키의 행 줄과 그 행 ID 제목 절,
-#       넘김 메모("<행>로"), 행이 가리키는 문서 경로.
+# 출처: 프로젝트 CLAUDE.md의 "보호 원칙" 키가 가리키는 절, 전역 ~/.claude/CLAUDE.md "## 코드 형태",
+#       "주의사항" 키 파일의 유효 줄 전부(절마다 ### 제목으로), "계획 파일" 키의 행 줄과 그 아래 들여 쓴 하위 줄(왜·인계·결정)과
+#       그 행 ID 제목 절, 행이 가리키는 문서 경로, "실행자 시험" 키(시험 절). 전체 검사("검사"·"전체 검사")는 메인 몫이라 싣지 않는다.
+#       고정 절 "일하는 법"(설계 순서·의도 검사·경계·영역·보고)은 이 파일의 work_rules가 정본이다.
 # 머리: "<!-- brief.sh 행=<행> 계획=<계획 파일> -->"과 출처 파일마다 "<!-- 출처: <경로> sha256:<값> -->"(경로는 루트 기준, 루트 밖은 절대).
 # 보호 원칙 표의 make 타깃은 루트 Makefile에 있어야 한다(없으면 exit 2).
 set -u
@@ -119,6 +120,18 @@ EOF
   [ -n "$cautions_ok" ] || err "주의사항 $(rel "$cautions_file")에 유효 줄이 없다"
 }
 
+# work_rules: 모든 브리프에 싣는 고정 절 "일하는 법"의 줄(--check가 줄마다 본다)
+work_rules() {
+  cat <<'EOF'
+- 설계 순서: 행의 목표와 인수(완료 기준)를 먼저 본다. 같은 일을 하는 장치(스키마 언어·렌더러·검사기·실행 경로)가 코드베이스 어디에 이미 있는지 둘러보고, 그것들을 하나로 아우르는 가장 깔끔한 최종 구조를 설계한 뒤 구현한다.
+- 의도 검사: 인터페이스는 의도 검사가 통과하는 한 바꿔도 된다. 의도 검사가 실패하면 코드를 고쳐 통과시키고 검사·예외 표시는 고치지 않는다. 검사가 옳은 변경을 막는다고 보면 그 부분은 구현하지 말고 멈춰, 검사 diff 초안·바뀐 의도 문장·근거·추천을 보고한다.
+- 경계: 이 행이 아닌 것은 구현하지 말고 보고에 넘길 것으로 적는다. 애매한 선택은 기본값으로 진행하고 보고에 표시한다.
+- 영역: 행의 "영역:" 밖은 고치지 않는다. 꼭 필요하면 고치지 말고 보고한다.
+- 커밋·푸시·병합을 하지 않는다. 변경은 작업 트리에 남긴다.
+- 보고: 바꾼 파일 / 결정한 것(건마다 제안 등급 T1·T2·T3) / 남긴 것과 이유 / 돌린 시험과 결과 / 결정 후보와 선택지.
+EOF
+}
+
 # guard_items: 보호 원칙에서 브리프에 꼭 있어야 하는 글머리 줄과 표 데이터 행을 "이름<TAB>찾을 글"로 낸다
 guard_items() {
   printf '%s\n' "$guard" | awk '
@@ -157,6 +170,12 @@ EOF
   done <<EOF
 $cautions_ok
 EOF
+  while IFS= read -r line; do
+    l="${line#- }"; grep -qF -e "$line" "$arg" || miss="${miss}일하는 법: ${l%%:*}
+"
+  done <<EOF
+$(work_rules)
+EOF
   [ -z "$miss" ] && exit 0
   echo "브리프 $arg 에 빠진 것:" >&2
   printf '%s' "$miss" | sed 's/^/- /' >&2
@@ -176,7 +195,10 @@ if [ -n "$plan_files" ]; then
   hits=$(cd "$root" && printf '%s\n' "$plan_files" | while IFS= read -r f; do
     awk -v id="$row" '
       function rowmatch(s,   c) {
-        if (substr(s, 1, 3) == "- [" && substr(s, 5, 2) == "] ") s = substr(s, 7)
+        if (substr(s, 1, 3) == "- [" && substr(s, 5, 2) == "] ") {
+          s = substr(s, 7)
+          if (match(s, /^보류-[^ (]+(\([^)]*\))? /)) s = substr(s, RLENGTH + 1)
+        }
         else if (substr(s, 1, 2) == "| ") s = substr(s, 3)
         else return 0
         if (substr(s, 1, 2) == "**") s = substr(s, 3)
@@ -209,7 +231,8 @@ for t in $targets; do
 done
 die_if_errs
 
-row_text=$(sed -n "${row_line}p" "$root/$plan_file")
+# 행 줄과 그 아래 들여 쓴 하위 줄(왜·인계·결정): 들여 쓰지 않은 줄이 나오면 끝
+row_text=$(awk -v n="$row_line" 'NR == n { print; on = 1; next } on && /^[ \t]+[^ \t]/ { print; next } on { exit }' "$root/$plan_file")
 # 행 ID로 시작하는 ### 이하 제목 절
 detail=$(awk -v id="$row" '
   /^#+ / {
@@ -221,27 +244,13 @@ detail=$(awk -v id="$row" '
     }
   }
   cur { print }' "$root/$plan_file")
-# 넘김 메모: "<행>로"(앞이 ID 글자가 아니고 뒤가 "부터"가 아닌 것), 행 줄 자신은 뺀다
-handoff=$(cd "$root" && printf '%s\n' "$plan_files" | while IFS= read -r f; do
-  awk -v id="$row" -v skipf="$plan_file" -v skipn="$row_line" '
-    {
-      t = id "로"; s = $0; off = 0; hit = 0
-      while ((i = index(s, t)) > 0) {
-        p = off + i; pre = p > 1 ? substr($0, p - 1, 1) : ""
-        if (pre !~ /[A-Za-z0-9-]/ && substr(s, i + length(t), 6) != "부터") { hit = 1; break }
-        s = substr(s, i + length(t)); off += i + length(t) - 1
-      }
-      if (hit && !(FILENAME == skipf && FNR == skipn)) print FILENAME ":" FNR ": " $0
-    }' "$f"
-done)
 plan_dir=$(dirname "$root/$plan_file")
 docs=$(printf '%s\n%s\n' "$row_text" "$detail" | grep -o '[A-Za-z0-9_./-]*\.md' | sort -u | while IFS= read -r p; do
   if [ -f "$root/$p" ]; then printf '%s\n' "$p"
   elif [ -f "$plan_dir/$p" ]; then rel "$(cd "$(dirname "$plan_dir/$p")" && pwd -P)/$(basename "$p")"
   fi
 done | sort -u)
-check_cmd=$(cfg "검사" 2>/dev/null)
-check_sec=$(section "$md" "검사" prefix 2>/dev/null)
+exec_tests=$(cfg --optional "실행자 시험") || exit 2
 
 printf '<!-- brief.sh 행=%s 계획=%s -->\n' "$row" "$plan_file"
 for f in "$md" "$gmd" ${cautions_file:+"$cautions_file"} "$root/$plan_file"; do
@@ -251,13 +260,19 @@ printf '# 작업 브리프: %s\n\n' "$row"
 printf '목표: `%s`의 행 %s. 커밋·푸시·병합 금지. 끝나면 보고한다.\n\n' "$plan_file" "$row"
 printf '## 행 (%s:%s)\n%s\n' "$plan_file" "$row_line" "$row_text"
 [ -z "$detail" ] || printf '\n%s\n' "$detail"
-printf '\n## 넘김 메모 (`%s로`)\n%s\n' "$row" "${handoff:-(없음)}"
 printf '\n## 먼저 읽을 문서\n'
 if [ -n "$docs" ]; then printf '%s\n' "$docs" | sed 's/^/- /'; else echo "(없음)"; fi
 printf '\n## 보호 원칙 (CLAUDE.md `## %s`)\n%s\n' "$guard_title" "$guard"
-printf '\n## 검사\n'
-[ -z "$check_cmd" ] || printf -- '- 검사 명령: `%s`\n' "$check_cmd"
-[ -z "$check_sec" ] || printf '%s\n' "$check_sec"
+printf '\n## 시험\n'
+if [ -n "$exec_tests" ]; then
+  tests=$(printf '%s' "$exec_tests" | tr ';' '\n' | sed -e 's/^ *//' -e 's/ *$//' -e '/^$/d' -e 's/.*/`&`/' | paste -sd ',' - | sed 's/,/, /g')
+  printf -- '- 돌려도 되는 시험 명령(설정 `실행자 시험`): %s. 바꾼 패키지·파일에만 돌리고, 행의 인수 명령을 돌려 결과를 보고한다.\n' "$tests"
+else
+  printf -- '- 바꾼 패키지·파일의 시험과 행의 인수 명령만 돌린다.\n'
+fi
+printf -- '- 전체 검사는 돌리지 않는다: 메인이 한 번에 하나씩 돌린다.\n'
+printf '\n## 일하는 법\n'
+work_rules
 printf '\n## 코드 형태 (%s `## 코드 형태`)\n%s\n' "$gmd" "$code_shape"
 if [ -n "$cautions_file" ]; then
   printf '\n## 주의사항 (%s, 표지 유효만)\n' "$(rel "$cautions_file")"

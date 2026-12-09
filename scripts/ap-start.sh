@@ -1,8 +1,11 @@
 #!/bin/bash
 # ap-start.sh [--root <dir>] [--session-pid <pid>] [--no-sleep-guard] [--quota-json <파일>] [--state-dir <dir>]
-# autopilot 시작 점검 한 번: 설정 검사 → 실행자 잔량 표 → 절전 방지(B3) → 도장 hook 설치 확인 → ap-status.sh.
+# autopilot 시작 점검 한 번: 설정 검사 → 실행자 잔량 표 → 절전 방지(B3) → 도장 hook 설치 확인 → claude-hook 등록·상태 무시 확인
+#   → ap-status.sh.
 #   exit 0  전부 통과
-#   exit 10 사람이 볼 것이 있다(hook 미설치, 행 상태 어긋남)
+#   exit 10 사람이 볼 것이 있다(도장 hook 미설치, claude-hook 미등록, .autopilot/이 git에 무시되지 않음, 행 상태 어긋남)
+# claude-hook 등록: 프로젝트 .claude/settings.json·settings.local.json, ~/.claude/settings.json의 hooks.PreToolUse 가운데
+#   명령이 claude-hook.sh인 항목의 matcher가 Bash·Agent·SendMessage를 모두 받아야 한다(정규식 전체 일치, 빈 값·*는 모두).
 #   exit 3  절전 방지를 걸 Claude 세션을 못 찾음(--session-pid <pid> 또는 --no-sleep-guard)
 #   exit 2  설정·쓰는 법 오류
 # 절전 방지(B3): caffeinate -ims -w <Claude 세션 pid>. 세션이 끝나면 같이 끝나고 만료가 없다. 시간(-t)·-d는 쓰지 않는다.
@@ -103,6 +106,36 @@ if [ -d "$root/scripts/git-hooks" ]; then
   fi
 else
   echo "해당 없음(scripts/git-hooks 없음)"
+fi
+
+echo "== claude-hook 등록"
+miss=""
+for tool in Bash Agent SendMessage; do
+  hit=0
+  for sf in "$root/.claude/settings.json" "$root/.claude/settings.local.json" "$HOME/.claude/settings.json"; do
+    [ -f "$sf" ] || continue
+    while IFS= read -r m; do
+      if [ -z "$m" ] || [ "$m" = "*" ] || [[ "$tool" =~ ^($m)$ ]]; then hit=1; break; fi
+    done <<EOF
+$(jq -r '.hooks.PreToolUse[]? | select(any(.hooks[]?; (.command // "") | test("claude-hook\\.sh"))) | .matcher // ""' "$sf" 2>/dev/null)
+EOF
+    [ "$hit" -eq 0 ] || break
+  done
+  [ "$hit" -eq 1 ] || miss="$miss $tool"
+done
+if [ -z "$miss" ]; then
+  echo "등록됨(Bash·Agent·SendMessage)"
+else
+  echo "claude-hook.sh가 받지 않는 도구:$miss. .claude/settings.json의 hooks.PreToolUse에 {\"matcher\":\"Bash|Agent|SendMessage\",\"hooks\":[{\"type\":\"command\",\"command\":\"\$HOME/.claude/skills/autopilot/scripts/claude-hook.sh\"}]}를 더한다"
+  rc=10
+fi
+
+echo "== 행 상태 파일 무시"
+if git -C "$root" check-ignore -q .autopilot/rows/x.json; then
+  echo "무시됨(.autopilot/)"
+else
+  echo ".autopilot/ 가 git에 무시되지 않는다: 프로젝트 .gitignore에 .autopilot/ 줄을 더한다"
+  rc=10
 fi
 
 echo "== 행 상태"

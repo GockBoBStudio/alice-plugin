@@ -6,7 +6,7 @@ set -u
 # (dispatch.sh가 넣는 것)이 "메인" 쪽 시험에 섞이지 않게 지우고 시작한다.
 unset GIT_CONFIG_PARAMETERS AUTOPILOT_GIT_COMMON_DIR AUTOPILOT_EXECUTOR AUTOPILOT_ROW
 here=$(cd "$(dirname "$0")" && pwd)
-NAMES=(ap-config changeset rowstate status start brief brief-cautions brief-sources brief-check ap-run executor-hooks dispatch claude-hook merge merge-record abort)
+NAMES=(ap-config changeset rowstate status start brief brief-cautions brief-sources brief-check ap-run executor-hooks dispatch claude-hook merge merge-record row-check abort)
 fails=0
 sandbox=""
 cleanup() { [ -n "$sandbox" ] && rm -rf "$sandbox"; }
@@ -25,7 +25,7 @@ good_md() {
 # 시험 프로젝트
 
 ## autopilot
-- `계획 파일`: `docs/plans/plan_*.md`(행 ID 순서), 작업은 `todo_<행>.md`.
+- `계획 파일`: `docs/plans/plan_*.md`(행 형식은 `rowid`).
 - `검사`: `make verify`
 - `전체 검사`: `make verify-full`
 - `실행자 시험`: `go test; dart format`
@@ -52,20 +52,20 @@ t_ap-config() {
   expect "따옴표 없는 두 낱말 키" 0 "3600" "$cfg" --root "$sandbox" 시간 한도
   mk -e '/^- `전체 검사`/d'
   expect "선택 키 누락은 --check 통과" 0 "" "$cfg" --root "$sandbox" --check
-  expect "선택 키 누락을 직접 읽으면 exit 2" 2 "키 전체 검사: SETUP.md 형식" "$cfg" --root "$sandbox" "전체 검사"
+  expect "선택 키 누락을 직접 읽으면 exit 2" 2 "키 전체 검사: 설정 형식" "$cfg" --root "$sandbox" "전체 검사"
   expect "--optional: 키 줄이 없으면 빈 출력 exit 0" 0 "" "$cfg" --root "$sandbox" --optional "전체 검사"
   if [ -z "$("$cfg" --root "$sandbox" --optional "전체 검사")" ]; then echo "ok   --optional 누락은 출력이 비었다"; else echo "FAIL --optional 누락에 출력이 있다"; fails=$((fails+1)); fi
   expect "--optional: 있는 키는 값" 0 "make verify" "$cfg" --root "$sandbox" --optional 검사
-  expect "--optional: 모르는 키는 exit 2" 2 "SETUP.md에 없는 키" "$cfg" --root "$sandbox" --optional 없는키
+  expect "--optional: 모르는 키는 exit 2" 2 "모르는 키" "$cfg" --root "$sandbox" --optional 없는키
   expect "--optional과 --check는 함께 못 준다" 2 "--optional" "$cfg" --root "$sandbox" --optional --check
   mk -e 's/^- `병합`: `--no-ff`/- `병합`: 없음/'
-  expect "--optional: 줄은 있는데 값이 틀리면 exit 2(없는 것과 다르다)" 2 "키 병합: SETUP.md 형식" "$cfg" --root "$sandbox" --optional 병합
+  expect "--optional: 줄은 있는데 값이 틀리면 exit 2(없는 것과 다르다)" 2 "키 병합: 설정 형식" "$cfg" --root "$sandbox" --optional 병합
   mk -e '/^- `전체 검사`/d' -e 's/^## autopilot/## 설정/'
   expect "--optional: 절이 없으면 exit 2" 2 "## autopilot" "$cfg" --root "$sandbox" --optional "전체 검사"
   mk -e '/^- `검사`/d'
-  expect "필수 키 누락" 2 "키 검사: SETUP.md 형식" "$cfg" --root "$sandbox" --check
+  expect "필수 키 누락" 2 "키 검사: 설정 형식" "$cfg" --root "$sandbox" --check
   mk -e 's/`3600` 초/60분/'
-  expect "시간 한도 백틱 값 없음" 2 "키 시간 한도: SETUP.md 형식" "$cfg" --root "$sandbox" --check
+  expect "시간 한도 백틱 값 없음" 2 "키 시간 한도: 설정 형식" "$cfg" --root "$sandbox" --check
   mk -e 's/`3600`/`60분`/'
   expect "형식 안내에 예 값이 보임" 2 '예 `3600`' "$cfg" --root "$sandbox" "시간 한도"
   expect "시간 한도 숫자 아님" 2 "키 시간 한도" "$cfg" --root "$sandbox" "시간 한도"
@@ -80,9 +80,9 @@ t_ap-config() {
   expect "상태 기록 읽기" 0 "./rec <행> <트레일러>" "$cfg" --root "$sandbox" --optional "상태 기록"
   expect "상태 기록이 있는 정상 --check" 0 "" "$cfg" --root "$sandbox" --check
   good_md | awk -v v='./rec' '{ print } /^- .병렬./ { printf "- %c상태 기록%c: %c%s%c\n", 96, 96, 96, v, 96 }' > "$sandbox/CLAUDE.md"
-  expect "상태 기록에 <행> 없음 → exit 2" 2 "키 상태 기록: SETUP.md 형식" "$cfg" --root "$sandbox" --optional "상태 기록"
+  expect "상태 기록에 <행> 없음 → exit 2" 2 "키 상태 기록: 설정 형식" "$cfg" --root "$sandbox" --optional "상태 기록"
   mk -e 's/^- `병합`/- `병함`/'
-  expect "모르는 키(오타)" 2 "키 병함: SETUP.md에 없는 키" "$cfg" --root "$sandbox" --check
+  expect "모르는 키(오타)" 2 "키 병함: 모르는 키" "$cfg" --root "$sandbox" --check
   mk -e 's/^- `병합`: `--no-ff`/- `검사`: `make`/'
   expect "중복 키" 2 "키 검사: 두 번" "$cfg" --root "$sandbox" --check
   mk -e 's/^## autopilot/## 설정/'
@@ -90,9 +90,26 @@ t_ap-config() {
   rm -f "$sandbox/CLAUDE.md"
   expect "CLAUDE.md 없음" 2 "CLAUDE.md" "$cfg" --root "$sandbox" 검사
   mk -e ''
-  expect "선택 키 읽기: 주의사항" 2 "키 주의사항: SETUP.md 형식" "$cfg" --root "$sandbox" 주의사항
-  expect "모르는 키 직접 읽기" 2 "SETUP.md에 없는 키" "$cfg" --root "$sandbox" 없는키
+  expect "선택 키 읽기: 주의사항" 2 "키 주의사항: 설정 형식" "$cfg" --root "$sandbox" 주의사항
+  expect "모르는 키 직접 읽기" 2 "모르는 키" "$cfg" --root "$sandbox" 없는키
   expect "저장소 밖 기본 루트" 2 "--root" env -C "$sandbox" "$cfg" 검사
+  # 리뷰 강도: 코드·시험·문서 셋 다, 정수
+  good_md | awk -v v='코드=2 시험=1 문서=0' '{ print } /^- .병렬./ { printf "- %c리뷰 강도%c: %c%s%c\n", 96, 96, 96, v, 96 }' > "$sandbox/CLAUDE.md"
+  expect "리뷰 강도 읽기" 0 "코드=2 시험=1 문서=0" "$cfg" --root "$sandbox" --optional "리뷰 강도"
+  for v in '코드=2 시험=1' '코드=2 시험=1 문서=x' '코드=2 시험=1 문서=0 코드=1' '코드=2 시험=1 책=0'; do
+    good_md | awk -v v="$v" '{ print } /^- .병렬./ { printf "- %c리뷰 강도%c: %c%s%c\n", 96, 96, 96, v, 96 }' > "$sandbox/CLAUDE.md"
+    expect "리뷰 강도 '$v' 는 형식 오류" 2 "키 리뷰 강도: 설정 형식" "$cfg" --root "$sandbox" --check
+  done
+  # --table: spec_rows 하나에서 키 표를 낸다(저장소 밖에서도). 모든 키가 한 줄씩 있고 칸 안의 |는 \|
+  expect "--table은 저장소 밖에서도 exit 0" 0 "| 키 | 필수 | 값 형식 | 예 |" env -C "$sandbox" "$cfg" --table
+  local k n=0 pat
+  for k in "계획 파일" 검사 "전체 검사" "실행자 시험" "사전 점검" 브랜치 병합 "도장 확인" "상태 기록" "보호 원칙" 주의사항 "의도 diff" "T1 경로" "리뷰 강도" "시간 한도" 병렬 "절전 방지"; do
+    pat=$(printf '| \140%s\140 |' "$k")
+    if "$cfg" --table | grep -qF -e "$pat"; then n=$((n+1)); else echo "FAIL --table에 키 $k 줄이 없다"; fails=$((fails+1)); fi
+  done
+  [ "$("$cfg" --table | grep -c '^| `')" = "$n" ] && echo "ok   --table은 키마다 한 줄($n)" || { echo "FAIL --table 줄 수가 키 수($n)와 다르다"; fails=$((fails+1)); }
+  if "$cfg" --table | awk -F' [|] ' 'NR > 2 && NF != 4 { bad = 1 } END { exit bad }'; then echo "ok   --table 칸 안의 |는 이스케이프"; else echo "FAIL --table의 칸 수가 4가 아닌 줄이 있다"; fails=$((fails+1)); fi
+  expect "--table과 키는 함께 못 준다" 2 "함께 줄 수 없다" "$cfg" --table 검사
 }
 
 # 모래상자 저장소 하나: CLAUDE.md(설정)·계획 파일·기준 커밋 하나. 시험마다 새로 만든다.
@@ -114,6 +131,9 @@ cs_repo() {
 - [ ] R3 영역 없음 — 인수: true — 의존: 없음
 MD
   echo base > "$d/a/f.txt"
+  printf '.autopilot/\n' > "$d/.gitignore"
+  mkdir -p "$d/.claude"
+  printf '{"hooks":{"PreToolUse":[{"matcher":"Bash|Agent|SendMessage","hooks":[{"type":"command","command":"$HOME/.claude/skills/autopilot/scripts/claude-hook.sh"}]}]}}\n' > "$d/.claude/settings.json"
   git -C "$d" add -A && git -C "$d" -c user.name=t -c user.email=t@t commit -q -m base || return 1
 }
 cs_commit() { git -C "$sandbox/cs" add -A && git -C "$sandbox/cs" -c user.name=t -c user.email=t@t commit -q -m "$1"; }
@@ -228,6 +248,7 @@ MD
 
 ## 행
 - [ ] **R5 빠진 경로 재건:** [설계](design_a.md)와 `docs/plans/plan_b.md`를 본다
+  - 왜: 인계 R4(abc1234): [남은 설계](design_c.md)를 본다
 - [ ] R5b 전투 합류
 - [x] R4 끝난 행 — 넘김: 남은 몫은 R5로
 - [ ] R6 다른 일 — R5로부터 받은 메모
@@ -239,6 +260,7 @@ MD
 행 R6의 상세.
 MD
   echo "# 설계" > "$sandbox/docs/plans/design_a.md"
+  echo "# 남은 설계" > "$sandbox/docs/plans/design_c.md"
   cat > "$sandbox/docs/plans/plan_b.md" <<'MD'
 # 계획 B
 
@@ -282,12 +304,19 @@ t_brief() {
   expect "R5b는 R5가 아니다" 1 "" grep -qF "R5b 전투" "$out"
   expect "행 ID 제목 절" 0 "" grep -qF "행 R5의 상세." "$out"
   expect "다른 행 제목 절은 없음" 1 "" grep -qF "행 R6의 상세." "$out"
-  expect "넘김 메모" 0 "" grep -qF "남은 몫은 R5로" "$out"
-  expect "'R5로부터'는 넘김이 아니다" 1 "" grep -qF "R5로부터" "$out"
+  expect "행 아래 들여 쓴 하위 줄(왜·인계)도 싣는다" 0 "" grep -qF "왜: 인계 R4(abc1234)" "$out"
+  expect "다른 행 줄의 '<행>로' 글은 싣지 않는다(넘김은 받는 행의 하위 줄)" 1 "" grep -qF "남은 몫은 R5로" "$out"
   expect "먼저 읽을 문서(링크)" 0 "" grep -qxF -- "- docs/plans/design_a.md" "$out"
+  expect "먼저 읽을 문서(하위 줄의 링크)" 0 "" grep -qxF -- "- docs/plans/design_c.md" "$out"
   expect "먼저 읽을 문서(루트 경로)" 0 "" grep -qxF -- "- docs/plans/plan_b.md" "$out"
   expect "보호 원칙 표" 0 "" grep -qF "| 룰셋 중립: 엔진에 5e 어휘를 두지 않는다. |" "$out"
-  expect "검사 명령과 절" 0 "" grep -qF "검사 도장 없이 커밋하지 않는다." "$out"
+  expect "프로젝트 검사 절(전체 검사 안내)은 싣지 않는다" 1 "" grep -qF "검사 도장 없이 커밋하지 않는다." "$out"
+  expect "전체 검사 명령은 싣지 않는다" 1 "" grep -qF "make verify" "$out"
+  expect "시험 절: 실행자 시험 명령" 0 "" grep -qF '`go test`, `dart format`' "$out"
+  expect "시험 절: 전체 검사는 메인 몫" 0 "" grep -qF "전체 검사는 돌리지 않는다" "$out"
+  expect "고정 절: 일하는 법" 0 "" grep -qxF "## 일하는 법" "$out"
+  expect "일하는 법: 의도 검사 실패 때 할 일" 0 "" grep -qF "검사·예외 표시는 고치지 않는다" "$out"
+  expect "일하는 법: 보고 항목" 0 "" grep -qF "보고: 바꾼 파일" "$out"
   expect "전역 코드 형태" 0 "" grep -qF "가장 깔끔한 구조가 정답이다." "$out"
   expect "전역 다른 절은 없음" 1 "" grep -qF "무관한 줄" "$out"
   expect "표지 T1-2c(표 행)" 0 "T1-2c. 주사위" brief T1-2c
@@ -343,6 +372,8 @@ t_brief-check() {
   expect "누락 목록: 주의사항 줄 번호" 2 "- 주의사항 docs/plans/cautions.md:7" brief --check "$sandbox/old.md"
   grep -vF "계획 A만의 줄" "$out" > "$sandbox/old.md"
   expect "계획 절 주의사항도 본다" 2 "cautions.md:13" brief --check "$sandbox/old.md"
+  grep -vF "설계 순서:" "$out" > "$sandbox/old.md"
+  expect "일하는 법이 빠지면 누락" 2 "- 일하는 법: 설계 순서" brief --check "$sandbox/old.md"
   sed 's/^| 룰셋 중립.*/| 룰셋 중립: 바뀐 글 |/' "$out" > "$sandbox/old.md"
   expect "표 행이 바뀌면 누락" 2 "- 보호 원칙 표: 룰셋 중립" brief --check "$sandbox/old.md"
   expect "없는 파일" 2 "없다" brief --check "$sandbox/none.md"
@@ -386,12 +417,12 @@ t_rowstate() {
   expect "모르는 필드는 못 지운다" 2 "스키마에 없는 필드" "$rsh" --state-dir "$d" unset R1 nope
 }
 
-# st_plan <행> <상태>: 모래상자 계획 파일에서 그 행의 "상태:" 꼬리를 바꾼다(상태가 빈 문자열이면 꼬리를 뗀다)
-st_plan() {
+# pl_del <행>: 모래상자 계획 파일에서 그 행 줄을 지운다(끝난 행). pl_hold <행> <접두|"">: 그 행 줄의 보류 접두를 바꾼다
+PL_HOLD='\(보류-[^ (]*\(([^)]*)\)\{0,1\} \)\{0,1\}'
+pl_del() { sed -i.bak -e "/^- \[ \] $PL_HOLD$1 /d" "$sandbox/cs/docs/plans/plan_x.md" && rm -f "$sandbox/cs/docs/plans/plan_x.md.bak"; }
+pl_hold() {
   local f="$sandbox/cs/docs/plans/plan_x.md"
-  sed -i.bak -e "/^- \[ \] $1 /s/ — 상태: .*\$//" "$f"
-  [ -z "$2" ] || sed -i.bak -e "/^- \[ \] $1 /s/\$/ — 상태: $2/" "$f"
-  rm -f "$f.bak"
+  sed -i.bak -e "s/^- \[ \] $PL_HOLD$1 /- [ ] ${2:+$2 }$1 /" "$f" && rm -f "$f.bak"
 }
 t_status() {
   local as="$here/ap-status.sh" rsh="$here/rowstate.sh" d="$sandbox/cs" sd="$sandbox/st2" base tgt tip deadpid
@@ -402,36 +433,40 @@ t_status() {
   expect "기록 없음: 어긋남 없음" 0 "계획 행:" "$as" --root "$d" --state-dir "$sd"
 
   # 병합 대기인데 브랜치가 없다
-  st_plan R3 진행
   rs set R3 status="병합 대기" branch=srd-R3 worktree="$sandbox/nowhere" base="$base" head="$base" executor=codex started_at=2026-12-08T00:00:00Z
   expect "병합 대기인데 브랜치 없음 → exit 10" 10 "브랜치 없음(srd-R3)" "$as" --root "$d" --state-dir "$sd"
   expect "같은 곳에서 worktree 없음도 말한다" 10 "worktree 없음" "$as" --root "$d" --state-dir "$sd"
-  rm -f "$sd/R3.json"; st_plan R3 ""
+  rm -f "$sd/R3.json"
 
-  # 정상 행: 브랜치 + worktree + head
+  # 정상 행: 계획에 열린 행 줄(상태 글자 없음) + 브랜치 + worktree + head
   git -C "$d" worktree add -q -b srd-R1 "$sandbox/wt-R1" "$base" || { echo "FAIL worktree 만들기"; fails=$((fails+1)); return; }
   echo w > "$sandbox/wt-R1/a/w.txt"; git -C "$sandbox/wt-R1" add -A; git -C "$sandbox/wt-R1" -c user.name=t -c user.email=t@t commit -q -m work
   tip=$(git -C "$d" rev-parse srd-R1)
-  st_plan R1 진행
   rs set R1 status="병합 대기" branch=srd-R1 worktree="$sandbox/wt-R1" base="$base" head="$tip" executor=codex started_at=2026-12-08T00:00:00Z
-  expect "병합 대기 + 브랜치 + worktree + head 일치 → exit 0" 0 "병합 대기" "$as" --root "$d" --state-dir "$sd"
-  expect "표에 기록 상태가 보인다" 0 "병합 대기" "$as" --root "$d" --state-dir "$sd"
+  expect "병합 대기 + 열린 행 줄 + 브랜치 + worktree + head 일치 → exit 0" 0 "병합 대기" "$as" --root "$d" --state-dir "$sd"
+  expect "표의 계획 칸은 열림" 0 "열림" "$as" --root "$d" --state-dir "$sd"
   rs set R1 head="$base"
   expect "기록한 head와 브랜치 끝이 다르면 exit 10" 10 "기록한 head" "$as" --root "$d" --state-dir "$sd"
   rs set R1 head="$tip"
-  st_plan R1 ""
-  expect "계획이 남음인데 기록이 병합 대기 → exit 10" 10 "짝이 안 맞는다" "$as" --root "$d" --state-dir "$sd"
-  st_plan R1 "병합 대기"
-  expect "계획 병합 대기와 기록 병합 대기는 짝" 0 "" "$as" --root "$d" --state-dir "$sd"
+  # 계획 파일은 상태 글자를 쓰지 않는다: 줄 꼬리의 "상태:" 글자는 읽지 않는다
+  sed -i.bak -e '/^- \[ \] R1 /s/$/ — 상태: 완료/' "$d/docs/plans/plan_x.md" && rm -f "$d/docs/plans/plan_x.md.bak"
+  expect "줄 꼬리의 상태 글자는 읽지 않는다(병합 대기 + 열린 행 → exit 0)" 0 "" "$as" --root "$d" --state-dir "$sd"
+  cs_repo_plan_reset() { git -C "$d" checkout -q -- docs/plans/plan_x.md; }
+  cs_repo_plan_reset
+  pl_hold R1 "보류-결정(물음)"
+  expect "기록 병합 대기인데 계획이 보류 접두 → exit 10" 10 "보류-결정" "$as" --root "$d" --state-dir "$sd"
+  cs_repo_plan_reset
+  pl_del R1
+  expect "기록 병합 대기인데 계획에 행 줄이 없음 → exit 10" 10 "인데 계획의 행이 없음" "$as" --root "$d" --state-dir "$sd"
+  cs_repo_plan_reset
 
   # 진행: pid
   rs set R1 status=진행 pid=$$
-  st_plan R1 진행
   expect "진행 + 살아 있는 pid → exit 0" 0 "살아 있음" "$as" --root "$d" --state-dir "$sd"
   sleep 0 & deadpid=$!; wait "$deadpid" 2>/dev/null
   rs set R1 pid="$deadpid"
   expect "진행인데 pid가 없으면 exit 10" 10 "pid $deadpid 가 없다" "$as" --root "$d" --state-dir "$sd"
-  rs set R1 status="병합 대기"; st_plan R1 "병합 대기"
+  rs set R1 status="병합 대기"
   expect "병합 대기는 pid가 없어도 정상" 0 "" "$as" --root "$d" --state-dir "$sd"
 
   # worktree 이탈
@@ -439,30 +474,30 @@ t_status() {
   expect "worktree 디렉터리가 사라지면 exit 10" 10 "worktree 없음" "$as" --root "$d" --state-dir "$sd"
   mv "$sandbox/wt-R1.moved" "$sandbox/wt-R1"
 
-  # 계획 진행인데 상태 파일 없음
-  st_plan R3 진행
-  expect "계획이 진행인데 상태 파일 없음 → exit 10" 10 "상태 파일이 없다" "$as" --root "$d" --state-dir "$sd"
-  st_plan R3 ""
-
-  # 완료인데 브랜치가 병합 안 됨 / 병합 뒤
+  # 완료: 계획에서 행 줄이 지워져야 하고, 브랜치는 병합돼 있어야 한다
   rs set R1 status=완료
-  st_plan R1 완료
+  expect "완료인데 계획에 행 줄이 남음 → exit 10" 10 "끝난 행은 지운다" "$as" --root "$d" --state-dir "$sd"
+  pl_del R1
   expect "완료인데 브랜치가 병합되지 않음 → exit 10" 10 "병합되지 않았다" "$as" --root "$d" --state-dir "$sd"
-  rs set R1 status="병합 대기"; st_plan R1 "병합 대기"
+  cs_repo_plan_reset
+  rs set R1 status="병합 대기"
   git -C "$d" worktree remove --force "$sandbox/wt-R1"
   git -C "$d" -c user.name=t -c user.email=t@t merge -q --no-ff -m merge srd-R1 >/dev/null
   expect "병합된 브랜치가 병합 대기로 남음 → exit 10" 10 "이미 $tgt 에 병합됨" "$as" --root "$d" --state-dir "$sd"
-  rs set R1 status=완료; st_plan R1 완료
-  expect "병합 뒤 완료 기록 → exit 0" 0 "" "$as" --root "$d" --state-dir "$sd"
+  rs set R1 status=완료; pl_del R1
+  expect "병합 뒤 완료 기록 + 행 줄 없음 → exit 0" 0 "" "$as" --root "$d" --state-dir "$sd"
   git -C "$d" branch -q -d srd-R1
   expect "브랜치까지 지운 뒤에도 exit 0" 0 "" "$as" --root "$d" --state-dir "$sd"
 
-  # 보류-막힘은 브랜치를 보존해야 한다
-  sed -i.bak -e 's/^- \[ \] 보류-결정(나중에 다시) R2/- [ ] 보류-막힘(원인) R2/' "$d/docs/plans/plan_x.md"; rm -f "$d/docs/plans/plan_x.md.bak"
+  # 보류: 기록과 같은 보류 접두. 보류-막힘은 브랜치를 보존해야 한다
+  pl_hold R2 "보류-막힘(원인)"
   rs set R2 status=보류-막힘
   expect "보류-막힘인데 브랜치 없음 → exit 10" 10 "보존할 브랜치가 없다" "$as" --root "$d" --state-dir "$sd"
   git -C "$d" branch srd-R2 "$base"
-  expect "보류-막힘 + 브랜치 보존 → exit 0" 0 "" "$as" --root "$d" --state-dir "$sd"
+  expect "보류-막힘 + 같은 접두 + 브랜치 보존 → exit 0" 0 "" "$as" --root "$d" --state-dir "$sd"
+  pl_hold R2 ""
+  expect "기록 보류인데 계획에 보류 접두가 없음 → exit 10" 10 "같은 보류 접두여야 한다" "$as" --root "$d" --state-dir "$sd"
+  pl_hold R2 "보류-막힘(원인)"
 
   # 기록 없는 행 브랜치는 참고
   git -C "$d" branch srd-R9 "$base"
@@ -470,6 +505,65 @@ t_status() {
   rs set R4 status=진행
   expect "기록의 필수 필드 빠짐은 어긋남" 10 "기록: 상태 진행 에는" "$as" --root "$d" --state-dir "$sd"
   expect "대상 브랜치가 없으면 exit 2" 2 "대상 브랜치" "$as" --root "$d" --state-dir "$sd" --target nope
+  rm -f "$sd/R4.json"
+
+  # --next·--can-start·--accept-kind: 계획만 보고 고른다(의존한 행이 열려 있거나, 보류 접두, 의존 칸 없음이면 안 된다)
+  cat > "$d/docs/plans/plan_y.md" <<'MD'
+# 계획 y
+- [ ] Z0 머리말의 체크박스(행 절 밖) — 의존: 없음
+## 행
+- [ ] A1 첫 — 인수: true — 의존: 없음
+- [ ] A2 둘째 — 인수: true — 의존: A1
+- [ ] 보류-결정(물음) A3 셋째 — 인수: true — 의존: 없음
+- [ ] A4 의존 칸 없음 — 인수: true
+- [ ] A5 닫힌 의존 — 인수: 사람: 사용자가 본다 — 의존: A9, R1
+- [ ] A6 비용 — 인수: 비용: run x (1달러) — 의존: A1, A3
+- [ ] A7 모르는 의존 — 인수: true — 의존: Q99
+- [ ] A8 트레일러로 닫힌 의존 — 인수: true — 의존: T5
+```
+- [ ] Z1 코드 펜스 안 예시 — 의존: 없음
+```
+## 메모
+- [ ] Z2 메모 절의 체크박스 — 의존: 없음
+MD
+  rs set A9 status=완료
+  git -C "$d" -c user.name=t -c user.email=t@t commit -q --allow-empty -m "병합" -m "Row: T5"
+  expect "--can-start: 행 절 밖의 체크박스는 행이 아니다" 1 "열린 행 줄이 없다" "$as" --root "$d" --state-dir "$sd" --can-start Z0
+  expect "--can-start: 코드 펜스 안은 행이 아니다" 1 "열린 행 줄이 없다" "$as" --root "$d" --state-dir "$sd" --can-start Z1
+  expect "--can-start: 다른 절의 체크박스는 행이 아니다" 1 "열린 행 줄이 없다" "$as" --root "$d" --state-dir "$sd" --can-start Z2
+  expect "--can-start: 어디에도 없는 의존은 모르는 행" 1 "의존 Q99 은 모르는 행이다" "$as" --root "$d" --state-dir "$sd" --can-start A7
+  expect "--can-start: 대상의 Row: 트레일러로 닫힌 의존" 0 "" "$as" --root "$d" --state-dir "$sd" --can-start A8
+  expect "--accept-cmd: 명령 인수의 글" 0 "true" "$as" --root "$d" --state-dir "$sd" --accept-cmd A1
+  expect "--accept-cmd: 사람 인수는 exit 1" 1 "명령이 아니다" "$as" --root "$d" --state-dir "$sd" --accept-cmd A5
+  expect "--can-start: 의존 없음은 시작" 0 "" "$as" --root "$d" --state-dir "$sd" --can-start A1
+  expect "--can-start: 열린 의존" 1 "의존한 행 A1 이 아직 열려 있다" "$as" --root "$d" --state-dir "$sd" --can-start A2
+  expect "--can-start: 보류 접두" 1 "보류-결정 다" "$as" --root "$d" --state-dir "$sd" --can-start A3
+  expect "--can-start: 의존 칸 없음" 1 "의존 칸이 없다" "$as" --root "$d" --state-dir "$sd" --can-start A4
+  expect "--can-start: 의존한 행이 모두 닫힘(지워짐)" 0 "" "$as" --root "$d" --state-dir "$sd" --can-start A5
+  expect "--can-start: 보류 행에 의존" 1 "A1 A3" "$as" --root "$d" --state-dir "$sd" --can-start A6
+  expect "--can-start: 계획에 없는 행" 1 "열린 행 줄이 없다" "$as" --root "$d" --state-dir "$sd" --can-start A9
+  expect "--next: 실행 가능한 행만 계획 순서로" 0 "A1
+A5
+A8" sh -c '"$1" --root "$2" --state-dir "$3" --next | grep "^A"' _ "$as" "$d" "$sd"
+  rs set A1 status=진행 branch=srd-A1 worktree="$sandbox/nowhere" base="$base" executor=codex started_at=2026-12-08T00:00:00Z
+  expect "--next: 진행 중인 행은 빠진다" 1 "" sh -c '"$1" --root "$2" --state-dir "$3" --next | grep -x A1' _ "$as" "$d" "$sd"
+  rs set A1 status=완료
+  expect "--can-start: 기록 완료인데 줄이 남은 행은 거부" 1 "기록이 완료 인데 계획에 행 줄이 남아 있다" "$as" --root "$d" --state-dir "$sd" --can-start A1
+  expect "--next: 기록 완료인데 줄이 남은 행은 빠진다" 1 "" sh -c '"$1" --root "$2" --state-dir "$3" --next | grep -x A1' _ "$as" "$d" "$sd"
+  rs set A1 status=취소
+  expect "--can-start: 기록 취소도 같다" 1 "기록이 취소 인데" "$as" --root "$d" --state-dir "$sd" --can-start A1
+  rs set A1 status=완료; rs set A5 status=진행 branch=srd-A5 worktree="$sandbox/nowhere" base="$base" executor=codex started_at=2026-12-08T00:00:00Z
+  sed -i.bak -e '/^- \[ \] R3 /d' "$d/docs/plans/plan_x.md" && rm -f "$d/docs/plans/plan_x.md.bak"
+  sed -i.bak -e '/^- \[ \] A1 /d' "$d/docs/plans/plan_y.md" && rm -f "$d/docs/plans/plan_y.md.bak"
+  expect "--next: 의존이 닫히면 다음 행이 열린다" 0 "A2" "$as" --root "$d" --state-dir "$sd" --next
+  rs set A2 status="병합 대기" branch=srd-A2 worktree="$sandbox/nowhere" base="$base" head="$base" executor=codex started_at=2026-12-08T00:00:00Z
+  sed -i.bak -e '/^- \[ \] A8 /d' "$d/docs/plans/plan_y.md" && rm -f "$d/docs/plans/plan_y.md.bak"
+  expect "--next: 없으면 exit 1과 까닭" 1 "보류-결정 다" "$as" --root "$d" --state-dir "$sd" --next
+  expect "--accept-kind 명령" 0 "명령" "$as" --root "$d" --state-dir "$sd" --accept-kind A2
+  expect "--accept-kind 사람" 0 "사람" "$as" --root "$d" --state-dir "$sd" --accept-kind A5
+  expect "--accept-kind 비용" 0 "비용" "$as" --root "$d" --state-dir "$sd" --accept-kind A6
+  expect "--accept-kind: 열린 행이 아니면 exit 1" 1 "열린 행 줄이 없다" "$as" --root "$d" --state-dir "$sd" --accept-kind A1
+  rm -f "$d/docs/plans/plan_y.md"
 }
 
 t_start() {
@@ -493,9 +587,19 @@ JSON
   expect "hook 설치됨 → exit 0" 0 "설치됨" "$as" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd"
   # 행 상태 어긋남은 exit 10으로 올라온다
   "$here/rowstate.sh" --state-dir "$sd" set R1 status="병합 대기" branch=srd-R1 worktree=/nowhere base=abcdef1 head=abcdef1 executor=codex started_at=2026-12-08T00:00:00Z
-  st_plan R1 진행
   expect "행 상태 어긋남 → exit 10" 10 "브랜치 없음" "$as" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd"
-  rm -rf "$sd"; st_plan R1 ""
+  rm -rf "$sd"
+  # claude-hook 등록: Bash·Agent·SendMessage를 모두 받아야 한다(Bash만이면 brief 표지 경고가 나지 않는다)
+  expect "claude-hook 등록됨 → exit 0" 0 "등록됨(Bash·Agent·SendMessage)" env HOME="$sandbox/nohome" "$as" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd"
+  sed -i.bak -e 's/Bash|Agent|SendMessage/Bash/' "$d/.claude/settings.json" && rm -f "$d/.claude/settings.json.bak"
+  expect "matcher가 Bash뿐 → exit 10과 고칠 줄" 10 "받지 않는 도구: Agent SendMessage" env HOME="$sandbox/nohome" "$as" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd"
+  rm -f "$d/.claude/settings.json"
+  expect "등록 없음 → exit 10" 10 "받지 않는 도구: Bash Agent SendMessage" env HOME="$sandbox/nohome" "$as" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd"
+  git -C "$d" checkout -q -- .claude/settings.json
+  # 행 상태 디렉터리는 git에 무시돼야 한다
+  printf 'x\n' > "$d/.gitignore"
+  expect ".autopilot/이 무시되지 않음 → exit 10" 10 ".gitignore에 .autopilot/" env HOME="$sandbox/nohome" "$as" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd"
+  git -C "$d" checkout -q -- .gitignore
   sed -i.bak -e '/^- `검사`:/d' "$d/CLAUDE.md" && rm -f "$d/CLAUDE.md.bak"
   expect "설정이 틀리면 exit 2" 2 "키 검사" "$as" --root "$d" --no-sleep-guard
   good_md > "$d/CLAUDE.md"
@@ -543,7 +647,7 @@ t_ap-run() {
   expect "없는 명령은 127" 127 "실행하지 못했다" "$ar" --out "$o" 5 -- no-such-command-x
   mk -e ''
   expect "설정 키로 한도 읽기" 0 "통과" "$ar" --root "$sandbox" --out "$o" "시간 한도" -- true
-  expect "한도가 숫자도 키도 아니면 exit 2" 2 "SETUP.md에 없는 키" "$ar" --root "$sandbox" --out "$o" 엉터리 -- true
+  expect "한도가 숫자도 키도 아니면 exit 2" 2 "모르는 키" "$ar" --root "$sandbox" --out "$o" 엉터리 -- true
   expect "-- 없이 부르면 exit 2" 2 "사용" "$ar" 5 true
   # 절전 방지: 도는 동안 caffeinate -w <ap-run pid>가 있고, 끝나면 사라진다
   "$ar" --out "$o" 10 -- sleep 2 >/dev/null & p=$!
@@ -630,8 +734,9 @@ dp_box() {
   brief_box
   rm -rf "$d" "$sandbox/dpst" "$sandbox/runs" "$sandbox/fakelog" "$fb" "$tb"; mkdir -p "$d" "$sandbox/fakelog" "$fb" "$tb"
   cp -R "$sandbox/CLAUDE.md" "$sandbox/Makefile" "$sandbox/docs" "$d/"
-  sed -i.bak -e 's/`3600`/`4`/' "$d/CLAUDE.md"
-  sed -i.bak -e 's/^- \[ \] \*\*R5 빠진 경로 재건:\*\*/& — 등급: 상 —/' "$d/docs/plans/plan_a.md"
+  sed -i.bak -e 's/`3600`/`4`/' -e 's/^- `병렬`: `끔`/- `병렬`: `켬`/' "$d/CLAUDE.md"
+  sed -i.bak -e 's/^- \[ \] \*\*R5 빠진 경로 재건:\*\*/& — 등급: 상 — 의존: 없음 —/' -e '/^- \[ \] R5b /s/$/ — 의존: 없음/' -e '/^- \[ \] R6 /s/$/ — 의존: 없음/' "$d/docs/plans/plan_a.md"
+  printf '%s\n' '- [ ] R7 앞 행을 기다림 — 의존: R5' '- [ ] R8 의존 칸 없음' '- [ ] 보류-결정(물음) R9 보류 — 의존: 없음' >> "$d/docs/plans/plan_a.md"
   rm -f "$d/CLAUDE.md.bak" "$d/docs/plans/plan_a.md.bak"
   printf '.autopilot/\n' > "$d/.gitignore"
   git init -q -b main "$d" && git -C "$d" add -A && git -C "$d" -c user.name=t -c user.email=t@t commit -qm base || return 1
@@ -717,6 +822,11 @@ t_dispatch() {
   expect "중 등급은 중 모델" 0 "모델: Gemini 4 Carbon (Medium)" dp --dry-run R5b --grade 중 --quota-json "$(quota agy)"
   expect "등급 없는 행은 거부" 2 "등급: 상|중" dp --dry-run R5b --quota-json "$(quota agy)"
   expect "행 등급과 다른 --grade는 거부" 2 "등급은 상" dp --dry-run R5 --grade 중 --quota-json "$(quota agy)"
+  # 새 위임은 시작할 수 있는 행만(ap-status.sh --can-start)
+  expect "의존한 행이 열린 행은 거부" 2 "의존한 행 R5 이 아직 열려 있다" dp --dry-run R7 --grade 중 --quota-json "$(quota agy)"
+  expect "거부는 --next를 가리킨다" 2 "ap-status.sh --next" dp --dry-run R7 --grade 중 --quota-json "$(quota agy)"
+  expect "의존 칸이 없는 행은 거부" 2 "의존 칸이 없다" dp --dry-run R8 --grade 중 --quota-json "$(quota agy)"
+  expect "보류 행은 거부" 2 "보류-결정 다" dp --dry-run R9 --grade 중 --quota-json "$(quota agy)"
   expect "명령 틀의 자리표를 채운다" 0 "--workspace $(cd "$d" && pwd -P) --model grok-4.7-xhigh" dp --dry-run R5 --quota-json "$(quota grok)"
   expect "미리보기에 실행자 hook 환경" 0 "core.hooksPath=" dp --dry-run R5 --quota-json "$(quota agy)"
   # 옛 브리프: 출처가 바뀌면 거부
@@ -727,7 +837,14 @@ t_dispatch() {
   expect "출처를 바꾼 뒤 옛 브리프 → 거부" 2 "새 주의사항: brief.sh 다시" dp --dry-run R5 --brief "$sandbox/old-brief.md" --quota-json "$(quota agy)"
   expect "거부에 바뀐 출처 이름" 2 "- docs/plans/cautions.md" dp --dry-run R5 --brief "$sandbox/old-brief.md" --quota-json "$(quota agy)"
   expect "표지 없는 브리프는 거부" 2 "머리 표지 없음" dp --dry-run R5 --brief "$fx" --quota-json "$(quota agy)"
+  printf '%s\n' '- `사전 점검`: `test ! -e NOPRE`' > "$sandbox/pre.tmp"
+  sed -i.bak -e '/^- .병렬./r '"$sandbox/pre.tmp" "$d/CLAUDE.md" && rm -f "$d/CLAUDE.md.bak"
   git -C "$d" -c user.name=t -c user.email=t@t commit -qam "주의사항 추가"; base=$(git -C "$d" rev-parse HEAD)
+  # 사전 점검: 실패하면 실행자를 띄우지 않는다
+  echo x > "$d/NOPRE"
+  expect "사전 점검 실패 → exit 2와 출력" 2 "사전 점검 실패(test ! -e NOPRE)" dp R5 --quota-json "$(quota agy grok codex claude)"
+  expect "사전 점검 실패 뒤 상태 파일이 없다" 1 "" "$here/rowstate.sh" --state-dir "$st" exists R5
+  rm -f "$d/NOPRE"
   # 실제 발송(가짜 agy): 상태 기록, 커밋 거부, 세션
   expect "가짜 agy 발송 exit 0" 0 '"conversation_id": "conv-agy-1"' dp R5 --quota-json "$(quota agy grok codex claude)"
   l=$(lastlog agy)
@@ -763,7 +880,12 @@ t_dispatch() {
   expect "잔량과 상관없이 같은 실행자로 잇는다" 0 "재개 conv-agy-1" dp R5 --fix "$fx" --quota-json "$(quota claude)"
   # 실행자 교체: --fix 없는 교체는 깨끗한 기준 트리에서만, --fix 인계는 기준 위 작업을 이어받는다
   expect "더러운 트리에서 --fix 없는 교체는 거부" 2 "깨끗하지 않다" dp R5 --skip agy --quota-json "$(quota agy grok codex)"
+  # 지난 시도의 리뷰·검사 실패·red는 새 시도(인계)로 넘어가지 않는다(2차 리뷰 M-A)
+  "$here/rowstate.sh" --state-dir "$st" set R5 reviews=2 check_fails=1 red="$base"
   expect "인계: --skip agy --fix → grok(남은 작업 그대로)" 0 '"session_id": "sess-grok-1"' dp R5 --skip agy --fix "$fx" --quota-json "$(quota agy grok codex)"
+  expect "인계 뒤 지난 시도의 reviews는 없다" 1 "" "$here/rowstate.sh" --state-dir "$st" get R5 reviews
+  expect "인계 뒤 지난 시도의 check_fails는 없다" 1 "" "$here/rowstate.sh" --state-dir "$st" get R5 check_fails
+  expect "인계 뒤 지난 시도의 red는 없다" 1 "" "$here/rowstate.sh" --state-dir "$st" get R5 red
   expect "인계 프롬프트에 이어받으라는 머리" 0 "기준 커밋 위 변경을 이어받아" cat "$(lastlog cursor-agent).prompt"
   expect "grok 환경에서도 커밋 거부" 0 "실행자는 커밋·푸시하지 않는다" cat "$(lastlog cursor-agent)"
   expect "인계 프롬프트에 수정 지시" 0 "리뷰 지적" cat "$(lastlog cursor-agent).prompt"
@@ -800,7 +922,7 @@ t_dispatch() {
   sleep 0.3
   if pgrep -f 'sleep 23' >/dev/null; then echo "FAIL dispatch가 죽은 뒤 실행자가 남음"; fails=$((fails+1)); pkill -f 'sleep 23'; else echo "ok   dispatch가 죽으면 실행자도 멈춘다"; fi
   expect "신호 뒤 pid는 지운다" 1 "" "$here/rowstate.sh" --state-dir "$st" get R5 pid
-  [ ! -e "$sandbox/dispatch.lock" ] && echo "ok   잠금이 남지 않는다" || { echo "FAIL 잠금이 남음"; fails=$((fails+1)); }
+  if bash -c '. "$1/aplock.sh"; lock_take "$2" 1 probe 2>/dev/null' _ "$here" "$sandbox/dispatch.lock"; then echo "ok   신호로 끝난 dispatch는 잠금을 쥐고 있지 않다"; else echo "FAIL 잠금이 남음(1초 안에 못 잡음)"; fails=$((fails+1)); fi
   # 두 행을 동시에 띄워도 같은 실행자를 고르지 않는다(고르기~점유 기록은 잠금 안)
   dpreset; "$here/rowstate.sh" --state-dir "$st" set R5 status=보류-막힘
   git -C "$d" worktree add -q -b srd-R6 "$sandbox/dp-R6" "$base"
@@ -811,6 +933,14 @@ t_dispatch() {
   [ -n "$e5" ] && [ -n "$e6" ] && [ "$e5" != "$e6" ] && echo "ok   동시 발송은 서로 다른 실행자($e5, $e6)" || { echo "FAIL 동시 발송 실행자 R5=$e5 R6=$e6: $(cat "$sandbox/race5" "$sandbox/race6")"; fails=$((fails+1)); }
   git -C "$d" worktree remove --force "$sandbox/dp-R6"; git -C "$d" branch -q -D srd-R6
   rm -rf "$st/R6.json" "$sandbox/runs/R6"; "$here/rowstate.sh" --state-dir "$st" set R5 status=진행
+  # 병렬 끔: 다른 행이 진행·병합 대기면 새 위임을 미룬다(재개·수정은 그대로)
+  sed -i.bak -e 's/^- `병렬`: `켬`/- `병렬`: `끔`/' "$d/CLAUDE.md" && rm -f "$d/CLAUDE.md.bak"
+  expect "병렬 끔 + 다른 행 진행 → exit 31" 31 "병렬 끔: 행 R5 이 진행" dp R6 --grade 중 --quota-json "$(quota agy grok codex claude)"
+  expect "병렬 끔 미리보기는 까닭을 보인다" 0 "병렬 끔: 행 R5 이 진행" dp --dry-run R6 --grade 중 --quota-json "$(quota agy grok codex claude)"
+  "$here/rowstate.sh" --state-dir "$st" set R5 status="병합 대기" head="$base"
+  expect "병렬 끔 + 다른 행 병합 대기 → exit 31" 31 "병렬 끔: 행 R5 이 병합 대기" dp R6 --grade 중 --quota-json "$(quota agy grok codex claude)"
+  "$here/rowstate.sh" --state-dir "$st" set R5 status=진행
+  git -C "$d" checkout -q -- CLAUDE.md
   # 실행자 시험에 " 나 \ 가 있으면 허용 규칙(JSON 안)에 넣지 않고 거부
   sed -i.bak -e 's/^- `실행자 시험`: `go test; dart format`/- `실행자 시험`: `go test -run "X"`/' "$d/CLAUDE.md"; rm -f "$d/CLAUDE.md.bak"
   expect "실행자 시험의 따옴표는 거부" 2 "JSON 문자열" dp --dry-run R5 --quota-json "$(quota agy)"
@@ -836,6 +966,75 @@ t_dispatch() {
   awk -F'\t' -v OFS='\t' '$1 == "grok" { $3 = "" } { print }' "$here/../executors.tsv" > "$sandbox/skillcopy/executors.tsv"
   expect "tsv의 빈 칸은 줄 번호와 함께 거부" 2 "3번째 칸이 비었다" env PATH="$sandbox/fakebin:$sandbox/toolbin:/usr/bin:/bin" HOME="$sandbox/home" \
     "$sandbox/skillcopy/scripts/dispatch.sh" --root "$d" --state-dir "$st" --dry-run R5 --quota-json "$(quota grok)"
+  # --start: 대상 브랜치 끝에서 행 브랜치·worktree를 만들고 거기서 위임한다
+  dpreset; git -C "$d" checkout -q main
+  expect "--start 미리보기는 만들지 않는다" 0 "--start(미리보기)" dp --dry-run R5b --grade 중 --start "$sandbox/dp-R5b" --quota-json "$(quota agy)"
+  [ ! -e "$sandbox/dp-R5b" ] && echo "ok   미리보기 뒤 worktree가 없다" || { echo "FAIL --start 미리보기가 worktree를 만들었다"; fails=$((fails+1)); }
+  expect "--start는 시작할 수 없는 행을 만들기 전에 거부" 2 "의존한 행 R5 이 아직 열려 있다" dp R7 --grade 중 --start "$sandbox/dp-R7" --quota-json "$(quota agy)"
+  [ ! -e "$sandbox/dp-R7" ] && echo "ok   거부 뒤 worktree가 없다" || { echo "FAIL 거부했는데 worktree를 만들었다"; fails=$((fails+1)); }
+  expect "--start로 위임" 0 "행 R5b 시작: main 끝에서 브랜치 srd-R5b" dp R5b --grade 중 --start "$sandbox/dp-R5b" --quota-json "$(quota agy)"
+  expect "--start 뒤 worktree는 행 브랜치" 0 "srd-R5b" git -C "$sandbox/dp-R5b" symbolic-ref --short HEAD
+  expect "--start 뒤 상태의 worktree" 0 "$(cd "$sandbox/dp-R5b" && pwd -P)" "$here/rowstate.sh" --state-dir "$st" get R5b worktree
+  expect "--start 뒤 base = 대상 끝" 0 "$(git -C "$d" rev-parse main)" "$here/rowstate.sh" --state-dir "$st" get R5b base
+  expect "실행자는 새 worktree에서 돈다" 0 "cwd=$(cd "$sandbox/dp-R5b" && pwd -P)" cat "$(lastlog agy)"
+  expect "진행 중인 행에 --start는 거부" 2 "이미 진행" dp R5b --grade 중 --start "$sandbox/dp-R5b2" --quota-json "$(quota agy)"
+  "$here/rowstate.sh" --state-dir "$st" set R5b status=보류-막힘
+  expect "브랜치가 있으면 --start는 거부" 2 "행 브랜치 srd-R5b 이 이미 있다" dp R5b --grade 중 --start "$sandbox/dp-R5b2" --quota-json "$(quota agy)"
+  expect "--start는 --fix와 함께 못 준다" 2 "--start는 새 행에만" dp R5b --grade 중 --start "$sandbox/x" --fix "$fx" --quota-json "$(quota agy)"
+  git -C "$d" worktree remove --force "$sandbox/dp-R5b"
+  # --start는 거부될 수 있는 판정을 모두 끝낸 뒤에 만든다: 거부되면 worktree·브랜치·상태가 남지 않는다(리뷰 M5)
+  printf '%s\n' '- [ ] R10 등급 없는 새 행 — 의존: 없음' >> "$d/docs/plans/plan_a.md"
+  grep -qF '사전 점검' "$d/CLAUDE.md" || { printf '%s\n' '- `사전 점검`: `test ! -e NOPRE`' > "$sandbox/pre.tmp"; sed -i.bak -e '/^- .병렬./r '"$sandbox/pre.tmp" "$d/CLAUDE.md" && rm -f "$d/CLAUDE.md.bak"; }
+  git -C "$d" -c user.name=t -c user.email=t@t commit -qam "R10"
+  nothing_left() {
+    if [ ! -e "$sandbox/dp-R10" ] && ! git -C "$d" rev-parse -q --verify refs/heads/srd-R10 >/dev/null && ! "$here/rowstate.sh" --state-dir "$st" exists R10; then
+      echo "ok   $1 뒤 worktree·브랜치·상태가 남지 않는다"
+    else echo "FAIL $1 뒤 --start가 무언가를 남겼다"; fails=$((fails+1)); fi
+  }
+  expect "--start: 등급 없음은 만들기 전에 거부" 2 "등급: 상|중" dp R10 --start "$sandbox/dp-R10" --quota-json "$(quota agy)"
+  nothing_left "등급 거부"
+  touch "$d/NOPRE"
+  expect "--start: 사전 점검 실패는 만들기 전에 거부" 2 "사전 점검 실패" dp R10 --grade 중 --start "$sandbox/dp-R10" --quota-json "$(quota agy)"
+  rm -f "$d/NOPRE"; nothing_left "사전 점검 실패"
+  expect "--start: 잔량 없음(30)은 만들기 전에" 30 "잔량 게이트" dp R10 --grade 중 --start "$sandbox/dp-R10" --quota-json "$(quota)"
+  nothing_left "exit 30"
+  sed -i.bak -e 's/^- `병렬`: `켬`/- `병렬`: `끔`/' "$d/CLAUDE.md" && rm -f "$d/CLAUDE.md.bak"
+  git -C "$d" -c user.name=t -c user.email=t@t commit -qam "병렬 끔"
+  expect "--start: 병렬 끔(31)은 만들기 전에" 31 "병렬 끔" dp R10 --grade 중 --start "$sandbox/dp-R10" --quota-json "$(quota agy)"
+  nothing_left "exit 31"
+  git -C "$d" reset -q --hard HEAD~1
+  echo x > "$d/CLAUDE.md.dirty"; echo "# 고침" >> "$d/CLAUDE.md"
+  expect "--start: 본 worktree에 커밋 안 한 변경이 있으면 거부" 2 "커밋하지 않은 변경" dp R10 --grade 중 --start "$sandbox/dp-R10" --quota-json "$(quota agy)"
+  git -C "$d" checkout -q -- CLAUDE.md; rm -f "$d/CLAUDE.md.dirty"
+  # Claude 차례(20): 만든 뒤 상태와 발송 대기(pending·pending_sha)를 적는다. --sent가 지운다
+  "$here/rowstate.sh" --state-dir "$st" set R6 status=완료
+  expect "--start + Claude 차례 → exit 20" 20 "행 R10 시작" dp R10 --grade 중 --start "$sandbox/dp-R10" --quota-json "$(quota claude)"
+  expect "Claude 차례에도 상태의 worktree" 0 "$(cd "$sandbox/dp-R10" && pwd -P)" "$here/rowstate.sh" --state-dir "$st" get R10 worktree
+  local pd
+  pd=$("$here/rowstate.sh" --state-dir "$st" get R10 pending)
+  expect "발송 대기 sha는 prompt.md(끝 줄바꿈 뺌)" 0 "$(printf '%s' "$(cat "$pd/prompt.md")" | shasum -a 256 | cut -c1-64)" "$here/rowstate.sh" --state-dir "$st" get R10 pending_sha
+  expect "--sent로 발송 기록" 0 "발송 기록" dp R10 --sent "$pd" --session agent-9
+  expect "--sent가 발송 대기를 지운다" 1 "" "$here/rowstate.sh" --state-dir "$st" get R10 pending_sha
+  git -C "$d" worktree remove --force "$sandbox/dp-R10"
+  # 옛 기록(보류 뒤 다시 여는 행: 지운 worktree·브랜치 기록, 지난 시도의 check_fails·red)이 있는 행의 --start(2차 리뷰 M-D)
+  printf '%s\n' '- [ ] R11 다시 여는 행 — 의존: 없음 — 등급: 중' >> "$d/docs/plans/plan_a.md"
+  git -C "$d" -c user.name=t -c user.email=t@t commit -qam "R11"
+  "$here/rowstate.sh" --state-dir "$st" set R10 status=취소
+  "$here/rowstate.sh" --state-dir "$st" set R11 status=보류-막힘 worktree=/nowhere/old branch=srd-R11 base="$base" check_fails=1 red="$base" session=old-sess
+  expect "옛 기록이 있는 행도 --start로 새로 연다" 20 "행 R11 시작" dp R11 --start "$sandbox/dp-R11" --quota-json "$(quota claude)"
+  expect "새 시작의 worktree 기록" 0 "$(cd "$sandbox/dp-R11" 2>/dev/null && pwd -P)" "$here/rowstate.sh" --state-dir "$st" get R11 worktree
+  expect "새 시작은 지난 check_fails를 잇지 않는다" 1 "" "$here/rowstate.sh" --state-dir "$st" get R11 check_fails
+  expect "새 시작은 지난 session을 잇지 않는다" 1 "" "$here/rowstate.sh" --state-dir "$st" get R11 session
+  git -C "$d" worktree remove --force "$sandbox/dp-R11" 2>/dev/null; git -C "$d" branch -D srd-R11 >/dev/null 2>&1
+  "$here/rowstate.sh" --state-dir "$st" set R11 status=취소
+  # 만든 뒤 행 상태에 적기 전에 실패하면 만든 worktree·브랜치를 지운다(2차 리뷰 M-D): 상태 파일이 깨져 begin이 실패하는 경우
+  printf '%s\n' '- [ ] R12 만든 뒤 실패 — 의존: 없음 — 등급: 중' >> "$d/docs/plans/plan_a.md"
+  git -C "$d" -c user.name=t -c user.email=t@t commit -qam "R12"
+  printf '[]\n' > "$st/R12.json"
+  expect "만든 뒤 상태 쓰기 실패 → exit 2, 만든 것을 지웠다고 말한다" 2 "만든 worktree" dp R12 --start "$sandbox/dp-R12" --quota-json "$(quota claude)"
+  if [ ! -e "$sandbox/dp-R12" ] && ! git -C "$d" rev-parse -q --verify refs/heads/srd-R12 >/dev/null; then echo "ok   만든 뒤 실패해도 worktree·브랜치가 남지 않는다"
+  else echo "FAIL 만든 뒤 실패에 worktree·브랜치가 남았다"; fails=$((fails+1)); fi
+  rm -f "$st/R12.json"
 }
 
 t_claude-hook() {
@@ -843,10 +1042,12 @@ t_claude-hook() {
   # hk <tool> <agent_id|-> <명령 또는 프롬프트>: PreToolUse JSON을 stdin으로 넣고 hook의 stdout과 exit를 "exit=N <출력>"으로 낸다
   hk() {
     local tool="$1" aid="$2" body="$3" json out rc
-    json=$(jq -n --arg t "$tool" --arg a "$aid" --arg b "$body" --arg cwd "$d" \
+    json=$(jq -n --arg t "$tool" --arg a "$aid" --arg b "$body" --arg cwd "${HKCWD:-$d}" \
       '{tool_name:$t, cwd:$cwd} + (if $a == "-" then {} else {agent_id:$a} end)
        + (if $t == "Bash" then {tool_input:{command:$b}} elif $t == "REPL" then {tool_input:{code:$b}} else {tool_input:{prompt:$b}} end)')
-    out=$(printf '%s' "$json" | "$h" 2>&1); rc=$?
+    # 끝없는 판정(리뷰 H-A)은 5초 alarm으로 실패가 된다(hook 자체 한도 8초보다 짧다)
+    #   hook을 새 프로세스 그룹에서 돌리고 시간이 넘으면 그룹째 죽인다(남은 자식이 출력 파이프를 쥐고 시험을 멈추지 않게)
+    out=$(printf '%s' "$json" | perl -e 'my $t = shift; my $p = fork; if (!$p) { setpgrp(0, 0); exec @ARGV } $SIG{ALRM} = sub { kill "KILL", -$p; exit 142 }; alarm $t; waitpid $p, 0; exit($? >> 8)' 5 "$h" 2>&1); rc=$?
     printf 'exit=%s %s' "$rc" "$out"
   }
   # chk <설명> <기대 조각 또는 빈 값(=출력 없음)> <hk 결과>
@@ -900,17 +1101,133 @@ git push origin x')"
   # fail open
   chk "깨진 JSON은 통과" '' "exit=0 $(printf 'not json{' | "$h" 2>&1)"
   chk "빈 입력은 통과" '' "exit=0 $(printf '' | "$h" 2>&1)"
-  # D4: 표지(.autopilot/active)가 있을 때만, 거부가 아니라 경고
-  chk "표지 없으면 Agent 프롬프트는 통과" '' "$(hk Agent - '그냥 작업해')"
-  mkdir -p "$d/.autopilot" && : > "$d/.autopilot/active"
-  chk "표지 있고 brief 표지 없는 Agent는 경고" 'brief.sh 표지' "$(hk Agent - '그냥 작업해')"
-  case "$(hk Agent - '그냥 작업해')" in *deny*) echo "FAIL D4 경고가 거부를 냈다"; fails=$((fails+1)) ;; *) echo "ok   D4는 경고만(거부 아님)" ;; esac
-  chk "SendMessage도 경고" 'brief.sh 표지' "$(hk SendMessage - '계속해')"
-  chk "brief 표지가 있으면 통과" '' "$(hk Agent - '<!-- brief.sh 행=06-11 계획=x.md -->
-작업')"
-  rm -rf "$d"
-  # 보조임을 고정: 1차 층(git hook·brief.sh 시험)은 이 스크립트를 부르지 않는다
-  if grep -l 'claude-hook' "$here"/*.sh | grep -v -e 'claude-hook.sh' -e 'selftest.sh' | grep -q .; then echo "FAIL 다른 스크립트가 claude-hook.sh에 기댄다(보조 층이어야 한다)"; fails=$((fails+1)); else echo "ok   다른 스크립트는 claude-hook.sh에 기대지 않는다"; fi
+  # D4: Agent·SendMessage를 dispatch.sh의 Claude 발송 대기(pending_sha)와 대조한다(경고만, 거부 아님)
+  local brief_p='<!-- brief.sh 행=R2 계획=x.md -->
+작업' psha
+  psha=$(printf '%s' "$brief_p" | shasum -a 256 | cut -c1-64)
+  chk "발송 대기가 없으면 표지 없는 Agent(리뷰·조사)는 통과" '' "$(hk Agent - '이 diff를 리뷰해')"
+  mkdir -p "$d/.autopilot/rows" && printf '{"row":"R2","status":"진행"}\n' > "$d/.autopilot/rows/R2.json"
+  chk "진행 행이 있어도 발송 대기가 없으면 리뷰어 Agent는 통과" '' "$(hk Agent - '이 diff를 리뷰해')"
+  chk "발송 대기 없이 brief 표지를 보내면 경고(dispatch.sh를 거치지 않음)" 'dispatch.sh 발송 대기가 없는데' "$(hk Agent - "$brief_p")"
+  case "$(hk Agent - "$brief_p")" in *deny*) echo "FAIL D4 경고가 거부를 냈다"; fails=$((fails+1)) ;; *) echo "ok   D4는 경고만(거부 아님)" ;; esac
+  printf '{"row":"R2","status":"진행","pending":"/runs/R2/x-claude","pending_sha":"%s"}\n' "$psha" > "$d/.autopilot/rows/R2.json"
+  chk "발송 대기의 prompt.md 그대로면 통과" '' "$(hk Agent - "$brief_p")"
+  chk "끝 줄바꿈 차이는 같은 프롬프트" '' "$(hk Agent - "$brief_p
+")"
+  chk "SendMessage도 대조한다(같으면 통과)" '' "$(hk SendMessage - "$brief_p")"
+  chk "표지는 있지만 prompt.md와 다르면 경고" 'dispatch.sh가 만든 프롬프트와 다르다' "$(hk Agent - "$brief_p 덧붙임")"
+  chk "다름 경고는 보낼 파일을 가리킨다" 'R2 /runs/R2/x-claude/prompt.md' "$(hk Agent - "$brief_p 덧붙임")"
+  chk "발송 대기 중 표지 없는 Agent는 경고(리뷰면 무시)" 'Claude 실행자 발송 대기 중이다' "$(hk Agent - '그냥 작업해')"
+  rm -rf "$d/.autopilot"
+  chk "행 상태 파일이 없으면 다시 통과" '' "$(hk Agent - '그냥 작업해')"
+  # 서브에이전트의 전체 검사(설정 검사·전체 검사, make 타깃 레시피의 스크립트)는 거부, 메인과 다른 명령은 통과
+  cat > "$d/CLAUDE.md" <<'MD'
+## autopilot
+- `계획 파일`: `docs/plans/plan_*.md`
+- `검사`: `make verify`
+- `전체 검사`: `make verify-full`
+- `브랜치`: `srd-{행}`
+- `보호 원칙`: `규칙`
+- `시간 한도`: `60`
+MD
+  printf 'verify:\n\t@scripts/verify.sh\nverify-full:\n\t@scripts/verify.sh full\nlint:\n\tgo vet ./...\n' > "$d/Makefile"
+  chk "서브에이전트의 make verify 거부" '전체 검사(make verify)를 돌리지 않는다' "$(hk Bash sub1 'make verify')"
+  chk "거부 메시지가 할 일을 말한다" '바꾼 패키지의 시험' "$(hk Bash sub1 'make verify')"
+  mkdir -p "$d/server/scripts" "$d/scripts" && : > "$d/scripts/verify.sh" && : > "$d/server/scripts/verify.sh"
+  chk "서브에이전트의 make verify-full 거부" '전체 검사(make verify-full)' "$(hk Bash sub1 'cd server && make verify-full')"
+  chk "레시피 스크립트 직접 호출 거부" '전체 검사(scripts/verify.sh)' "$(hk Bash sub1 './scripts/verify.sh full')"
+  chk "bash로 부른 레시피 스크립트도 거부" '전체 검사(scripts/verify.sh)' "$(hk Bash sub1 'bash scripts/verify.sh')"
+  chk "절대 경로로 부른 레시피 스크립트도 거부" '전체 검사(scripts/verify.sh)' "$(hk Bash sub1 "$d/scripts/verify.sh")"
+  chk "환경 변수 접두를 건너뛴다" '전체 검사(make verify)' "$(hk Bash sub1 'FOO=1 make verify')"
+  chk "서브에이전트의 다른 make 타깃은 통과" '' "$(hk Bash sub1 'make lint && make verify-scope')"
+  chk "서브에이전트의 패키지 시험은 통과" '' "$(hk Bash sub1 'go test ./internal/x')"
+  chk "문자열 안의 make verify는 통과" '' "$(hk Bash sub1 'echo "make verify"')"
+  chk "메인의 make verify는 통과" '' "$(hk Bash - 'make verify')"
+  # 감싸는 명령·make 옵션·셸 -c·eval·절대 경로·cd도 같은 판정(리뷰 M2)
+  local c
+  for c in 'make -C . verify' "make -C $d verify" 'make -j4 verify' 'make -j 4 verify' 'make VAR=1 verify' 'make --no-print-directory verify' \
+    'make all verify' 'timeout 3600 make verify' 'nice -n 5 make verify' 'env -i make verify' '/usr/bin/make verify' "bash -c 'make verify'" \
+    'sh -c "make verify"' 'bash -xc "make verify"' 'bash -x scripts/verify.sh' 'eval make verify' 'xargs make verify' 'caffeinate -i make verify' \
+    "cd $d && make verify" '(make verify)' 'make verify 2>&1 | tail' 'nohup ./scripts/verify.sh >/dev/null 2>&1 &'; do
+    chk "우회 꼴도 거부: $c" '전체 검사' "$(hk Bash sub1 "$c")"
+  done
+  chk "cwd가 저장소 밖이어도 cd 대상 저장소로 판정" '전체 검사(make verify)' "$(HKCWD=/ hk Bash sub1 "cd $d && make verify")"
+  chk "cwd가 저장소 밖이면 그냥 make verify는 이 저장소가 아니다" '' "$(HKCWD=/ hk Bash sub1 'make verify')"
+  # 다른 worktree 경로로 불러도 같은 스크립트다
+  git -C "$d" add -A >/dev/null && git -C "$d" -c user.name=t -c user.email=t@t commit -qm hk && git -C "$d" worktree add -q -b hkw "$d-wt"
+  chk "다른 worktree의 레시피 스크립트도 거부" '전체 검사(scripts/verify.sh)' "$(hk Bash sub1 "$d-wt/scripts/verify.sh")"
+  chk "make -C <다른 worktree> verify 거부" '전체 검사(make verify)' "$(hk Bash sub1 "make -C $d-wt verify")"
+  # 꼬리 일치는 없다: 다른 디렉터리의 같은 이름 스크립트는 통과(리뷰 M3)
+  chk "server/scripts/verify.sh(다른 스크립트)는 통과" '' "$(hk Bash sub1 'server/scripts/verify.sh')"
+  chk "cd server 뒤 ./scripts/verify.sh(다른 스크립트)는 통과" '' "$(hk Bash sub1 'cd server && ./scripts/verify.sh')"
+  # 설정은 본 worktree에서 읽는다: 행 worktree가 자기 CLAUDE.md의 검사를 바꿔도 거부는 그대로(리뷰 L4)
+  sed -i.bak -e 's/make verify`/make nothing`/' "$d-wt/CLAUDE.md" && rm -f "$d-wt/CLAUDE.md.bak"
+  chk "행 worktree의 설정 변조는 거부를 풀지 못한다" '전체 검사(make verify)' "$(HKCWD="$d-wt" hk Bash sub1 'make verify')"
+  # 그 행의 실행자에게만 행의 인수 명령을 허용한다(리뷰 M3, 2차 M-C): agent_id = 행 상태 session, 같은 디렉터리·같은 낱말
+  mkdir -p "$d/docs/plans" "$d/.autopilot/rows"
+  printf '%s\n' '## 행' '- [ ] R7 실행자 거부 — 인수: cd server && go test ./x && cd .. && { AUTOPILOT_EXECUTOR=x ./scripts/verify.sh >/dev/null 2>&1; test $? = 2; } — 의존: 없음' > "$d/docs/plans/plan_x.md"
+  chk "진행 행이 없으면 인수 토막도 거부" '전체 검사(scripts/verify.sh)' "$(hk Bash sub1 'AUTOPILOT_EXECUTOR=x ./scripts/verify.sh; echo $?')"
+  printf '{"row":"R7","status":"진행","worktree":"%s"}\n' "$d" > "$d/.autopilot/rows/R7.json"
+  chk "session이 없는 진행 행의 인수는 허용하지 않는다" '전체 검사(scripts/verify.sh)' "$(hk Bash sub1 'AUTOPILOT_EXECUTOR=x ./scripts/verify.sh; echo $?')"
+  printf '{"row":"R7","status":"진행","worktree":"%s","session":"sub1"}\n' "$d" > "$d/.autopilot/rows/R7.json"
+  chk "그 행 실행자(agent_id = session)의 인수 명령 그대로는 통과" '' "$(hk Bash sub1 'cd server && go test ./x && cd .. && { AUTOPILOT_EXECUTOR=x ./scripts/verify.sh >/dev/null 2>&1; test $? = 2; }')"
+  chk "인수의 토막(재지정 빼고 같음)은 통과" '' "$(hk Bash sub1 'AUTOPILOT_EXECUTOR=x ./scripts/verify.sh; echo $?')"
+  chk "다른 서브에이전트(리뷰어·다른 행 실행자)는 같은 인수도 거부" '전체 검사(scripts/verify.sh)' "$(hk Bash sub2 'AUTOPILOT_EXECUTOR=x ./scripts/verify.sh; echo $?')"
+  chk "인수에 없는 꼴(변수 없이)은 그대로 거부" '전체 검사(scripts/verify.sh)' "$(hk Bash sub1 './scripts/verify.sh')"
+  chk "인수가 허용해도 make verify는 거부" '전체 검사(make verify)' "$(hk Bash sub1 'make verify')"
+  chk "행 worktree가 아닌 곳(다른 worktree)의 같은 낱말은 거부" '전체 검사(scripts/verify.sh)' "$(HKCWD="$d-wt" hk Bash sub1 'AUTOPILOT_EXECUTOR=x ./scripts/verify.sh; echo $?')"
+  chk "server에서 cd ..로 행 worktree에 오면 같은 디렉터리다" '' "$(HKCWD="$d/server" hk Bash sub1 'cd .. && AUTOPILOT_EXECUTOR=x ./scripts/verify.sh')"
+  printf '{"row":"R7","status":"병합 대기","worktree":"%s","session":"sub1"}\n' "$d" > "$d/.autopilot/rows/R7.json"
+  chk "진행이 아닌 행의 인수는 허용하지 않는다" '전체 검사(scripts/verify.sh)' "$(hk Bash sub1 'AUTOPILOT_EXECUTOR=x ./scripts/verify.sh; echo $?')"
+  # 2차 M-B: 예약어·붙은 재지정·source·감싸는 명령의 다른 꼴
+  for c in 'if make verify; then echo ok; fi' 'if ! make verify; then :; fi' '! make verify' 'for i in 1; do make verify; done' \
+    'while true; do make verify; break; done' 'time -p make verify' 'make verify>/tmp/x 2>&1' 'source scripts/verify.sh' '. scripts/verify.sh' \
+    '{ make verify; }' 'env -S "make verify"' 'sudo -u root make verify' 'echo x | xargs -I{} make verify' 'script -q /dev/null make verify' \
+    'stdbuf -o0 make verify' 'xcrun make verify' 'env -u X make verify' 'timeout -s KILL 60 make verify'; do
+    chk "예약어·재지정·감싸는 꼴도 거부: $c" '전체 검사' "$(hk Bash sub1 "$c")"
+  done
+  chk "저장소 밖 cwd의 make --directory <저장소> verify 거부(L-b)" '전체 검사(make verify)' "$(HKCWD=/ hk Bash sub1 "make --directory $d verify")"
+  chk "저장소 밖 cwd의 make -f <저장소>/Makefile verify 거부(L-b)" '전체 검사(make verify)' "$(HKCWD=/ hk Bash sub1 "make -f $d/Makefile verify")"
+  chk "bash -n(문법 검사)은 검사 스크립트를 돌리지 않는다(L-a)" '' "$(hk Bash sub1 'bash -n scripts/verify.sh')"
+  chk "here-doc 본문은 명령이 아니다" '' "$(hk Bash sub1 'cat <<EOF
+make verify
+EOF')"
+  chk "git commit -F- 의 here-doc 본문도 명령이 아니다" '' "$(hk Bash - 'git commit -F- <<EOF
+make verify --no-verify
+EOF')"
+  chk "표준 입력을 읽는 셸의 here-doc 본문은 명령이다(git)" '--no-verify 금지' "$(hk Bash - "bash <<'EOF'
+git commit --no-verify
+EOF")"
+  chk "표준 입력을 읽는 셸의 here-doc 본문은 명령이다(전체 검사)" '전체 검사(make verify)' "$(hk Bash sub1 'sh <<EOF
+make verify
+EOF')"
+  chk "bash -s <<< 글도 명령이다" '전체 검사(make verify)' "$(hk Bash sub1 "bash -s <<<'make verify'")"
+  # 2차 H-A: 값 옵션이 끝에 걸린 꼴과 xargs -I{}는 곧바로 판정이 끝난다(예전 판은 끝없이 돌았다)
+  for c in 'echo a | xargs -I{} echo {}' 'ls | xargs -I {} echo {}' 'find . -name x -print0 | xargs -0 -I {} rm {}' 'make -f' 'make -C' \
+    'env -u' 'sudo -u' 'bash -o' 'bash --rcfile' 'caffeinate -t' 'timeout -s' 'xargs -n' 'git -C' 'make --directory'; do
+    chk "끝나는 판정(통과): $c" '' "$(hk Bash sub1 "$c")"
+  done
+  chk "메인의 xargs -I{} git -C {} status도 끝난다" '' "$(hk Bash - 'ls | xargs -I{} git -C {} status')"
+  chk "xargs로 감싼 git commit --no-verify도 거부" '--no-verify 금지' "$(hk Bash - 'ls | xargs -I{} git -C {} commit --no-verify')"
+  chk "git commit -nm(묶은 -n)도 거부" '--no-verify 금지' "$(hk Bash - 'git commit -nm x')"
+  chk "git commit -mn(메시지 n)은 통과" '' "$(hk Bash - 'git commit -mn')"
+  # 판정이 시간 한도를 넘기면 통과한다(fail open): jq가 멈춘 것처럼 둔다
+  mkdir -p "$sandbox/slowjq" && printf '#!/bin/sh\nsleep 4\n' > "$sandbox/slowjq/jq" && chmod +x "$sandbox/slowjq/jq"
+  local t0 t1 so
+  t0=$(date +%s)
+  so=$(printf '{"tool_name":"Bash","agent_id":"a","tool_input":{"command":"make verify"}}' | PATH="$sandbox/slowjq:$PATH" AP_HOOK_TIMEOUT=1 perl -e 'alarm 5; exec @ARGV' "$h" 2>&1); rc=$?
+  t1=$(date +%s)
+  if [ "$rc" = 0 ] && [ -z "$so" ] && [ $((t1 - t0)) -le 3 ]; then echo "ok   시간 한도를 넘긴 판정은 통과(fail open)"; else echo "FAIL 시간 한도 fail open: rc=$rc 출력='$so' $((t1 - t0))초"; fails=$((fails+1)); fi
+  git -C "$d" worktree remove --force "$d-wt"
+  rm -rf "$d" "$d-wt"
+  # 보조임을 고정: 1차 층(git hook·brief.sh 시험)은 이 스크립트를 부르지 않는다(ap-start.sh는 등록을 확인할 뿐 부르지 않는다)
+  #   어떤 꼴로 부르든(경로 변수·dirname·직접) 주석 밖에서 claude-hook.sh를 경로(/…claude-hook.sh)로 쓰는 줄은 ap-start.sh의 등록 안내(echo)뿐이어야 한다
+  local leak
+  leak=$(grep -nE '/claude-hook\.sh' "$here"/*.sh | grep -v -e '/claude-hook\.sh:' -e '/selftest\.sh:' | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#' |
+    grep -vE '^[^:]*/ap-start\.sh:[0-9]+:[[:space:]]*echo ' || true)
+  if [ -n "$leak" ]; then echo "FAIL 다른 스크립트가 claude-hook.sh에 기댄다(보조 층이어야 한다): $leak"; fails=$((fails+1)); else echo "ok   다른 스크립트는 claude-hook.sh에 기대지 않는다"; fi
+  printf '%s\n' 'x=$(dirname "$0")/claude-hook.sh' > "$sandbox/leak-probe.sh"
+  if grep -nE '/claude-hook\.sh' "$sandbox/leak-probe.sh" | grep -vE '^[0-9]+:[[:space:]]*#' | grep -q .; then echo "ok   보조 층 검사는 dirname 꼴도 잡는다"; else echo "FAIL 보조 층 검사가 dirname 꼴을 놓친다"; fails=$((fails+1)); fi
 }
 
 # mr_box: merge-row.sh·abort-row.sh 시험용 모래상자. 본 저장소 $1(main), 상태 디렉터리 $2/rows.
@@ -991,9 +1308,9 @@ SH
 # mr_row <본> <상태 디렉터리> <행> [--no-verify|--fail|--full|--full-unit|--with=<파일>|--tamper]: 본 저장소의 main에서 행 브랜치·worktree(<본>-<행>)를 만들고
 #   변경을 커밋한 뒤 "병합 대기"로 적는다. 기본은 검사(unit 도장) 뒤 hook을 거친 커밋, --no-verify는 도장 없는 커밋, --fail은 FAIL 파일을
 #   넣은 도장 없는 커밋, --full은 full/ 아래 변경에 전체 검사(full 도장), --full-unit은 같은 변경에 unit 도장만, --with는 표지 파일을 더한
-#   보통 커밋, --tamper는 검증 장치를 고친 행(check.sh가 FAIL을 보지 않게 하고 FAIL 파일을 넣은 뒤 그 check.sh로 도장, 행의 intent-diff.sh는 빈 출력)
+#   보통 커밋, --doc은 $r.md 하나(문서만), --test는 tests/$r.txt 하나(시험만), --only=<경로>는 그 파일 하나에 줄을 더한 변경, --tamper는 검증 장치를 고친 행(check.sh가 FAIL을 보지 않게 하고 FAIL 파일을 넣은 뒤 그 check.sh로 도장, 행의 intent-diff.sh는 빈 출력)
 mr_row() {
-  local d="$1" sd="$2" r="$3" how="${4:-}" w="$1-$3" base
+  local d="$1" sd="$2" r="$3" how="${4:-}" w="$1-$3" base p
   base=$(git -C "$d" rev-parse main)
   git -C "$d" worktree add -q -b "srd-$r" "$w" main || return 1
   echo "row $r" > "$w/$r.txt"
@@ -1001,6 +1318,10 @@ mr_row() {
     --fail) echo x > "$w/FAIL"; git -C "$w" add -A && git -C "$w" commit -q --no-verify -m "$r 실패 트리" ;;
     --no-verify) git -C "$w" add -A && git -C "$w" commit -q --no-verify -m "$r 도장 없음" ;;
     --with=*) echo x > "$w/${how#--with=}" && (cd "$w" && ./check.sh >/dev/null) && git -C "$w" add -A && git -C "$w" commit -q -m "$r with" ;;
+    --doc) mv "$w/$r.txt" "$w/$r.md" && (cd "$w" && ./check.sh >/dev/null) && git -C "$w" add -A && git -C "$w" commit -q -m "$r 문서만" ;;
+    --test) mkdir -p "$w/tests" && mv "$w/$r.txt" "$w/tests/$r.txt" && (cd "$w" && ./check.sh >/dev/null) && git -C "$w" add -A && git -C "$w" commit -q -m "$r 시험만" ;;
+    --only=*) p="${how#--only=}"; rm -f "$w/$r.txt" && mkdir -p "$w/$(dirname "$p")" && echo "<!-- row $r -->" >> "$w/$p" &&
+      (cd "$w" && ./check.sh >/dev/null) && git -C "$w" add -A && git -C "$w" commit -q -m "$r 한 파일" ;;
     --tamper) sed '/FAIL/d' "$w/check.sh" > "$w/check.new" && mv "$w/check.new" "$w/check.sh" && chmod +x "$w/check.sh" &&
       printf '#!/bin/bash\nexit 0\n' > "$w/intent-diff.sh" && echo x > "$w/FAIL" &&
       (cd "$w" && ./check.sh >/dev/null) && git -C "$w" add -A && git -C "$w" commit -q -m "$r 검증 장치 변경" ;;
@@ -1008,8 +1329,9 @@ mr_row() {
       (cd "$w" && ./check.sh "$([ "$how" = --full ] && echo full || echo unit)" >/dev/null) && git -C "$w" add -A && git -C "$w" commit -q -m "$r full" ;;
     *) (cd "$w" && ./check.sh >/dev/null) && git -C "$w" add -A && git -C "$w" commit -q -m "$r" ;;
   esac || return 1
+  # 리뷰 2패스(코드 기본 요구)와 red(인수가 먼저 실패함을 보인 커밋: 시험에서는 행 브랜치 끝)를 마친 행으로 적는다
   "$here/rowstate.sh" --state-dir "$sd" set "$r" status="병합 대기" branch="srd-$r" worktree="$(cd "$w" && pwd -P)" base="$base" \
-    executor=claude started_at=2026-12-08T00:00:00Z head="$(git -C "$w" rev-parse HEAD)"
+    executor=claude started_at=2026-12-08T00:00:00Z head="$(git -C "$w" rev-parse HEAD)" reviews=2 red="$(git -C "$w" rev-parse HEAD)"
 }
 # mr_main <본> <파일> <내용>: main에 검사·도장을 거친 커밋을 하나 더한다(대상이 움직인다)
 mr_main() { echo "$3" > "$1/$2" && (cd "$1" && ./check.sh >/dev/null) && git -C "$1" add -A && git -C "$1" commit -q -m "main: $2"; }
@@ -1060,6 +1382,111 @@ t_merge() {
   # full 경로를 바꿨는데 unit 도장뿐인 끝: 대상이 그대로여도 거부
   mr_row "$d" "$sd" R11 --full-unit || { echo "FAIL R11 준비"; fails=$((fails+1)); return; }
   expect "full 경로 변경에 unit 도장뿐인 끝 → 거부" 2 "도장 부족" "$mr" --root "$d" --state-dir "$sd" R11
+
+  # 리뷰 강도(기본 코드=2 시험=1 문서=0): 바뀐 파일 가운데 가장 높은 요구만큼 행 상태 reviews가 있어야 병합한다
+  mr_row "$d" "$sd" RV1 --with=RV1.go || { echo "FAIL RV1 준비"; fails=$((fails+1)); return; }
+  $rsh set RV1 reviews=1; before=$(git -C "$d" rev-parse main)
+  expect "코드 행에 리뷰 1패스 → 거부" 2 "리뷰 2 패스가 필요한데 1 패스다" "$mr" --root "$d" --state-dir "$sd" RV1
+  expect "리뷰 거부는 고칠 명령을 말한다" 2 "rowstate.sh set RV1 reviews=2" "$mr" --root "$d" --state-dir "$sd" RV1
+  expect "리뷰 거부 뒤 대상 그대로" 0 "$before" git -C "$d" rev-parse main
+  $rsh set RV1 reviews=2
+  expect "리뷰 2패스면 병합" 0 "완료" sh -c '"$1" --root "$2" --state-dir "$3" RV1 >/dev/null && $4 get RV1 status' _ "$mr" "$d" "$sd" "$rsh"
+  mr_row "$d" "$sd" RV2 --doc || { echo "FAIL RV2 준비"; fails=$((fails+1)); return; }
+  $rsh unset RV2 reviews
+  expect "문서만 바꾼 행은 리뷰 없이 병합(문서=0)" 0 "완료" sh -c '"$1" --root "$2" --state-dir "$3" RV2 >/dev/null && $4 get RV2 status' _ "$mr" "$d" "$sd" "$rsh"
+  mr_row "$d" "$sd" RV3 --test || { echo "FAIL RV3 준비"; fails=$((fails+1)); return; }
+  $rsh unset RV3 reviews
+  expect "시험만 바꾼 행에 리뷰 0패스 → 거부(시험=1)" 2 "리뷰 1 패스가 필요한데 0 패스다" "$mr" --root "$d" --state-dir "$sd" RV3
+  printf '%s\n' '- `리뷰 강도`: `코드=2 시험=0 문서=0`' >> "$d/CLAUDE.md"
+  (cd "$d" && ./check.sh >/dev/null) && git -C "$d" commit -qam "리뷰 강도 설정"
+  expect "설정 리뷰 강도(시험=0)를 따른다" 0 "완료" sh -c '"$1" --root "$2" --state-dir "$3" RV3 >/dev/null && $4 get RV3 status' _ "$mr" "$d" "$sd" "$rsh"
+
+  mr_cfg "$d" -e '/리뷰 강도/d' || { echo "FAIL 리뷰 강도 설정 되돌리기"; fails=$((fails+1)); return; }
+  # red: 상태 기록 설정이 없어도 명령 인수 행은 red가 있어야 병합한다(인수 종류는 대상 계획 파일의 열린 행 줄)
+  mr_row "$d" "$sd" RV4 || { echo "FAIL RV4 준비"; fails=$((fails+1)); return; }
+  $rsh unset RV4 red; before=$(git -C "$d" rev-parse main)
+  expect "red 없고 대상 계획에 행 줄이 없으면 거부" 2 "열린 행 줄로 없다" "$mr" --root "$d" --state-dir "$sd" RV4
+  mkdir -p "$d/docs/plans" && printf '%s\n' '- [ ] RV4 명령 인수 — 인수: ./check.sh — 의존: 없음' '- [ ] RV5 사람 인수 — 인수: 사람: 본다 — 의존: 없음' > "$d/docs/plans/plan_mr.md"
+  (cd "$d" && ./check.sh >/dev/null) && git -C "$d" add -A && git -C "$d" commit -qm "계획" || { echo "FAIL 계획 커밋"; fails=$((fails+1)); return; }
+  before=$(git -C "$d" rev-parse main)
+  expect "상태 기록 없이도 명령 인수 행에 red가 없으면 거부" 2 "red 커밋이 없다" "$mr" --root "$d" --state-dir "$sd" RV4
+  expect "red 거부 뒤 대상 그대로" 0 "$before" git -C "$d" rev-parse main
+  $rsh set RV4 red="$(git -C "$d" rev-parse srd-RV4)"
+  expect "red를 적으면 병합" 0 "완료" sh -c '"$1" --root "$2" --state-dir "$3" RV4 >/dev/null && $4 get RV4 status' _ "$mr" "$d" "$sd" "$rsh"
+  mr_row "$d" "$sd" RV5 || { echo "FAIL RV5 준비"; fails=$((fails+1)); return; }
+  $rsh unset RV5 red
+  expect "사람 인수 행은 red 없이 병합" 0 "완료" sh -c '"$1" --root "$2" --state-dir "$3" RV5 >/dev/null && $4 get RV5 status' _ "$mr" "$d" "$sd" "$rsh"
+  # 인수 칸이 없는 행은 red 요구를 판정하지 못해 거부한다(리뷰 L2)
+  printf '%s\n' '- [ ] RV6 인수 칸 없음 — 의존: 없음' >> "$d/docs/plans/plan_mr.md"
+  (cd "$d" && ./check.sh >/dev/null) && git -C "$d" add -A && git -C "$d" commit -qm "계획 RV6" || { echo "FAIL 계획 커밋"; fails=$((fails+1)); return; }
+  mr_row "$d" "$sd" RV6 || { echo "FAIL RV6 준비"; fails=$((fails+1)); return; }
+  $rsh unset RV6 red
+  expect "인수 칸 없는 행에 red가 없으면 거부" 2 "인수 칸이 없다" "$mr" --root "$d" --state-dir "$sd" RV6
+  $rsh set RV6 red="$(git -C "$d" rev-parse srd-RV6)"
+  expect "red를 적으면 병합" 0 "완료" sh -c '"$1" --root "$2" --state-dir "$3" RV6 >/dev/null && $4 get RV6 status' _ "$mr" "$d" "$sd" "$rsh"
+
+  # 빈 행(행 브랜치에 커밋이 없다, 저장소 밖 작업): 관문을 건너뛰지 않는다(리뷰 H1). 빈 커밋을 얹어 같은 병합 길로 들인다
+  local eb
+  printf '%s\n' '- [ ] RE1 저장소 밖 작업 — 인수: ./check.sh — 의존: 없음' >> "$d/docs/plans/plan_mr.md"
+  (cd "$d" && ./check.sh >/dev/null) && git -C "$d" add -A && git -C "$d" commit -qm "계획 RE1" || { echo "FAIL 계획 커밋"; fails=$((fails+1)); return; }
+  git -C "$d" worktree add -q -b srd-RE1 "$d-RE1" main; eb=$(git -C "$d" rev-parse main)
+  $rsh set RE1 status="병합 대기" branch=srd-RE1 worktree="$(cd "$d-RE1" && pwd -P)" base="$eb" head="$eb" executor=claude started_at=2026-12-08T00:00:00Z reviews=1 red="$eb"
+  expect "빈 행: 리뷰는 가장 높은 요구(코드=2)" 2 "리뷰 2 패스가 필요한데 1 패스다(바뀐 파일 없음" "$mr" --root "$d" --state-dir "$sd" RE1
+  expect "빈 행 거부 뒤 대상 그대로" 0 "$eb" git -C "$d" rev-parse main
+  expect "빈 행 거부 뒤 완료로 적지 않는다" 0 "병합 대기" $rsh get RE1 status
+  expect "빈 행 관문 거부는 빈 커밋을 남기지 않는다(관문이 먼저, 2차 L-e)" 0 "$eb" git -C "$d" rev-parse srd-RE1
+  $rsh set RE1 reviews=2; $rsh unset RE1 red
+  expect "빈 행도 red가 없으면 거부(관문은 diff와 무관)" 2 "red 커밋이 없다" "$mr" --root "$d" --state-dir "$sd" RE1
+  $rsh set RE1 red="$eb"
+  expect "빈 행을 병합 커밋으로 들인다" 0 "완료: RE1" "$mr" --root "$d" --state-dir "$sd" RE1
+  expect "빈 행의 병합 커밋에 Row 트레일러" 0 "RE1" git -C "$d" log -1 --format='%(trailers:key=Row,valueonly)' main
+  expect "빈 행의 병합 커밋 둘째 부모는 빈 커밋" 0 "저장소 변경 없음" git -C "$d" log -1 --format=%s main^2
+
+  # 리뷰 강도 분류(리뷰 M4): 프로젝트 지침·T1 경로·.txt 기준선은 .md여도 코드, test_* 이름은 시험 디렉터리 밖이면 코드
+  local cr_row cr_path
+  mr_cfg "$d" -e '$a\
+- `T1 경로`: `spec/`' || { echo "FAIL T1 경로 설정"; fails=$((fails+1)); return; }
+  for cr_row in "RC1 CLAUDE.md" "RC2 lib/baseline/defidbranch.txt" "RC3 lib/test_mode.dart" "RC4 spec/contract.md" "RC5 .claude/settings.json"; do
+    cr_path="${cr_row#* }"; cr_row="${cr_row%% *}"
+    mr_row "$d" "$sd" "$cr_row" --only="$cr_path" || { echo "FAIL $cr_row 준비"; fails=$((fails+1)); return; }
+    $rsh set "$cr_row" reviews=1
+    expect "$cr_path 만 바꾼 행은 코드(리뷰 2 요구)" 2 "리뷰 2 패스가 필요한데 1 패스다(바뀐 파일 코드 $cr_path" "$mr" --root "$d" --state-dir "$sd" "$cr_row"
+    $rsh set "$cr_row" reviews=2
+    "$mr" --root "$d" --state-dir "$sd" "$cr_row" >/dev/null 2>&1 || { echo "FAIL $cr_row 병합"; fails=$((fails+1)); return; }
+  done
+  mr_row "$d" "$sd" RC6 --only=docs/guide.md || { echo "FAIL RC6 준비"; fails=$((fails+1)); return; }
+  $rsh unset RC6 reviews
+  expect "그 밖의 .md만 바꾼 행은 문서(리뷰 0)" 0 "완료: RC6" "$mr" --root "$d" --state-dir "$sd" RC6
+  mr_cfg "$d" -e '/T1 경로/d'
+
+  # 리뷰는 리뷰한 트리에 묶인다: reviews를 적은 뒤 바뀐 끝은 다시 리뷰해야 한다(2차 리뷰 M-A)
+  mr_row "$d" "$sd" RT1 || { echo "FAIL RT1 준비"; fails=$((fails+1)); return; }
+  echo "리뷰 뒤 변경" > "$d-RT1/after.go" && (cd "$d-RT1" && ./check.sh >/dev/null) && git -C "$d-RT1" add -A && git -C "$d-RT1" commit -qm "리뷰 뒤"
+  $rsh set RT1 head="$(git -C "$d-RT1" rev-parse HEAD)"
+  expect "리뷰한 트리와 끝의 트리가 다르면 거부" 2 "리뷰한 트리" "$mr" --root "$d" --state-dir "$sd" RT1
+  expect "rowstate는 reviewed_tree를 직접 받지 않는다" 2 "직접 쓰지 않는다" $rsh set RT1 reviewed_tree="$(git -C "$d-RT1" rev-parse HEAD^{tree})"
+  $rsh set RT1 reviews=2
+  expect "지금 끝을 리뷰해 다시 적으면 병합" 0 "완료: RT1" "$mr" --root "$d" --state-dir "$sd" RT1
+  # 이름 바꾸기: 코드 파일을 .md로 옮긴 행은 옛 이름(코드)도 센다(2차 리뷰 L-f)
+  printf 'package x\n\nfunc A() {}\nfunc B() {}\nfunc C() {}\nfunc D() {}\n' > "$d/rn.go"
+  (cd "$d" && ./check.sh >/dev/null) && git -C "$d" add -A && git -C "$d" commit -qm "main: rn.go" || { echo "FAIL rn.go"; fails=$((fails+1)); return; }
+  git -C "$d" worktree add -q -b srd-RN1 "$d-RN1" main && git -C "$d-RN1" mv rn.go rn.md && (cd "$d-RN1" && ./check.sh >/dev/null) && git -C "$d-RN1" commit -qm "RN1 옮김"
+  $rsh set RN1 status="병합 대기" branch=srd-RN1 worktree="$(cd "$d-RN1" && pwd -P)" base="$(git -C "$d" rev-parse main)" head="$(git -C "$d-RN1" rev-parse HEAD)" executor=claude started_at=2026-12-08T00:00:00Z red="$(git -C "$d-RN1" rev-parse HEAD)"
+  expect "코드 파일을 .md로 옮긴 행은 코드(리뷰 2 요구)" 2 "바뀐 파일 코드 rn.go" "$mr" --root "$d" --state-dir "$sd" RN1
+  $rsh set RN1 reviews=2
+  "$mr" --root "$d" --state-dir "$sd" RN1 >/dev/null 2>&1 || { echo "FAIL RN1 병합"; fails=$((fails+1)); return; }
+
+  # 검사·병합 잠금: merge-row도 row-check와 같은 잠금을 잡는다(리뷰 L9)
+  local lh lo mp2
+  mr_row "$d" "$sd" RL1 || { echo "FAIL RL1 준비"; fails=$((fails+1)); return; }
+  lo="$sandbox/mr-lock.out"
+  bash -c '. "$1/aplock.sh"; lock_take "$2" 0 "시험 검사" || exit 9; echo held; exec sleep 30' _ "$here" "$sandbox/mrst/check.lock" > "$lo.h" 2>&1 & lh=$!
+  for i in 1 2 3 4 5 6 7 8 9 10; do grep -qx held "$lo.h" && break; sleep 0.3; done
+  "$mr" --root "$d" --state-dir "$sd" RL1 > "$lo" 2>&1 & mp2=$!
+  sleep 2
+  if kill -0 "$mp2" 2>/dev/null && grep -qF "다른 시험 검사" "$lo"; then echo "ok   merge-row는 검사 잠금을 기다린다"; else echo "FAIL merge-row가 잠금을 기다리지 않았다: $(cat "$lo")"; fails=$((fails+1)); fi
+  kill -TERM "$lh" 2>/dev/null; wait "$lh" 2>/dev/null
+  wait "$mp2"; [ $? -eq 0 ] && echo "ok   잠금이 풀리면 merge-row가 이어 간다" || { echo "FAIL 잠금이 풀린 뒤 merge-row 실패: $(cat "$lo")"; fails=$((fails+1)); }
 
   # 도장 없는 끝(--no-verify): 대상을 건드리지 않고 거부
   mr_row "$d" "$sd" R3 --no-verify || { echo "FAIL R3 준비"; fails=$((fails+1)); return; }
@@ -1128,7 +1555,7 @@ t_merge() {
   # 승인(--t1-approved)이면 진행한다: hooks/ 아래만 더한 행
   mr_row "$d" "$sd" R13 "--with=hooks-note" || { echo "FAIL R13 준비"; fails=$((fails+1)); return; }
   mkdir -p "$d-R13/hooks" && echo note > "$d-R13/hooks/note" && (cd "$d-R13" && ./check.sh >/dev/null) && git -C "$d-R13" add -A && git -C "$d-R13" commit -q -m "hook 메모"
-  $rsh set R13 head="$(git -C "$d-R13" rev-parse HEAD)"
+  $rsh set R13 head="$(git -C "$d-R13" rev-parse HEAD)" reviews=2
   expect "hook 경로를 바꾼 행 → T1 exit 10" 10 "verifier: hooks/note" "$mr" --root "$d" --state-dir "$sd" R13
   expect "--t1-approved면 진행" 0 "--t1-approved: 위 의도 diff를" "$mr" --root "$d" --state-dir "$sd" --t1-approved R13
   expect "승인한 행은 완료" 0 "완료" $rsh get R13 status
@@ -1192,10 +1619,12 @@ t_merge() {
   expect "행 worktree가 다른 브랜치 → 거부" 2 "행 브랜치 srd-R20 에 서 있지 않다" "$mr" --root "$d" --state-dir "$sd" R20
   git -C "$d-R20" checkout -q srd-R20
 
-  # hook 없는 fast-forward로 대상에 이미 들어간 도장 없는 끝: 완료로 정리하되 경고한다
+  # hook 없는 fast-forward로 대상에 이미 들어간 끝: merge-row 병합 커밋(Row:)이 없으면 관문을 거치지 않은 병합이라 거부한다(리뷰 H1)
   mr_row "$d" "$sd" R21 --no-verify || { echo "FAIL R21 준비"; fails=$((fails+1)); return; }
   git -C "$d" merge -q --ff-only srd-R21
-  expect "이미 들어간 도장 없는 끝 → 경고하고 완료" 0 "경고: 이미 main 에 들어간 끝" "$mr" --root "$d" --state-dir "$sd" R21
+  expect "merge-row 병합 없이 들어간 끝 → 거부" 2 "병합 커밋(Row: R21) 없이 이미 main 에 들어 있다" "$mr" --root "$d" --state-dir "$sd" R21
+  expect "거부한 행은 완료로 적지 않는다" 0 "병합 대기" $rsh get R21 status
+  $rsh set R21 status=취소; git -C "$d" worktree remove --force "$d-R21"; git -C "$d" branch -q -D srd-R21
 
   # 선택 설정: 줄이 없으면 건너뛴다고 말하고, 줄이 있는데 틀리면 exit 2
   mr_cfg "$d" -e '/^- `도장 확인`/d'
@@ -1303,6 +1732,7 @@ SH
   {
     echo "## 행"
     for r in R1 R2 R3 R4 R5 R6 R7 R8 R9 R10 R11 R12 R13 R14 R15 R16 R17 R18 R19 R20 R21 R22; do echo "- [ ] $r 목표 $r — 인수: true — 의존: 없음"; done
+    echo "- [ ] R23 사람이 보는 행 — 인수: 사람: 사용자가 본다 — 의존: 없음"
   } > "$d/docs/plans/plan_x.md"
   sed -i.bak -e 's/^- \[ \] R1 목표 R1 .*/&\
   - 왜: 시험\
@@ -1345,8 +1775,17 @@ t_merge-record() {
   # 대상이 움직인 행도 반영 뒤 같은 병합 커밋에 기록한다(반영 검사 도장 = 기록한 병합 트리 도장)
   mr_row "$d" "$sd" R2 || { echo "FAIL R2 준비"; fails=$((fails+1)); return; }
   mr_main "$d" m2.txt "main 변경"
-  expect "대상이 움직인 행도 기록과 함께 병합(red가 없으면 경고)" 0 "행 상태에 red가 없다" "$mr" --root "$d" --state-dir "$sd" R2
+  $rsh unset R2 red; before=$(git -C "$d" rev-parse main); rm -f "$d/.git/check-runs"
+  expect "명령 인수 행에 red가 없으면 병합하지 않는다(exit 2)" 2 "red 커밋이 없다" "$mr" --root "$d" --state-dir "$sd" R2
+  expect "red 거부는 반영 검사 전에(검사를 돌리지 않았다)" 0 "0" runs_of "$d/.git/check-runs"
+  expect "red 거부 뒤 대상 그대로" 0 "$before" git -C "$d" rev-parse main
+  $rsh set R2 red="$(git -C "$d" rev-parse srd-R2)"
+  expect "red를 적으면 대상이 움직인 행도 기록과 함께 병합" 0 "따로 기록 커밋을 하지 않는다" "$mr" --root "$d" --state-dir "$sd" R2
   if plan_has "$d" R2; then echo "FAIL R2 줄이 남았다"; fails=$((fails+1)); else echo "ok   R2 줄이 지워졌다"; fi
+  # 사람 인수 행은 red 없이 병합한다
+  mr_row "$d" "$sd" R23 || { echo "FAIL R23 준비"; fails=$((fails+1)); return; }
+  $rsh unset R23 red
+  expect "사람 인수 행은 red 없이 병합" 0 "따로 기록 커밋을 하지 않는다" "$mr" --root "$d" --state-dir "$sd" R23
   expect "red가 없으면 Accept-Red 트레일러도 없다" 0 "" sh -c "test -z \"\$(git -C '$d' log -1 --format='%(trailers:key=Accept-Red,valueonly)' main)\""
 
   # 기록 실패: 대상·계획 파일·본 worktree 그대로, 행은 병합 대기
@@ -1381,7 +1820,7 @@ t_merge-record() {
   $rsh set R8 red="$red"; before=$(git -C "$d" rev-parse main)
   expect "red가 끝의 조상이 아니면 exit 2" 2 "조상이 아니다" "$mr" --root "$d" --state-dir "$sd" R8
   expect "red 거부 뒤 대상 그대로" 0 "$before" git -C "$d" rev-parse main
-  $rsh unset R8 red
+  $rsh set R8 red="$(git -C "$d" rev-parse srd-R8)"
 
   # ④ 도중 멈춘 지난 실행: 본 worktree에 남은 이 행의 MERGE_HEAD와 stage 안 한 기록을 되돌리고 다시 병합한다
   git -C "$d" merge -q --no-ff --no-commit srd-R8 >/dev/null 2>&1
@@ -1499,7 +1938,7 @@ Row: R20"
   # 설정: <행> 자리가 없는 상태 기록, --no-ff 없는 병합은 exit 2(병합하지 않는다)
   mr_cfg "$d" -e 's/^- `상태 기록`: .*/- `상태 기록`: `.\/record.sh`/'
   before=$(git -C "$d" rev-parse main)
-  expect "<행> 없는 상태 기록 → exit 2" 2 "키 상태 기록: SETUP.md 형식" "$mr" --root "$d" --state-dir "$sd" R10
+  expect "<행> 없는 상태 기록 → exit 2" 2 "키 상태 기록: 설정 형식" "$mr" --root "$d" --state-dir "$sd" R10
   mr_cfg "$d" -e 's/^- `상태 기록`: .*/- `상태 기록`: `.\/record.sh <행> <트레일러> <끝>`/' -e 's/^- `병합`: .*/- `병합`: `--ff`/'
   before=$(git -C "$d" rev-parse main)
   expect "--no-ff 없는 병합에 상태 기록 → exit 2" 2 "--no-ff가 있어야 한다" "$mr" --root "$d" --state-dir "$sd" R10
@@ -1508,7 +1947,7 @@ Row: R20"
   # 상태 기록이 없는 프로젝트: 지금처럼 행 상태만 완료, 계획 파일은 메인이 쓴다(병합 커밋에 Row 트레일러는 있다)
   mr_cfg "$d" -e '/^- `상태 기록`/d' -e 's/^- `병합`: .*/- `병합`: `--no-ff`/'
   rm -f "$calls"
-  expect "상태 기록 없이 병합" 0 "완료로 적는다" "$mr" --root "$d" --state-dir "$sd" R10
+  expect "상태 기록 없이 병합" 0 "줄을 지운다" "$mr" --root "$d" --state-dir "$sd" R10
   expect "상태 기록이 없어도 pre-merge-commit hook을 부른다" 0 "pre-merge-commit" grep -x pre-merge-commit "$calls"
   if plan_has "$d" R10; then echo "ok   상태 기록이 없으면 계획 파일을 건드리지 않는다"; else echo "FAIL 상태 기록 없이 R10 줄이 지워졌다"; fails=$((fails+1)); fi
   if [ "$(git -C "$d" log -1 --format='%(trailers:key=Row,valueonly)' main | head -n 1)" = R10 ]; then echo "ok   상태 기록이 없어도 Row 트레일러"; else echo "FAIL 상태 기록 없는 병합의 Row 트레일러: $(git -C "$d" log -1 --format=%B main)"; fails=$((fails+1)); fi
@@ -1517,6 +1956,84 @@ Row: R20"
 
 # ab_orphan <명령...>: 명령을 고아로 띄워(부모가 곧 끝나 init이 거둔다) pid를 낸다
 ab_orphan() { ( "$@" </dev/null >/dev/null 2>&1 & echo $! ); }
+
+# row-check: 행 worktree에서 설정 검사를 잠금 안에서 돌리고, 연속 실패를 세어 2회면 차단기(exit 12)
+t_row-check() {
+  local d="$sandbox/rc" st="$sandbox/rcst" sd="$sandbox/rcst/rows" rck="$here/row-check.sh" rsh="$here/rowstate.sh --state-dir $sandbox/rcst/rows" pid out
+  export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+  mr_box "$d" "$st" || { echo "FAIL 모래상자 저장소를 못 만듦"; fails=$((fails+1)); return; }
+  mr_row "$d" "$sd" R1 || { echo "FAIL R1 준비"; fails=$((fails+1)); return; }
+  expect "통과 → exit 0" 0 "검사 통과(./check.sh)" "$rck" --root "$d" --state-dir "$sd" R1
+  expect "통과하면 check_fails=0" 0 "0" $rsh get R1 check_fails
+  expect "검사 기록(ap-run exit 파일)" 0 "통과" sh -c "cat '$st/runs/R1/'*-check-*/exit"
+  echo x > "$d-R1/FAIL"
+  expect "첫 실패 → exit 1과 수정 지시" 1 "연속 1 회" "$rck" --root "$d" --state-dir "$sd" R1
+  expect "둘째 연속 실패 → 차단기 exit 12" 12 "abort-row.sh R1 --park" "$rck" --root "$d" --state-dir "$sd" R1
+  rm -f "$d-R1/FAIL"
+  expect "다시 통과하면 카운트를 지운다" 0 "" sh -c '"$1" --root "$2" --state-dir "$3" R1 >/dev/null && test "$($4 get R1 check_fails)" = 0' _ "$rck" "$d" "$sd" "$rsh"
+  expect "전체 검사(--full)" 0 "검사 통과(./check.sh full)" "$rck" --root "$d" --state-dir "$sd" --full R1
+  # 설정은 본 worktree에서 읽는다(행 브랜치가 검사 명령을 고쳐도 대상 쪽 명령으로 돈다)
+  sed -i.bak -e 's#`./check.sh`#`true`#' "$d-R1/CLAUDE.md" && rm -f "$d-R1/CLAUDE.md.bak"
+  expect "행 worktree의 설정은 무시" 0 "검사 통과(./check.sh)" "$rck" --root "$d" --state-dir "$sd" R1
+  git -C "$d-R1" checkout -q -- CLAUDE.md
+  # 잠금: 다른 검사·병합이 잡고 있으면 끝날 때까지 기다린다(aplock: 쥐개가 쥔 flock)
+  local holder hout
+  hout="$sandbox/rc-holder.out"
+  bash -c '. "$1/aplock.sh"; lock_take "$2" 0 "시험이 잡은 잠금" || exit 9; echo held; exec sleep 30' _ "$here" "$st/check.lock" > "$hout" 2>&1 & holder=$!
+  for i in 1 2 3 4 5 6 7 8 9 10; do grep -qx held "$hout" && break; sleep 0.3; done
+  out="$sandbox/rc-lock.out"
+  "$rck" --root "$d" --state-dir "$sd" R1 > "$out" 2>&1 & pid=$!
+  sleep 2
+  if kill -0 "$pid" 2>/dev/null && grep -qF "다른 시험이 잡은 잠금" "$out"; then echo "ok   잠금이 잡혀 있으면 주인을 알리고 기다린다"; else echo "FAIL 잠금을 기다리지 않았다: $(cat "$out")"; fails=$((fails+1)); fi
+  # 주인이 죽으면(SIGKILL: trap도 못 돈다) 커널이 잠금을 풀고 기다리던 쪽이 이어 간다
+  kill -KILL "$holder" 2>/dev/null; wait "$holder" 2>/dev/null
+  wait "$pid"; [ $? -eq 0 ] && echo "ok   주인이 죽으면 잠금이 풀려 이어 간다" || { echo "FAIL 주인이 죽은 뒤 실패: $(cat "$out")"; fails=$((fails+1)); }
+  # 여러 대기자: 죽은 주인의 잠금 뒤에도 임계 구역은 한 번에 하나(리뷰 H2: 깨기 경합으로 둘이 함께 쥐던 일)
+  local lg="$sandbox/lock-overlap.log" r
+  for r in 1 2 3 4 5; do
+    rm -f "$lg"
+    bash -c '. "$1/aplock.sh"; lock_take "$2" 0 dead || exit 9; exec sleep 30' _ "$here" "$sandbox/ov.lock" >/dev/null 2>&1 & holder=$!
+    sleep 0.3
+    for i in 1 2 3 4 5 6; do
+      bash -c '. "$1/aplock.sh"; lock_take "$2" 0 "w$3" 2>/dev/null || exit 9; echo "in $3" >> "$4"; sleep 0.05; echo "out $3" >> "$4"; lock_release' _ "$here" "$sandbox/ov.lock" "$i" "$lg" &
+    done
+    sleep 0.3; kill -KILL "$holder" 2>/dev/null; wait "$holder" 2>/dev/null
+    wait
+    awk '$1 == "in" { d++; if (d > 1) bad = 1 } $1 == "out" { d-- } END { exit (bad || NR != 12) }' "$lg" || { echo "FAIL 잠금 겹침(라운드 $r): $(tr '\n' ' ' < "$lg")"; fails=$((fails+1)); break; }
+  done
+  [ "$r" = 5 ] && awk '$1 == "in" { d++; if (d > 1) bad = 1 } $1 == "out" { d-- } END { exit (bad || NR != 12) }' "$lg" && echo "ok   대기자 6개 × 5라운드: 임계 구역이 겹치지 않는다"
+  # 그룹 신호(Ctrl-C·도구의 그룹 종료)가 잡은 스크립트의 정리 trap보다 먼저 잠금을 풀지 않는다(2차 리뷰 M-E)
+  local gl="$sandbox/grp.log" ga gb
+  rm -f "$gl"
+  perl -e 'setpgrp(0, 0); exec @ARGV' bash -c '. "$1/aplock.sh"; trap "echo A-term >> $3; sleep 2; echo A-done >> $3; lock_release; exit 0" TERM; lock_take "$2" 0 A || exit 9; echo A-in >> "$3"; while :; do sleep 0.1; done' _ "$here" "$sandbox/grp.lock" "$gl" &
+  ga=$!
+  for i in 1 2 3 4 5 6 7 8 9 10; do grep -qx A-in "$gl" 2>/dev/null && break; sleep 0.2; done
+  bash -c '. "$1/aplock.sh"; lock_take "$2" 0 B 2>/dev/null || exit 9; echo B-in >> "$3"; lock_release' _ "$here" "$sandbox/grp.lock" "$gl" & gb=$!
+  sleep 0.5
+  kill -TERM -- "-$ga" 2>/dev/null
+  wait "$gb" 2>/dev/null; wait "$ga" 2>/dev/null
+  if [ "$(grep -n 'A-done' "$gl" | cut -d: -f1)" ] && [ "$(grep -n 'B-in' "$gl" | cut -d: -f1)" ] && [ "$(grep -n 'A-done' "$gl" | cut -d: -f1)" -lt "$(grep -n 'B-in' "$gl" | cut -d: -f1)" ]; then
+    echo "ok   그룹 TERM에도 대기자는 주인의 정리가 끝난 뒤에 들어간다"
+  else echo "FAIL 그룹 TERM에 잠금이 정리보다 먼저 풀렸다: $(tr '\n' ' ' < "$gl")"; fails=$((fails+1)); fi
+  # 옛 판의 디렉터리 잠금이 남았으면 기다리지 않고 사유를 말한다(2차 리뷰 L-d)
+  mkdir -p "$sandbox/olddir.lock"
+  expect "옛 디렉터리 잠금은 사유와 함께 exit 2" 2 "옛 판의 디렉터리 잠금" bash -c '. "$1/aplock.sh"; lock_take "$2" 1 probe' _ "$here" "$sandbox/olddir.lock"
+  rmdir "$sandbox/olddir.lock"
+  # 설정은 본 worktree에서 읽는다: 행 worktree의 시간 한도 변조는 쓰지 않는다(리뷰 M1)
+  sed -i.bak -e 's/^- `시간 한도`: .*/- `시간 한도`: `abc`/' "$d-R1/CLAUDE.md" && rm -f "$d-R1/CLAUDE.md.bak"
+  expect "행 worktree의 시간 한도는 읽지 않는다" 0 "검사 통과" "$rck" --root "$d" --state-dir "$sd" R1
+  git -C "$d-R1" checkout -q -- CLAUDE.md
+  # 검사를 띄우지 못한 설정 오류는 연속 실패로 세지 않는다
+  $rsh set R1 check_fails=1
+  sed -i.bak -e 's/^- `시간 한도`: .*/- `시간 한도`: `abc`/' "$d/CLAUDE.md" && rm -f "$d/CLAUDE.md.bak"
+  expect "본 worktree 설정 오류 → exit 2(차단기 아님)" 2 "시간 한도" "$rck" --root "$d" --state-dir "$sd" R1
+  expect "설정 오류는 check_fails를 올리지 않는다" 0 "1" $rsh get R1 check_fails
+  git -C "$d" checkout -q -- CLAUDE.md
+  $rsh set R1 check_fails=0
+  expect "상태 파일 없는 행 → exit 2" 2 "상태 파일이 없다" "$rck" --root "$d" --state-dir "$sd" R9
+  git -C "$d-R1" checkout -q -b other
+  expect "worktree가 행 브랜치가 아니면 exit 2" 2 "행 브랜치 srd-R1 에 서 있지 않다" "$rck" --root "$d" --state-dir "$sd" R1
+}
 
 t_abort() {
   local d="$sandbox/ab" sd="$sandbox/abst/rows" ab="$here/abort-row.sh" w="$sandbox/ab-R1" base ref p sp run i fdp c1

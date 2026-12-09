@@ -1,13 +1,17 @@
 #!/bin/bash
 # rowstate.sh: 행 기계 상태 파일(<본 저장소>/.autopilot/rows/<행>.json, gitignore)의 스키마 정본과 읽기·쓰기 도우미.
-# 사람이 읽는 상태는 계획 파일에 있고, 여기에는 pid·세션·worktree 같은 기계 상태만 둔다(결정 D-4).
+# 계획 파일은 행 줄(열린 행·보류 접두·지운 행)만 갖고 상태 글자를 쓰지 않는다. 행의 기계 상태는 여기 하나다(ap-status.sh가 둘을 대조).
 #   rowstate.sh [--root <dir>] [--state-dir <dir>] <명령> ...
 #     dir                         상태 디렉터리 경로(기본: 본 저장소 worktree의 .autopilot/rows)
 #     fields                      스키마 표(필드, 형식, 쓰는 도구, 뜻)
 #     rows                        상태 파일이 있는 행 ID를 줄마다
 #     exists <행>                 있으면 exit 0, 없으면 1
 #     get <행> <필드>             값을 stdout에(없거나 null이면 exit 1)
-#     set <행> <필드=값>...       검증한 뒤 원자적으로 쓴다(없으면 만든다). 형식이 틀리면 exit 2
+#     set <행> <필드=값>...       검증한 뒤 원자적으로 쓴다(없으면 만든다). 형식이 틀리면 exit 2.
+#                                 reviews를 쓰면 기록된 worktree의 지금 트리(커밋 안 한 변경·untracked 포함, ignore 제외)를
+#                                 reviewed_tree로 함께 적는다: 리뷰 패스 수는 그 트리에 묶인다(merge-row.sh가 끝의 트리와 대조)
+#     begin <행> <필드=값>...     새 시도(dispatch.sh의 새 위임·인계·--start): row·folded만 남기고 기록을 주어진 필드로 새로 쓴다.
+#                                 지난 시도의 head·red·reviews·check_fails·session·pending 등이 새 시도로 넘어가지 않는다
 #     unset <행> <필드>...         필드를 지운다(끝난 실행의 pid, 다른 실행자의 옛 session). row·folded는 못 지운다
 #     fold <행> <from> <to>       stdin 줄들을 접힌 커밋 목록으로 .folded 끝에 더한다(changeset.sh)
 #     check <행>                  스키마·상태별 필수 필드를 검사해 문제를 줄마다 낸다. 있으면 exit 10
@@ -25,14 +29,17 @@ spec() {
     worktree path   "dispatch.sh"              "행 worktree 절대 경로" \
     base     sha    "dispatch.sh"              "행을 시작한 기준 커밋" \
     head     sha    "메인(병합 대기로 올릴 때)" "그때 브랜치 끝 커밋" \
-    red      sha    "메인(인수 --expect-red 확인 뒤)" "인수가 실패함을 보인 red 커밋. merge-row.sh가 병합 커밋의 Accept-Red 트레일러로 쓴다" \
+    red      sha    "메인(인수 --expect-red 확인 뒤)" "인수가 실패함을 보인 red 커밋(브랜치 끝의 조상). 명령 인수 행은 없으면 merge-row.sh가 병합하지 않는다(상태 기록 설정과 무관). 병합 커밋의 Accept-Red 트레일러" \
     executor str    "dispatch.sh"              "실행자 이름" \
     pid      int    "dispatch.sh"              "도는 동안의 pid(점유를 잡을 때 dispatch.sh, 띄운 뒤 ap-run.sh. 끝나면 지운다. Claude 서브에이전트는 없음)" \
     pid_start str   "dispatch.sh"              "pid의 시작 시각(LC_ALL=C ps -o lstart=). abort-row.sh가 pid 재사용을 가린다. pid와 함께 쓰고 지운다" \
     session  str    "dispatch.sh"              "실행자 세션 ID(재개용)" \
+    pending  path   "dispatch.sh"              "Claude 차례(exit 20)에 만든 실행 디렉터리: 메인이 그 prompt.md를 보내기를 기다린다. dispatch.sh --sent가 지운다" \
+    pending_sha str "dispatch.sh"              "pending prompt.md의 sha256(끝 줄바꿈 뺌). claude-hook.sh가 Agent·SendMessage 프롬프트와 대조한다" \
     started_at time "dispatch.sh"              "실행 시작 시각(UTC, YYYY-MM-DDTHH:MM:SSZ)" \
-    reviews  int    "메인"                      "끝낸 리뷰 패스 수(차단기)" \
-    check_fails int "메인"                      "연속 검사 실패 횟수(차단기, 통과하면 0)" \
+    reviews  int    "메인(리뷰 패스를 끝낼 때)"  "끝낸 리뷰 패스 수. merge-row.sh가 설정 리뷰 강도의 요구와 대조해 모자라면 병합하지 않는다" \
+    reviewed_tree sha "rowstate(reviews를 쓸 때)" "reviews를 쓴 때 행 worktree의 트리(커밋 안 한 변경 포함). 직접 쓰지 않는다. merge-row.sh가 병합할 끝의 트리와 같아야 reviews를 센다" \
+    check_fails int "row-check.sh"             "연속 검사 실패 횟수(통과하면 0). 2가 되면 row-check.sh가 차단기 exit 12" \
     folded   list   "changeset.sh"             "실행자가 몰래 만든 커밋을 접은 기록(끝에만 더한다)"
 }
 # required <상태>: 그 상태에서 있어야 하는 필드(공백 구분)
@@ -66,7 +73,7 @@ while [ $# -gt 0 ]; do
     *) break ;;
   esac
 done
-[ $# -ge 1 ] || die "사용: rowstate.sh [--root <dir>] [--state-dir <dir>] dir|fields|rows|exists|get|set|unset|fold|check ..."
+[ $# -ge 1 ] || die "사용: rowstate.sh [--root <dir>] [--state-dir <dir>] dir|fields|rows|exists|get|set|begin|unset|fold|check ..."
 cmd="$1"; shift
 
 if [ -z "$state_dir" ] && [ "$cmd" != fields ]; then
@@ -79,6 +86,16 @@ fi
 file_of() {
   case "$1" in ""|*/*|.*) die "행 ID가 올바르지 않다: '$1'" ;; esac
   printf '%s/%s.json' "$state_dir" "$1"
+}
+# worktree_tree <worktree>: 그 worktree의 지금 내용(커밋 안 한 변경·untracked 포함, ignore 제외)의 트리 해시. 인덱스는 건드리지 않는다
+worktree_tree() {
+  local idx src rc
+  idx=$(mktemp "${TMPDIR:-/tmp}/rowstate-idx.XXXXXX") || return 1
+  src=$(git -C "$1" rev-parse --path-format=absolute --git-path index 2>/dev/null) || { rm -f "$idx"; return 1; }
+  if [ -f "$src" ]; then cp "$src" "$idx"; else rm -f "$idx"; fi
+  GIT_INDEX_FILE="$idx" git -C "$1" add -A . >/dev/null 2>&1 && GIT_INDEX_FILE="$idx" git -C "$1" write-tree; rc=$?
+  rm -f "$idx"
+  return "$rc"
 }
 # atomic <파일> <jq 명령...>: 임시 파일에 쓰고 mv
 atomic() {
@@ -102,23 +119,32 @@ case "$cmd" in
     f=$(file_of "$1"); [ -f "$f" ] || exit 1
     v=$(jq -er --arg k "$2" '.[$k] | select(. != null) | if type == "array" then tojson else tostring end' "$f" 2>/dev/null) || exit 1
     printf '%s\n' "$v" ;;
-  set)
-    [ $# -ge 2 ] || die "사용: set <행> <필드=값>..."
+  set|begin)
+    [ $# -ge 2 ] || die "사용: $cmd <행> <필드=값>..."
     row="$1"; shift; f=$(file_of "$row")
-    args=(); expr='.'; n=0
+    if [ -f "$f" ]; then jq -e 'type == "object"' "$f" >/dev/null 2>&1 || die "$f 가 JSON 객체가 아니다"; fi
+    if [ "$cmd" = begin ]; then expr='{row: .row} + (if .folded then {folded: .folded} else {} end)'; else expr='.'; fi
+    args=(); n=0; wt_rec=""; reviewing=0
+    [ ! -f "$f" ] || wt_rec=$(jq -r '.worktree // empty' "$f")
     for kv in "$@"; do
       k="${kv%%=*}"; v="${kv#*=}"
       [ "$k" != "$kv" ] || die "필드=값 형식이 아니다: $kv"
       t=$(ftype "$k") || die "스키마에 없는 필드 $k (rowstate.sh fields)"
       [ "$t" != list ] || die "$k 는 set으로 못 쓴다(fold)"
       [ "$k" != row ] || die "row는 파일 이름이 정한다"
+      [ "$k" != reviewed_tree ] || die "reviewed_tree는 직접 쓰지 않는다: reviews를 쓰면 rowstate가 행 worktree의 트리를 적는다"
       valid_value "$t" "$v" || die "필드 $k 의 값 '$v' 가 형식 $t 에 맞지 않는다"
+      case "$k" in reviews) reviewing=1 ;; worktree) wt_rec="$v" ;; esac
       n=$((n+1))
       if [ "$t" = int ]; then args+=(--argjson "v$n" "$v"); else args+=(--arg "v$n" "$v"); fi
       expr="$expr | .[\"$k\"] = \$v$n"
     done
+    if [ "$reviewing" = 1 ]; then
+      [ -n "$wt_rec" ] && [ -d "$wt_rec" ] || die "reviews를 쓰려면 기록된 worktree가 있어야 한다(리뷰한 트리를 적는다)"
+      tree=$(worktree_tree "$wt_rec") || die "worktree $wt_rec 의 트리를 읽지 못했다"
+      n=$((n+1)); args+=(--arg "v$n" "$tree"); expr="$expr | .reviewed_tree = \$v$n"
+    fi
     if [ -f "$f" ]; then
-      jq -e 'type == "object"' "$f" >/dev/null 2>&1 || die "$f 가 JSON 객체가 아니다"
       atomic "$f" jq "${args[@]}" "$expr" "$f"
     else
       atomic "$f" jq -n --arg row "$row" "${args[@]}" "{row: \$row} | $expr"

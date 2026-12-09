@@ -2,6 +2,12 @@
 # dispatch.sh: 실행자를 부르는 유일한 길(D3·E2). 새 위임·재개·수정·인계가 모두 이 경로로 간다.
 #   dispatch.sh [옵션] <행> [--resume <세션>] [--fix <지시 파일>]
 #   --root <dir>         행 worktree(기본: 지금 git 루트). 설정·브리프 출처를 읽고 실행자가 도는 곳이다
+#   --start <디렉터리>   새 행을 시작한다: 본 worktree가 선 대상 브랜치 끝에서 설정 "브랜치" 이름의 행 브랜치와 이 디렉터리의
+#                        worktree를 만들고 거기서 위임한다(--root는 저장소 안 아무 곳). 브랜치·디렉터리가 이미 있거나 행 상태가
+#                        진행·병합 대기면 거부. 브리프·등급·사전 점검·병렬·실행자 고르기는 본 worktree(같은 트리)에서 먼저 끝내고,
+#                        거부(2·30·31·20 전 모든 판정)가 없을 때만 잠금 안에서 만든 뒤 곧바로 행 상태(branch·worktree·base)를 적는다.
+#                        만든 뒤 행 상태에 적기 전에 거부·오류·신호로 끝나면 만든 worktree·브랜치를 지운다. 행 상태는 지난 기록(보류 뒤
+#                        다시 여는 행 등)을 잇지 않고 새로 쓴다. 그래서 거부되면 아무것도 남지 않고 다시 --start로 부른다. --dry-run이면 만들지 않고 말만 한다
 #   --state-dir <dir>    행 상태 디렉터리(기본: rowstate.sh dir). 실행 기록은 그 옆 runs/<행>/ 에 둔다
 #   --brief <파일>       brief.sh로 만든 뒤 행 맞춤 지시를 덧붙인 브리프. 머리의 출처 sha256이 지금 출처와 다르면 거부한다.
 #                        없으면 brief.sh로 지금 출처에서 새로 만든다
@@ -15,6 +21,9 @@
 #   --sent <실행 디렉터리> [--session <id>]
 #                        Claude 차례(exit 20) 뒤 메인이 실제로 보냈음을 적는다: 그 실행의 브리프를 "지난 발송"(재개 때 새 주의사항
 #                        차이의 기준)으로 삼고, --session이 있으면 세션(agent id)을 적는다. 셸 실행자는 dispatch.sh가 띄운 뒤 스스로 적는다
+# 새 위임(인계 포함)은 행이 시작할 수 있어야 한다(ap-status.sh --can-start: 열린 행, 보류 접두 없음, 의존 칸이 있고 의존한 행이
+#   모두 닫힘). 설정 "병렬"이 끔이면 다른 행이 진행·병합 대기인 동안 새 위임을 미룬다(exit 31). 재개·수정은 이 둘을 보지 않는다.
+# 설정 "사전 점검"이 있으면 실행자를 띄우기 전에(미리보기 제외) 행 worktree(--start면 본 worktree)에서 돌리고 실패하면 거부한다(exit 2).
 # 프롬프트: 브리프 전문. 재개면 앞에 "다시 읽어라" 머리를, 뒤에 지난 발송 뒤 생긴 유효 주의사항을 붙이고, --fix면 그 지시를 붙인다.
 #   보내기 전 brief.sh --check를 통과해야 한다.
 # 실행자 고르기(새 위임): executors.tsv의 줄 순서(우선순위)대로, 잔량 eligible이고 다른 행이 점유하지 않은 첫 실행자.
@@ -28,13 +37,19 @@
 #   merge-row 도장 확인이 잡는다.
 #   GIT_CONFIG_COUNT/KEY/VALUE는 쓰지 않는다: Codex는 이름에 KEY가 든 환경 변수를 지우고, 그러면 git이 모든 명령에서 멈춘다.
 #   dispatch.sh가 TERM·INT·HUP을 받으면 ap-run.sh(와 그 프로세스 그룹)를 멈춘 뒤 끝난다.
+#   실행자 환경에는 AUTOPILOT_EXECUTOR·AUTOPILOT_ROW도 넣는다(프로젝트의 검사 스크립트가 실행자 안에서 도는 것을 거부할 수 있게).
 # 행 상태 파일(rowstate.sh)에 status·branch·worktree·base·executor·started_at, 도는 동안 pid, 끝나면 session을 쓴다.
+#   새 위임(인계·--start 포함)은 새 시도라 rowstate.sh begin으로 쓴다: 지난 시도의 head·red·reviews·check_fails·session·pending은 남지 않는다.
 #   base는 처음 한 번만 정하고 바꾸지 않는다(changeset.sh가 몰래 커밋을 잡는 기준).
 # exit 0  실행자가 exit 0으로 끝남(결과 출력)        1  실행자가 실패(시간 한도 142 포함, 사유 출력)
-#      2  거부·쓰는 법·설정 오류(옛 브리프, 브리프 점검 실패, 이미 실행 중, 행 브랜치 아님, 잠금을 못 잡음 등)
-#      20 Claude 차례: 메인이 Agent 도구(재개면 SendMessage)로 프롬프트 파일을 보내고 dispatch.sh <행> --sent <실행 디렉터리>를 부른다
+#      2  거부·쓰는 법·설정 오류(옛 브리프, 브리프 점검 실패, 이미 실행 중, 행 브랜치 아님, 시작할 수 없는 행, 사전 점검 실패,
+#         잠금을 못 잡음 등)
+#      20 Claude 차례: 메인이 Agent 도구(재개면 SendMessage)로 프롬프트 파일을 보내고 dispatch.sh <행> --sent <실행 디렉터리>를 부른다.
+#         보내기를 기다리는 동안 행 상태에 pending(실행 디렉터리)·pending_sha(프롬프트 sha256, 끝 줄바꿈 뺌)를 적는다: claude-hook.sh가
+#         Agent·SendMessage 프롬프트를 이것과 대조한다. --sent가 지운다
 #      30 잔량 게이트를 통과한 실행자가 없다(대기, recheck_at 출력)
-#      31 통과한 실행자가 모두 다른 행에 점유됨(새 위임), 또는 이어 갈 실행자가 다른 행에 점유됨(재개·수정). 비면 다시 부른다
+#      31 통과한 실행자가 모두 다른 행에 점유됨(새 위임), 이어 갈 실행자가 다른 행에 점유됨(재개·수정), 또는 병렬 끔인데 다른 행이
+#         진행·병합 대기(새 위임). 비면 다시 부른다
 #      128+신호  dispatch.sh가 신호를 받아 실행을 멈춤
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
@@ -42,15 +57,15 @@ skill=$(cd "$here/.." && pwd -P)
 die() { echo "dispatch: $*" >&2; exit 2; }
 command -v jq >/dev/null || die "jq가 필요하다"
 
-root=""; state_dir=""; brief_in=""; fix=""; resume=""; skips=" "; grade=""; quota_json=""; dry=0; row=""; sent=""; sent_sess=""
+root=""; state_dir=""; brief_in=""; fix=""; resume=""; skips=" "; grade=""; quota_json=""; dry=0; row=""; sent=""; sent_sess=""; start_dir=""
 while [ $# -gt 0 ]; do
   case "$1" in
-    --root|--state-dir|--brief|--fix|--resume|--skip|--grade|--quota-json|--sent|--session)
+    --root|--state-dir|--brief|--fix|--resume|--skip|--grade|--quota-json|--sent|--session|--start)
       [ $# -ge 2 ] || die "$1 에 값이 필요하다"
       case "$1" in
         --root) root="$2" ;; --state-dir) state_dir="$2" ;; --brief) brief_in="$2" ;; --fix) fix="$2" ;;
         --resume) resume="$2" ;; --skip) skips="$skips$2 " ;; --grade) grade="$2" ;; --quota-json) quota_json="$2" ;;
-        --sent) sent="$2" ;; --session) sent_sess="$2" ;;
+        --sent) sent="$2" ;; --session) sent_sess="$2" ;; --start) start_dir="$2" ;;
       esac
       shift 2 ;;
     --dry-run) dry=1; shift ;;
@@ -64,6 +79,7 @@ case "$grade" in ""|상|중) ;; *) die "--grade는 상 또는 중" ;; esac
 [ -z "$resume" ] || [ "$skips" = " " ] || die "--resume과 --skip은 함께 줄 수 없다(이어 가기와 실행자 교체)"
 [ -z "$sent_sess" ] || [ -n "$sent" ] || die "--session은 --sent와 함께 준다"
 [ -z "$fix" ] || [ -f "$fix" ] || die "수정 지시 파일 $fix 이 없다"
+[ -z "$start_dir" ] || { [ -z "$resume" ] && [ -z "$fix" ] && [ -z "$sent" ]; } || die "--start는 새 행에만 준다(--resume·--fix·--sent와 함께 줄 수 없다)"
 if [ -z "$root" ]; then
   root=$(git rev-parse --show-toplevel 2>/dev/null) || die "git 저장소 밖이다: --root <dir>"
 fi
@@ -71,6 +87,9 @@ root=$(cd "$root" && pwd -P) || die "$root 로 갈 수 없다"
 rs() { "$here/rowstate.sh" --root "$root" ${state_dir:+--state-dir "$state_dir"} "$@"; }
 cfg() { "$here/ap-config.sh" --root "$root" "$@"; }
 state_dir=$(rs dir) || exit 2
+. "$here/aplock.sh"
+main_wt=$(git -C "$root" worktree list --porcelain | awk '/^worktree /{ print substr($0, 10); exit }')
+[ -n "$main_wt" ] || die "본 worktree를 찾지 못했다"
 runs="$(dirname "$state_dir")/runs/$row"
 tsv="$skill/executors.tsv"
 hooks="$skill/executor-githooks"
@@ -84,6 +103,7 @@ if [ -n "$sent" ]; then
   [ -f "$sent_dir/brief.md" ] || die "$sent_dir/brief.md 가 없다: dispatch.sh가 만든 실행 디렉터리가 아니다"
   cp "$sent_dir/brief.md" "$runs/sent.md" || die "$runs/sent.md 에 쓰지 못했다"
   if [ -n "$sent_sess" ]; then rs set "$row" session="$sent_sess" || exit 2; fi
+  rs unset "$row" pending pending_sha >/dev/null 2>&1 || true
   echo "dispatch: 행 $row 발송 기록: $sent_dir${sent_sess:+, 세션 $sent_sess}"
   exit 0
 fi
@@ -92,10 +112,19 @@ fi
 [ -x "$hooks/pre-commit" ] && [ -x "$hooks/reference-transaction" ] || die "$hooks 의 hook이 없다"
 case "$hooks" in *"'"*) die "hook 경로에 작은따옴표가 있으면 GIT_CONFIG_PARAMETERS에 넣을 수 없다: $hooks" ;; esac
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/dispatch.XXXXXX") || die "임시 디렉터리를 만들 수 없다"
-locked=0; claimed=0; apr=""
-# 끝날 때: 잡은 잠금을 풀고, 상태 파일의 pid가 아직 자기 것이면 지운다
+claimed=0; apr=""; created_wt=""; created_branch=""
+# 끝날 때: 잡은 잠금을 풀고, 상태 파일의 pid가 아직 자기 것이면 지운다. --start가 만든 worktree·브랜치를 행 상태에 적기 전에
+#   끝났으면(거부·오류·신호) 그 둘을 지운다(만든 직후라 실행자의 작업이 없다)
 on_exit() {
-  [ "$locked" = 0 ] || rm -rf "$lock"
+  if [ -n "$created_wt" ]; then
+    # 만든 직후라 worktree는 깨끗하고 브랜치는 대상 끝이다: --force·-D 없이 지운다. 안 되면 지우지 않고 알린다
+    if git -C "$main_wt" worktree remove "$created_wt" >/dev/null 2>&1 && git -C "$main_wt" branch -d "$created_branch" >/dev/null 2>&1; then
+      echo "dispatch: 이 실행이 만든 worktree $created_wt 와 브랜치 $created_branch 를 지웠다" >&2
+    else
+      echo "dispatch: 이 실행이 만든 worktree $created_wt·브랜치 $created_branch 를 지우지 못했다: 확인한 뒤 git worktree remove·git branch -d" >&2
+    fi
+  fi
+  lock_release
   if [ "$claimed" = 1 ] && [ "$(rs get "$row" pid 2>/dev/null || true)" = "$$" ]; then rs unset "$row" pid pid_start >/dev/null 2>&1 || true; fi
   rm -rf "$tmp"
 }
@@ -108,19 +137,35 @@ on_signal() {
   exit "$2"
 }
 trap 'on_signal TERM 143' TERM; trap 'on_signal INT 130' INT; trap 'on_signal HUP 129' HUP
-# 전역 잠금: 고르기부터 점유 기록까지. 주인 pid가 죽었으면 깨고, 60초 안에 못 잡으면 거부한다
+# 전역 잠금: 고르기부터 점유 기록까지(aplock.sh). 60초 안에 못 잡으면 거부한다(잠금을 열 수 없으면 aplock이 사유를 낸다)
 take_lock() {
-  local i holder
-  mkdir -p "$(dirname "$lock")" || die "$(dirname "$lock") 를 만들 수 없다"
-  for i in $(seq 1 300); do
-    if mkdir "$lock" 2>/dev/null; then echo "$$" > "$lock/pid"; locked=1; return 0; fi
-    holder=$(cat "$lock/pid" 2>/dev/null || true)
-    if [ -n "$holder" ] && ! kill -0 "$holder" 2>/dev/null; then rm -rf "$lock"; continue; fi
-    sleep 0.2
-  done
-  die "잠금 $lock 을 60초 안에 잡지 못했다(주인 pid $(cat "$lock/pid" 2>/dev/null || echo 없음))"
+  local rc=0
+  lock_take "$lock" 60 "dispatch.sh(행 $row)" || rc=$?
+  case "$rc" in 0) ;; 1) die "잠금 $lock 을 60초 안에 잡지 못했다(주인 $(lock_owner "$lock"))" ;; *) die "잠금 $lock 을 잡을 수 없다(위 사유)" ;; esac
 }
-release_lock() { [ "$locked" = 0 ] || { rm -rf "$lock"; locked=0; }; }
+release_lock() { lock_release; }
+
+# 시작할 수 있는 행인가(새 위임): 계획만 보고 ap-status.sh가 판정한다
+check_can_start() {
+  local why
+  why=$("$here/ap-status.sh" --root "$main_wt" --can-start "$row") || die "$why: 실행 가능한 행은 ap-status.sh --next에서 고른다"
+}
+
+# --start: 대상 브랜치 끝에서 행 브랜치·worktree를 만든다
+if [ -n "$start_dir" ]; then
+  check_can_start
+  case "$(rs get "$row" status 2>/dev/null || true)" in 진행|"병합 대기") die "행 $row 은 이미 $(rs get "$row" status) 다: 기록된 worktree에서 --root로 부른다" ;; esac
+  pattern=$(cfg "브랜치") || exit 2
+  want="${pattern//\{행\}/$row}"
+  target=$(git -C "$main_wt" symbolic-ref --short -q HEAD) || die "본 worktree $main_wt 가 브랜치에 서 있지 않다(대상 브랜치에 둔다)"
+  git -C "$main_wt" rev-parse -q --verify "refs/heads/$want" >/dev/null && die "행 브랜치 $want 이 이미 있다: 그 worktree에서 --root로 부르거나 abort-row.sh로 정리한다"
+  [ ! -e "$start_dir" ] || die "$start_dir 이 이미 있다: 새 디렉터리를 준다"
+  [ -z "$(git -C "$main_wt" status --porcelain --untracked-files=no)" ] || die "본 worktree $main_wt 에 커밋하지 않은 변경이 있다: 브리프·사전 점검을 대상 끝 트리에서 하도록 깨끗하게 둔 뒤 부른다"
+  # 만들기 전 판정(브리프·등급·사전 점검·병렬·실행자)은 대상 끝과 같은 트리인 본 worktree에서 한다. 만드는 것은 8단계(잠금 안)
+  start_target="$target"; start_branch="$want"
+  root=$(cd "$main_wt" && pwd -P)
+  [ "$dry" -eq 0 ] || echo "== --start(미리보기): $target 끝에서 행 브랜치 $want 와 worktree $start_dir 를 만든다"
+fi
 
 # 1. 브리프: --brief는 출처 표지가 지금 출처와 같아야 한다. 없으면 지금 출처에서 만든다.
 stale_sources() { # <브리프>: 바뀐 출처를 줄마다. 표지가 하나도 없으면 1
@@ -173,6 +218,16 @@ elif [ -n "$fix" ] && [ "$skips" = " " ] && [ -n "$st_exec" ] && [ -n "$st_sess"
   mode=resume; executor="$st_exec"; session="$st_sess"
 fi
 handover=0; [ "$mode" = new ] && [ -n "$fix" ] && handover=1
+if [ "$mode" = new ] && [ -z "$start_dir" ]; then check_can_start; fi
+
+# 사전 점검: 실행자를 띄우기 전에 행 worktree(--start면 만들기 전이라 본 worktree)에서(잠금 밖: 느릴 수 있다)
+if [ "$dry" -eq 0 ]; then
+  pre=$(cfg --optional "사전 점검") || exit 2
+  if [ -n "$pre" ] && ! pout=$(cd "$root" && bash -c "$pre" 2>&1); then
+    printf '%s\n' "$pout" | tail -20 >&2
+    die "사전 점검 실패($pre): 위 출력대로 고친 뒤 다시 부른다"
+  fi
+fi
 
 # 4. 실행자 표: 주석이 아닌 줄은 머리 뒤에 탭 7칸, 빈 칸 없음
 tsv_bad=$(grep -v '^#' "$tsv" | awk -F'\t' 'NR > 1 && NF > 0 { if (NF != 7) { print NR ": 칸 " NF "개"; next } for (i = 1; i <= 7; i++) if ($i == "") { print NR ": " i "번째 칸이 비었다"; next } }')
@@ -201,6 +256,18 @@ fi
 if [ "$dry" -eq 0 ]; then take_lock; read_state; fi
 alive "$st_pid" && die "행 $row 은 이미 실행 중이다(pid $st_pid, 실행자 $st_exec). 같은 행을 두 번 띄우지 않는다"
 why=""
+# 병렬 끔: 다른 행이 진행·병합 대기면 새 위임을 미룬다
+if [ "$mode" = new ] && [ "$(cfg --optional "병렬")" = 끔 ]; then
+  for r in $(rs rows); do
+    [ "$r" != "$row" ] || continue
+    s=$(rs get "$r" status 2>/dev/null || true)
+    case "$s" in
+      진행|"병합 대기")
+        if [ "$dry" -eq 1 ]; then why="${why}병렬 끔: 행 $r 이 $s"$'\n'
+        else echo "dispatch: 병렬 끔: 행 $r 이 $s 다. 그 행이 끝나면 다시 부른다(가로채지 않는다)"; exit 31; fi ;;
+    esac
+  done
+fi
 if [ "$mode" = new ]; then
   any_ok=0
   for n in $(tsv_names); do
@@ -294,21 +361,24 @@ $(printf '%s\n' "$tpl" | xargs -n1 printf '%s\n')
 EOF
   [ "${#argv[@]}" -gt 0 ] || die "실행자 $executor 의 명령 틀이 비었다"
 }
-# 실행자 환경(E2): hook 경로, 지킬 저장소, 이 저장소로의 push 차단
-common=$(git -C "$root" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) && common=$(cd "$common" && pwd -P) || die "$root 의 git common dir을 읽을 수 없다"
+# 실행자 환경(E2): hook 경로, 지킬 저장소, 이 저장소로의 push 차단. --start는 worktree를 만든 뒤 다시 부른다(root가 바뀐다)
 blocked="autopilot-executor-no-push::"
 cfg_entry() { case "$1$2" in *"'"*) die "작은따옴표가 든 값은 GIT_CONFIG_PARAMETERS에 넣을 수 없다: $1=$2" ;; esac; printf " '%s=%s'" "$1" "$2"; }
-push_block=""
-for r in $(git -C "$root" remote); do
-  urls=$(git -C "$root" config --get-all "remote.$r.pushurl" || true)
-  if [ -n "$urls" ]; then key=insteadOf; else key=pushInsteadOf; urls=$(git -C "$root" config --get-all "remote.$r.url" || true); fi
-  while IFS= read -r u; do [ -z "$u" ] || push_block="$push_block$(cfg_entry "url.$blocked.$key" "$u")"; done <<EOF
+make_env() {
+  local r urls key u
+  common=$(git -C "$root" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) && common=$(cd "$common" && pwd -P) || die "$root 의 git common dir을 읽을 수 없다"
+  push_block=""
+  for r in $(git -C "$root" remote); do
+    urls=$(git -C "$root" config --get-all "remote.$r.pushurl" || true)
+    if [ -n "$urls" ]; then key=insteadOf; else key=pushInsteadOf; urls=$(git -C "$root" config --get-all "remote.$r.url" || true); fi
+    while IFS= read -r u; do [ -z "$u" ] || push_block="$push_block$(cfg_entry "url.$blocked.$key" "$u")"; done <<EOF
 $urls
 EOF
-done
-main_wt=$(git -C "$root" worktree list --porcelain | awk '/^worktree /{ print substr($0, 10); exit }')
-for u in "$root" "$common" ${main_wt:+"$main_wt"}; do push_block="$push_block$(cfg_entry "url.$blocked.pushInsteadOf" "$u")"; done
-hooks_env="${GIT_CONFIG_PARAMETERS:+$GIT_CONFIG_PARAMETERS }'core.hooksPath=$hooks'$push_block"
+  done
+  for u in "$root" "$common" ${main_wt:+"$main_wt"}; do push_block="$push_block$(cfg_entry "url.$blocked.pushInsteadOf" "$u")"; done
+  hooks_env="${GIT_CONFIG_PARAMETERS:+$GIT_CONFIG_PARAMETERS }'core.hooksPath=$hooks'$push_block"
+}
+make_env
 
 if [ "$dry" -eq 1 ]; then
   echo "== dispatch --dry-run (아무것도 띄우거나 쓰지 않는다)"
@@ -331,7 +401,17 @@ if [ "$dry" -eq 1 ]; then
   exit 0
 fi
 
-# 8. 실제 발송: worktree·브랜치·기준 확인 뒤 점유를 기록하고(잠금 해제) 띄운다
+# 8. 실제 발송: (--start면 여기서 만든다) worktree·브랜치·기준 확인 뒤 점유를 기록하고(잠금 해제) 띄운다
+if [ -n "$start_dir" ]; then
+  git -C "$main_wt" rev-parse -q --verify "refs/heads/$start_branch" >/dev/null && die "행 브랜치 $start_branch 이 그사이 생겼다"
+  git -C "$main_wt" worktree add -q -b "$start_branch" "$start_dir" "$start_target" || die "worktree $start_dir 를 만들지 못했다"
+  # 이 실행이 만든 것: 행 상태를 새로 쓰기(begin) 전에 끝나면 on_exit가 지운다
+  created_wt=$(cd "$start_dir" && pwd -P); created_branch="$start_branch"
+  root="$created_wt"; st_base=""; st_wt=""
+  make_env
+  echo "dispatch: 행 $row 시작: $start_target 끝에서 브랜치 $start_branch, worktree $root"
+fi
+# 새 행(--start)은 지난 기록의 worktree를 잇지 않는다(begin이 새로 쓴다)
 [ -z "$st_wt" ] || [ "$st_wt" = "$root" ] || die "행 $row 의 기록된 worktree는 $st_wt 다: 그 worktree에서 부른다(--root)"
 if [ "$mode" = new ]; then
   pattern=$(cfg "브랜치") || exit 2
@@ -351,11 +431,13 @@ mkdir -p "$out" || die "$out 을 만들 수 없다"
 cp "$prompt" "$out/prompt.md"
 cp "$tmp/brief.md" "$out/brief.md"
 if [ "$mode" = new ]; then
-  rs set "$row" status=진행 branch="$branch" worktree="$root" base="$base" executor="$executor" started_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)" || exit 2
-  rs unset "$row" pid pid_start session || exit 2
+  # 새 시도: 지난 시도의 head·red·reviews·check_fails·session·pending을 넘기지 않는다
+  rs begin "$row" status=진행 branch="$branch" worktree="$root" base="$base" executor="$executor" started_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)" || exit 2
+  created_wt=""; created_branch=""
 fi
 
 if [ "$tpl" = "-" ]; then
+  rs set "$row" pending="$out" pending_sha="$(printf '%s' "$(cat "$out/prompt.md")" | shasum -a 256 | cut -c1-64)" || exit 2
   release_lock
   echo "Claude 차례(모델 $model): 프롬프트 $out/prompt.md"
   if [ "$mode" = resume ]; then
