@@ -221,7 +221,7 @@ if [ -n "$row_grade" ]; then
   [ -z "$grade" ] || [ "$grade" = "$row_grade" ] || die "행 $row 의 등급은 $row_grade 인데 --grade $grade 를 줬다: 행 줄을 고친다"
   grade="$row_grade"
 fi
-[ -n "$grade" ] || die "행 $row 줄(본 worktree $main_wt 의 계획 파일)에 '등급: 상|중'이 없다: 대상 브랜치의 행 줄에 적는다(상: 엔진·룰셋 구조·저장소·여러 패키지·설계 판단, 중: 범위가 분명한 콘텐츠·클라이언트·문서). 급하면 --grade 상|중"
+[ -n "$grade" ] || die "행 $row 줄(본 worktree $main_wt 의 계획 파일)에 '등급: 상|중'이 없다: 대상 브랜치의 행 줄에 적는다(상: 엔진·룰셋 구조·저장소·여러 영역에 걸치는 변경·설계 판단, 중: 범위가 분명한 콘텐츠·클라이언트·문서). 계획 형식 검사가 없는 프로젝트만 --grade 상|중"
 
 # 3. 행 상태와 방식
 alive() { [ -n "$1" ] && kill -0 "$1" 2>/dev/null && ps -o command= -p "$1" 2>/dev/null | grep -qE '(ap-run|dispatch)\.sh'; }
