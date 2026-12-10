@@ -346,6 +346,8 @@ t_brief() {
   expect "고정 절: 일하는 법" 0 "" grep -qxF "## 일하는 법" "$out"
   expect "일하는 법: 의도 검사 실패 때 할 일" 0 "" grep -qF "검사·예외 표시는 고치지 않는다" "$out"
   expect "일하는 법: 보고 항목" 0 "" grep -qF "보고: 바꾼 파일" "$out"
+  expect "일하는 법: 한계·후속은 보고" 0 "" grep -qF "한계·후속은 주석이 아니라 보고에 적는다" "$out"
+  expect "1차 리뷰: comment-sicko 서브에이전트" 0 "" grep -qF '1차 리뷰와 함께 `pstack:comment-sicko` 서브에이전트(subagent_type)에 행 diff를 넘겨 주석을 보게 하고, 받아들인 지적은 --fix로 보낸다' "$here/../SKILL.md"
   expect "전역 CLAUDE.md는 싣지 않음" 1 "" grep -qF "가장 깔끔한 구조가 정답이다." "$out"
   expect "전역 다른 절은 없음" 1 "" grep -qF "무관한 줄" "$out"
   expect "표지 T1-2c(표 행)" 0 "T1-2c. 주사위" brief T1-2c
@@ -874,6 +876,8 @@ t_dispatch() {
   env HOME="$sandbox/home" "$here/brief.sh" --root "$d" R5 > "$sandbox/old-brief.md"
   printf '\n추가 지시: 행 맞춤.\n' >> "$sandbox/old-brief.md"
   expect "출처가 같은 --brief는 받는다(덧붙인 지시 포함)" 0 "추가 지시: 행 맞춤." dp --dry-run R5 --brief "$sandbox/old-brief.md" --quota-json "$(quota agy)"
+  sed -E 's|(<!-- 출처: .*/brief\.sh sha256:)[0-9a-f]{64}|\1aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|' "$sandbox/old-brief.md" > "$sandbox/stale-briefsh.md"
+  expect "brief.sh가 바뀐 뒤 만든 적 없는 브리프 → 거부" 2 "scripts/brief.sh" dp --dry-run R5 --brief "$sandbox/stale-briefsh.md" --quota-json "$(quota agy)"
   printf -- '- [유효] 2026-12-08: "새로 생긴 주의사항"\n' >> "$d/docs/plans/cautions.md"
   expect "출처를 바꾼 뒤 옛 브리프 → 거부" 2 "새 주의사항: brief.sh 다시" dp --dry-run R5 --brief "$sandbox/old-brief.md" --quota-json "$(quota agy)"
   expect "거부에 바뀐 출처 이름" 2 "- docs/plans/cautions.md" dp --dry-run R5 --brief "$sandbox/old-brief.md" --quota-json "$(quota agy)"
