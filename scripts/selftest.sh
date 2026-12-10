@@ -335,7 +335,7 @@ t_brief() {
   expect "고정 절: 일하는 법" 0 "" grep -qxF "## 일하는 법" "$out"
   expect "일하는 법: 의도 검사 실패 때 할 일" 0 "" grep -qF "검사·예외 표시는 고치지 않는다" "$out"
   expect "일하는 법: 보고 항목" 0 "" grep -qF "보고: 바꾼 파일" "$out"
-  expect "전역 코드 형태" 0 "" grep -qF "가장 깔끔한 구조가 정답이다." "$out"
+  expect "전역 CLAUDE.md는 싣지 않음" 1 "" grep -qF "가장 깔끔한 구조가 정답이다." "$out"
   expect "전역 다른 절은 없음" 1 "" grep -qF "무관한 줄" "$out"
   expect "표지 T1-2c(표 행)" 0 "T1-2c. 주사위" brief T1-2c
 }
@@ -368,9 +368,6 @@ t_brief-sources() {
   expect "보호 원칙 제목을 바꾼 사본" 2 "보호 원칙 절 '## 서브에이전트 브리프에 항상 넣을 규칙'이 CLAUDE.md에 없다" brief R5
   expect "--check도 같은 출처 오류" 2 "보호 원칙 절" brief --check "$sandbox/CLAUDE.md"
   brief_box
-  printf '# 전역\n' > "$sandbox/home/.claude/CLAUDE.md"
-  expect "전역 코드 형태 없음" 2 "'## 코드 형태' 절이 없다" brief R5
-  brief_box
   printf 'verify:\n' > "$sandbox/Makefile"
   expect "표의 make 타깃이 Makefile에 없음" 2 '`make lint`: 루트 Makefile에 그 타깃이 없다' brief R5
   brief_box
@@ -389,7 +386,6 @@ t_brief-check() {
   expect "조립한 브리프는 완전" 0 "" brief --check "$out"
   grep -vF "준용 자유" "$out" | grep -vF "가장 깔끔한" | grep -vF "공통 유효 줄" > "$sandbox/old.md"
   expect "누락 목록: 보호 원칙 이름" 2 "- 보호 원칙: 준용 자유" brief --check "$sandbox/old.md"
-  expect "누락 목록: 코드 형태" 2 "- 코드 형태" brief --check "$sandbox/old.md"
   expect "누락 목록: 주의사항 줄 번호" 2 "- 주의사항 docs/plans/cautions.md:7" brief --check "$sandbox/old.md"
   grep -vF "계획 A만의 줄" "$out" > "$sandbox/old.md"
   expect "계획 절 주의사항도 본다" 2 "cautions.md:13" brief --check "$sandbox/old.md"

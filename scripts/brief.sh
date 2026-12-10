@@ -1,9 +1,9 @@
 #!/bin/bash
 # brief.sh: 실행자 브리프를 출처에서 조립하고, 이미 있는 브리프의 완전성을 본다.
 #   brief.sh [--root <dir>] <행>            브리프를 stdout에 낸다. 출처가 없거나 비면 exit 2와 무엇이 없는지
-#   brief.sh [--root <dir>] --check <파일>  보호 원칙의 줄·표 행, 전역 코드 형태, 유효 주의사항, 일하는 법이 모두 들어 있는지 본다.
+#   brief.sh [--root <dir>] --check <파일>  보호 원칙의 줄·표 행, 유효 주의사항, 일하는 법이 모두 들어 있는지 본다.
 #                                           빠지면 exit 2와 누락 목록
-# 출처: 프로젝트 CLAUDE.md의 "보호 원칙" 키가 가리키는 절, 전역 ~/.claude/CLAUDE.md "## 코드 형태",
+# 출처: 프로젝트 CLAUDE.md의 "보호 원칙" 키가 가리키는 절,
 #       "주의사항" 키 파일의 유효 줄 전부(절마다 ### 제목으로), "계획 파일" 키의 행 줄과 그 아래 들여 쓴 하위 줄(왜·인계·결정)과
 #       그 행 ID 제목 절, 행이 가리키는 문서 경로, "실행자 시험"·"기준선 시험" 키(시험 절). 전체 검사("검사"·"전체 검사")는 메인 몫이라 싣지 않는다.
 #       고정 절 "일하는 법"(설계 순서·의도 검사·경계·영역·보고)은 이 파일의 work_rules가 정본이다.
@@ -27,7 +27,6 @@ if [ -z "$root" ]; then
 fi
 root=$(cd "$root" && pwd -P) || exit 2
 md="$root/CLAUDE.md"
-gmd="$HOME/.claude/CLAUDE.md"
 TAB=$(printf '\t')
 
 errs=""
@@ -69,16 +68,6 @@ elif [ -n "$guard_title" ]; then
   elif [ -z "$guard" ]; then
     err "보호 원칙 절 '## $guard_title'이 비었다"
   fi
-fi
-
-# 전역 코드 형태
-code_shape=""
-if [ ! -f "$gmd" ]; then
-  err "$gmd 가 없다(코드 형태 절의 출처)"
-elif ! code_shape=$(section "$gmd" "코드 형태"); then
-  err "$gmd 에 '## 코드 형태' 절이 없다"
-elif [ -z "$code_shape" ]; then
-  err "$gmd 의 '## 코드 형태' 절이 비었다"
 fi
 
 # 주의사항 파일(선택 키)
@@ -155,13 +144,6 @@ if [ "$mode" = "check" ]; then
 "
   done <<EOF
 $(guard_items)
-EOF
-  while IFS= read -r line; do
-    [ -n "$line" ] || continue
-    grep -qF -e "$line" "$arg" || { miss="${miss}코드 형태(전역 CLAUDE.md)
-"; break; }
-  done <<EOF
-$code_shape
 EOF
   while IFS="$TAB" read -r n sec text; do
     [ -n "$text" ] || continue
@@ -256,7 +238,7 @@ base_tests=$(cfg --optional "기준선 시험") || exit 2
 cmd_list() { printf '%s' "$1" | tr ';' '\n' | sed -e 's/^ *//' -e 's/ *$//' -e '/^$/d' -e 's/.*/`&`/' | paste -sd ',' - | sed 's/,/, /g'; }
 
 printf '<!-- brief.sh 행=%s 계획=%s -->\n' "$row" "$plan_file"
-for f in "$md" "$gmd" ${cautions_file:+"$cautions_file"} "$root/$plan_file"; do
+for f in "$md" ${cautions_file:+"$cautions_file"} "$root/$plan_file"; do
   printf '<!-- 출처: %s sha256:%s -->\n' "$(rel "$f")" "$(sha "$f")"
 done
 printf '# 작업 브리프: %s\n\n' "$row"
@@ -276,7 +258,6 @@ fi
 printf -- '- 전체 검사는 돌리지 않는다: 메인이 한 번에 하나씩 돌린다.\n'
 printf '\n## 일하는 법\n'
 work_rules
-printf '\n## 코드 형태 (%s `## 코드 형태`)\n%s\n' "$gmd" "$code_shape"
 if [ -n "$cautions_file" ]; then
   printf '\n## 주의사항 (%s, 표지 유효만)\n' "$(rel "$cautions_file")"
   printf '%s' "$cautions_ok" | awk -F '\t' '$2 != last { printf "\n### %s\n", $2; last = $2 } { print "- " substr($0, length($1) + length($2) + 3) }'
