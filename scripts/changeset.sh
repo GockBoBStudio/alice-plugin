@@ -112,6 +112,7 @@ plan_area() {
     while ((k = index(substr(s, at + 1), "영역: ")) > 0) at += k
     if (at == 0) next
     rest = substr(s, at + length("영역: "))
+    cut = index(rest, " — "); if (cut > 0) rest = substr(rest, 1, cut - 1)
     depth = 0; cur = ""
     for (i = 1; i <= length(rest); i++) {
       c = substr(rest, i, 1)

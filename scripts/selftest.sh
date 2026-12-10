@@ -142,7 +142,7 @@ cs_repo() {
   cs_cfg '- `T1 경로`: `mig/ docs/*.md`'
   cat > "$d/docs/plans/plan_x.md" <<'MD'
 ## 행
-- [ ] R1 첫 행 — 인수: true — 의존: 없음 — 영역: a/**, {b,c}/x.txt
+- [ ] R1 첫 행 — 인수: true — 의존: 없음 — 영역: a/**, {b,c}/x.txt — 등급: 중
 - [ ] 보류-결정(나중에 다시) R2 둘째 — 인수: true — 의존: 없음 — 영역: b/**
 - [ ] R3 영역 없음 — 인수: true — 의존: 없음
 MD
@@ -200,10 +200,10 @@ t_changeset() {
   git -C "$d" worktree add -q "$sandbox/cs-wt" -b cs-wt
   "$rsh" --state-dir "$sandbox/st" set R1 worktree="$sandbox/cs-wt"
   mkdir -p "$sandbox/cs-wt/z"; echo z > "$sandbox/cs-wt/z/new.txt"
-  sed -i.bak -e '/^- \[ \] R1 /s|{b,c}/x.txt$|{b,c}/x.txt, z/**|' "$d/docs/plans/plan_x.md"; rm -f "$d/docs/plans/plan_x.md.bak"
+  sed -i.bak -e '/^- \[ \] R1 /s|{b,c}/x.txt — |{b,c}/x.txt, z/** — |' "$d/docs/plans/plan_x.md"; rm -f "$d/docs/plans/plan_x.md.bak"
   expect "영역은 본 worktree의 계획에서(행 worktree의 옛 행 줄 아님)" 0 '"outside_area": []' "$cs" --root "$sandbox/cs-wt" R1 --state-dir "$sandbox/st"
   expect "다른 곳에서 불러도 기록한 worktree에서 한다" 0 '"z/new.txt"' "$cs" --root "$d" R1 --state-dir "$sandbox/st"
-  sed -i.bak -e '/^- \[ \] R1 /s|, z/\*\*$||' "$d/docs/plans/plan_x.md"; rm -f "$d/docs/plans/plan_x.md.bak"
+  sed -i.bak -e '/^- \[ \] R1 /s|, z/\*\* — | — |' "$d/docs/plans/plan_x.md"; rm -f "$d/docs/plans/plan_x.md.bak"
   git -C "$d" worktree remove --force "$sandbox/cs-wt"; git -C "$d" branch -q -D cs-wt
   "$rsh" --state-dir "$sandbox/st" set R1 worktree="$d"
 
