@@ -9,9 +9,10 @@
 # 하는 일
 #   1. HEAD가 기준에서 움직였으면(실행자가 몰래 커밋) 커밋 목록을 내고 git reset --soft <기준>으로 접는다.
 #      상태 파일이 있으면 .folded에 기록한다. --no-fold면 접지 않고 보고만 한다.
-#      행 상태 파일이 기록한 worktree가 아닌 곳에서는 접지 않고 exit 2.
+#      행 상태 파일이 기록한 worktree가 아닌 곳에서 부르면 그 worktree로 옮겨 가서 한다(기록한 worktree가 없으면 exit 2).
 #   2. 파일 = git diff --name-only <기준>(커밋·워킹 트리) + untracked.
-#   3. 계획 파일의 그 행 "영역:" glob 밖의 파일.
+#   3. 계획 파일의 그 행 "영역:" glob 밖의 파일. 계획 파일·설정은 대상 브랜치에 선 본 worktree에서 읽는다(행 worktree는
+#      갈라진 뒤 메인이 대상에 고친 영역을 모른다).
 #   4. 상태 파일이 있는 다른 행(.status가 "완료"가 아닌 것)의 영역에 든 파일.
 #   5. T1 후보 = 설정 "T1 경로"(또는 --t1-paths) glob에 걸린 파일, 그리고 설정 "의도 diff" 명령
 #      (<기준 커밋>을 기준으로 바꿔 돌림)의 비어 있지 않은 출력. 의도 diff 명령이 실패해도 판단 사유다.
@@ -40,6 +41,8 @@ fi
 cd "$root" || die "$root 로 갈 수 없다"
 root=$(pwd -P)
 g() { git -c core.quotepath=off "$@"; }
+main_wt=$(git worktree list --porcelain | awk '/^worktree /{ print substr($0, 10); exit }')
+main_wt=$(cd "$main_wt" 2>/dev/null && pwd -P) || die "본 worktree를 찾지 못했다"
 
 # rs <명령...>: 행 상태 파일 도우미. 상태 디렉터리 기본값도 거기서 정한다
 rs() { "$here/rowstate.sh" --root "$root" ${state_dir:+--state-dir "$state_dir"} "$@"; }
@@ -95,8 +98,8 @@ gfilter() {
 # plan_area <행>: 계획 파일에서 행의 영역 glob을 줄마다 하나씩. 행이 없으면 exit 3
 plan_area() {
   local glob files
-  glob=$("$here/ap-config.sh" --root "$root" "계획 파일") || return 2
-  files=$(ls $root/$glob 2>/dev/null)
+  glob=$("$here/ap-config.sh" --root "$main_wt" "계획 파일") || return 2
+  files=$(ls $main_wt/$glob 2>/dev/null)
   [ -n "$files" ] || return 3
   awk -v id="$1" '
   /^- \[ \] / {
@@ -132,7 +135,9 @@ base_c=$(git rev-parse --verify -q "$base^{commit}") || die "기준 $base 는 �
 if [ "$have_state" = true ]; then
   rec_wt=$(rs get "$row" worktree) || rec_wt=""
   if [ -n "$rec_wt" ] && [ "$(cd "$rec_wt" 2>/dev/null && pwd -P)" != "$root" ]; then
-    die "행 $row 가 기록한 worktree($rec_wt)가 아니다: 여기서 접지 않는다"
+    cd "$rec_wt" 2>/dev/null || die "행 $row 가 기록한 worktree $rec_wt 로 갈 수 없다"
+    root=$(pwd -P)
+    echo "changeset: 행 $row 가 기록한 worktree $root 에서 한다" >&2
   fi
 fi
 
@@ -178,12 +183,12 @@ if [ -n "$row" ]; then
 fi
 
 # ---- 5. T1 후보
-if [ "$t1_set" -eq 1 ]; then t1_globs="$t1_override"; else t1_globs=$("$here/ap-config.sh" --root "$root" "T1 경로" 2>/dev/null) || t1_globs=""; fi
+if [ "$t1_set" -eq 1 ]; then t1_globs="$t1_override"; else t1_globs=$("$here/ap-config.sh" --root "$main_wt" "T1 경로" 2>/dev/null) || t1_globs=""; fi
 t1=""
 if [ -n "$t1_globs" ]; then
   t1=$(printf '%s\n' "$files" | gfilter match "$(printf '%s\n' "$t1_globs" | tr -s ' ' '\n')")
 fi
-intent_cmd=$("$here/ap-config.sh" --root "$root" "의도 diff" 2>/dev/null) || intent_cmd=""
+intent_cmd=$("$here/ap-config.sh" --root "$main_wt" "의도 diff" 2>/dev/null) || intent_cmd=""
 intent_out=""; intent_rc=0
 if [ -n "$intent_cmd" ]; then
   intent_out=$(cd "$root" && bash -c "${intent_cmd//<기준 커밋>/$base_c}" 2>&1); intent_rc=$?

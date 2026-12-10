@@ -1,7 +1,8 @@
 #!/bin/bash
 # dispatch.sh: 실행자를 부르는 유일한 길(D3·E2). 새 위임·재개·수정·인계가 모두 이 경로로 간다.
 #   dispatch.sh [옵션] <행> [--resume <세션>] [--fix <지시 파일>]
-#   --root <dir>         행 worktree(기본: 지금 git 루트). 설정·브리프 출처를 읽고 실행자가 도는 곳이다
+#   --root <dir>         행 worktree(기본: 지금 git 루트). 실행자가 도는 곳이다. 설정·브리프 출처(CLAUDE.md·주의사항·계획 행과 등급)는
+#                        대상 브랜치에 선 본 worktree에서 읽는다: 행 worktree는 갈라진 뒤 메인이 대상에 고친 행 줄·등급·영역·주의사항을 모른다
 #   --start <디렉터리>   새 행을 시작한다: 본 worktree가 선 대상 브랜치 끝에서 설정 "브랜치" 이름의 행 브랜치와 이 디렉터리의
 #                        worktree를 만들고 거기서 위임한다(--root는 저장소 안 아무 곳). 브랜치·디렉터리가 이미 있거나 행 상태가
 #                        진행·병합 대기면 거부. 브리프·등급·사전 점검·병렬·실행자 고르기는 본 worktree(같은 트리)에서 먼저 끝내고,
@@ -85,7 +86,7 @@ if [ -z "$root" ]; then
 fi
 root=$(cd "$root" && pwd -P) || die "$root 로 갈 수 없다"
 rs() { "$here/rowstate.sh" --root "$root" ${state_dir:+--state-dir "$state_dir"} "$@"; }
-cfg() { "$here/ap-config.sh" --root "$root" "$@"; }
+cfg() { "$here/ap-config.sh" --root "$main_wt" "$@"; }
 state_dir=$(rs dir) || exit 2
 . "$here/aplock.sh"
 main_wt=$(git -C "$root" worktree list --porcelain | awk '/^worktree /{ print substr($0, 10); exit }')
@@ -189,7 +190,7 @@ stale_sources() { # <브리프>: 바뀐 출처를 줄마다. 표지가 하나도
   local h p f cur n=0
   while read -r h p; do
     n=$((n+1))
-    case "$p" in /*) f="$p" ;; *) f="$root/$p" ;; esac
+    case "$p" in /*) f="$p" ;; *) f="$main_wt/$p" ;; esac
     if [ ! -f "$f" ]; then echo "$p(없음)"; continue; fi
     cur=$(shasum -a 256 "$f" | cut -d' ' -f1)
     [ "$cur" = "$h" ] || echo "$p"
@@ -210,7 +211,7 @@ if [ -n "$brief_in" ]; then
   fi
   cp "$brief_in" "$tmp/brief.md"
 else
-  "$here/brief.sh" --root "$root" "$row" > "$tmp/brief.md" || exit 2
+  "$here/brief.sh" --root "$main_wt" "$row" > "$tmp/brief.md" || exit 2
 fi
 
 # 2. 등급: 행 줄의 "등급: 상|중"
@@ -220,7 +221,7 @@ if [ -n "$row_grade" ]; then
   [ -z "$grade" ] || [ "$grade" = "$row_grade" ] || die "행 $row 의 등급은 $row_grade 인데 --grade $grade 를 줬다: 행 줄을 고친다"
   grade="$row_grade"
 fi
-[ -n "$grade" ] || die "행 $row 줄에 '등급: 상|중'이 없다: 계획 행에 적거나 --grade 상|중"
+[ -n "$grade" ] || die "행 $row 줄(본 worktree $main_wt 의 계획 파일)에 '등급: 상|중'이 없다: 대상 브랜치의 행 줄에 적는다(상: 엔진·룰셋 구조·저장소·여러 패키지·설계 판단, 중: 범위가 분명한 콘텐츠·클라이언트·문서). 급하면 --grade 상|중"
 
 # 3. 행 상태와 방식
 alive() { [ -n "$1" ] && kill -0 "$1" 2>/dev/null && ps -o command= -p "$1" 2>/dev/null | grep -qE '(ap-run|dispatch)\.sh'; }
@@ -358,7 +359,7 @@ wt_section() {
     cat "$fix"
   fi
 } > "$prompt"
-"$here/brief.sh" --root "$root" --check "$prompt" || die "프롬프트가 brief.sh --check를 통과하지 못했다(위 누락 목록)"
+"$here/brief.sh" --root "$main_wt" --check "$prompt" || die "프롬프트가 brief.sh --check를 통과하지 못했다(위 누락 목록)"
 
 # 7. 명령과 환경
 secs=$(cfg "시간 한도") || exit 2

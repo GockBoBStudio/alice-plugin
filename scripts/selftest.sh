@@ -196,6 +196,17 @@ t_changeset() {
   "$rsh" --state-dir "$sandbox/st" set R1 worktree="$d"
   rm -f "$d/b/touch.txt"
 
+  # 영역은 본 worktree(대상)의 계획에서 읽고, 다른 곳에서 불러도 기록한 worktree에서 한다
+  git -C "$d" worktree add -q "$sandbox/cs-wt" -b cs-wt
+  "$rsh" --state-dir "$sandbox/st" set R1 worktree="$sandbox/cs-wt"
+  mkdir -p "$sandbox/cs-wt/z"; echo z > "$sandbox/cs-wt/z/new.txt"
+  sed -i.bak -e '/^- \[ \] R1 /s|{b,c}/x.txt$|{b,c}/x.txt, z/**|' "$d/docs/plans/plan_x.md"; rm -f "$d/docs/plans/plan_x.md.bak"
+  expect "영역은 본 worktree의 계획에서(행 worktree의 옛 행 줄 아님)" 0 '"outside_area": []' "$cs" --root "$sandbox/cs-wt" R1 --state-dir "$sandbox/st"
+  expect "다른 곳에서 불러도 기록한 worktree에서 한다" 0 '"z/new.txt"' "$cs" --root "$d" R1 --state-dir "$sandbox/st"
+  sed -i.bak -e '/^- \[ \] R1 /s|, z/\*\*$||' "$d/docs/plans/plan_x.md"; rm -f "$d/docs/plans/plan_x.md.bak"
+  git -C "$d" worktree remove --force "$sandbox/cs-wt"; git -C "$d" branch -q -D cs-wt
+  "$rsh" --state-dir "$sandbox/st" set R1 worktree="$d"
+
   # HEAD 이동: 커밋을 접고 파일에 포함, 상태 파일에 기록
   echo c1 > "$d/a/c1.txt"; cs_commit "몰래 커밋 1"
   echo c2 > "$d/a/c2.txt"; cs_commit "몰래 커밋 2"
@@ -846,6 +857,12 @@ t_dispatch() {
   expect "중 등급은 중 모델" 0 "모델: Gemini 4 Carbon (Medium)" dp --dry-run R5b --grade 중 --quota-json "$(quota agy)"
   expect "등급 없는 행은 거부" 2 "등급: 상|중" dp --dry-run R5b --quota-json "$(quota agy)"
   expect "행 등급과 다른 --grade는 거부" 2 "등급은 상" dp --dry-run R5 --grade 중 --quota-json "$(quota agy)"
+  # 행 worktree가 갈라진 뒤 대상(본 worktree)에 적은 등급을 읽는다
+  git -C "$d" worktree add -q --detach "$sandbox/dp-wt" HEAD
+  sed -i.bak -e '/^- \[ \] R5b /s/$/ — 등급: 중/' "$d/docs/plans/plan_a.md"; rm -f "$d/docs/plans/plan_a.md.bak"
+  expect "등급은 본 worktree의 계획에서" 0 "모델: Gemini 4 Carbon (Medium)" dpr "$sandbox/dp-wt" --dry-run R5b --quota-json "$(quota agy)"
+  sed -i.bak -e '/^- \[ \] R5b /s/ — 등급: 중$//' "$d/docs/plans/plan_a.md"; rm -f "$d/docs/plans/plan_a.md.bak"
+  git -C "$d" worktree remove --force "$sandbox/dp-wt"
   # 새 위임은 시작할 수 있는 행만(ap-status.sh --can-start)
   expect "의존한 행이 열린 행은 거부" 2 "의존한 행 R5 이 아직 열려 있다" dp --dry-run R7 --grade 중 --quota-json "$(quota agy)"
   expect "거부는 --next를 가리킨다" 2 "ap-status.sh --next" dp --dry-run R7 --grade 중 --quota-json "$(quota agy)"
