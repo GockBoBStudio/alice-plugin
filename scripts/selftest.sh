@@ -2143,8 +2143,8 @@ t_row-check() {
   expect "통합 필요 출력 → 전체 검사" 0 "검사 통과(./check.sh full)" "$rck" --root "$d" --state-dir "$sd" R1
   expect "통합 필요 명령에 행의 기준 커밋을 준다" 0 "need-$base_r1" "$rck" --root "$d" --state-dir "$sd" R1
   git -C "$d" checkout -q -- CLAUDE.md
-  printf -- '- \140통합 필요\140: \140true <기준 커밋>\140\n' >> "$d/CLAUDE.md"
-  expect "통합 필요 빈 출력 → 일반 검사" 0 "검사 통과(./check.sh)" "$rck" --root "$d" --state-dir "$sd" R1
+  printf -- '- \140통합 필요\140: \140echo warn >&2; true <기준 커밋>\140\n' >> "$d/CLAUDE.md"
+  expect "통합 필요 빈 출력(stderr 경고는 세지 않음) → 일반 검사" 0 "검사 통과(./check.sh)" "$rck" --root "$d" --state-dir "$sd" R1
   git -C "$d" checkout -q -- CLAUDE.md
   printf -- '- \140통합 필요\140: \140false <기준 커밋>\140\n' >> "$d/CLAUDE.md"
   expect "통합 필요 실패 → 전체 검사" 0 "검사 통과(./check.sh full)" "$rck" --root "$d" --state-dir "$sd" R1

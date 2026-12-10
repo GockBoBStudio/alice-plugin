@@ -44,16 +44,17 @@ if [ "$full" -eq 0 ]; then
   if [ -n "$need_cmd" ]; then
     base=$(rs get "$row" base 2>/dev/null || true)
     [ -n "$base" ] || die "행 $row 에 base 기록이 없어 통합 필요를 물을 수 없다"
-    need_out=$(cd "$wt" && bash -c "${need_cmd//<기준 커밋>/$base}" 2>&1); need_rc=$?
+    need_err=$(mktemp); need_out=$(cd "$wt" && bash -c "${need_cmd//<기준 커밋>/$base}" 2>"$need_err"); need_rc=$?
     if [ "$need_rc" -ne 0 ]; then
       echo "row-check: 통합 필요 명령이 실패했다(exit $need_rc): 전체 검사로 돈다" >&2
-      printf '%s\n' "$need_out" | sed 's/^/    /' >&2
+      sed 's/^/    /' "$need_err" >&2
       key="전체 검사"
     elif [ -n "$need_out" ]; then
       echo "row-check: 통합 시험이 필요한 경로를 바꿨다(통합 필요): 전체 검사로 돈다"
       printf '%s\n' "$need_out" | sed 's/^/    /'
       key="전체 검사"
     fi
+    rm -f "$need_err"
     [ "$key" = "검사" ] || cmd=$("$here/ap-config.sh" --root "$main_wt" "$key") || exit 2
   fi
 fi
