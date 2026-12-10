@@ -119,7 +119,7 @@ t_ap-config() {
   # --table: spec_rows 하나에서 키 표를 낸다(저장소 밖에서도). 모든 키가 한 줄씩 있고 칸 안의 |는 \|
   expect "--table은 저장소 밖에서도 exit 0" 0 "| 키 | 필수 | 값 형식 | 예 |" env -C "$sandbox" "$cfg" --table
   local k n=0 pat
-  for k in "계획 파일" 검사 "전체 검사" "실행자 시험" "기준선 시험" "사전 점검" 브랜치 병합 "도장 확인" "상태 기록" "보호 원칙" 주의사항 "의도 diff" "T1 경로" "리뷰 강도" "시간 한도" 병렬 "절전 방지"; do
+  for k in "계획 파일" 검사 "전체 검사" "실행자 시험" "기준선 시험" "통합 필요" "사전 점검" 브랜치 병합 "도장 확인" "상태 기록" "보호 원칙" 주의사항 "의도 diff" "T1 경로" "리뷰 강도" "시간 한도" 병렬 "절전 방지"; do
     pat=$(printf '| \140%s\140 |' "$k")
     if "$cfg" --table | grep -qF -e "$pat"; then n=$((n+1)); else echo "FAIL --table에 키 $k 줄이 없다"; fails=$((fails+1)); fi
   done
@@ -2137,6 +2137,18 @@ t_row-check() {
   rm -f "$d-R1/FAIL"
   expect "다시 통과하면 카운트를 지운다" 0 "" sh -c '"$1" --root "$2" --state-dir "$3" R1 >/dev/null && test "$($4 get R1 check_fails)" = 0' _ "$rck" "$d" "$sd" "$rsh"
   expect "전체 검사(--full)" 0 "검사 통과(./check.sh full)" "$rck" --root "$d" --state-dir "$sd" --full R1
+  # 통합 필요: 출력이 있거나 명령이 실패하면 --full 없이도 전체 검사, 빈 출력이면 일반 검사(02-18)
+  local base_r1; base_r1=$($rsh get R1 base)
+  printf -- '- \140통합 필요\140: \140echo need-<기준 커밋>\140\n' >> "$d/CLAUDE.md"
+  expect "통합 필요 출력 → 전체 검사" 0 "검사 통과(./check.sh full)" "$rck" --root "$d" --state-dir "$sd" R1
+  expect "통합 필요 명령에 행의 기준 커밋을 준다" 0 "need-$base_r1" "$rck" --root "$d" --state-dir "$sd" R1
+  git -C "$d" checkout -q -- CLAUDE.md
+  printf -- '- \140통합 필요\140: \140true <기준 커밋>\140\n' >> "$d/CLAUDE.md"
+  expect "통합 필요 빈 출력 → 일반 검사" 0 "검사 통과(./check.sh)" "$rck" --root "$d" --state-dir "$sd" R1
+  git -C "$d" checkout -q -- CLAUDE.md
+  printf -- '- \140통합 필요\140: \140false <기준 커밋>\140\n' >> "$d/CLAUDE.md"
+  expect "통합 필요 실패 → 전체 검사" 0 "검사 통과(./check.sh full)" "$rck" --root "$d" --state-dir "$sd" R1
+  git -C "$d" checkout -q -- CLAUDE.md
   # 설정은 본 worktree에서 읽는다(행 브랜치가 검사 명령을 고쳐도 대상 쪽 명령으로 돈다)
   sed -i.bak -e 's#`./check.sh`#`true`#' "$d-R1/CLAUDE.md" && rm -f "$d-R1/CLAUDE.md.bak"
   expect "행 worktree의 설정은 무시" 0 "검사 통과(./check.sh)" "$rck" --root "$d" --state-dir "$sd" R1

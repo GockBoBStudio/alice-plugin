@@ -19,6 +19,7 @@ spec_rows() {
 전체 검사	선택	통합 시험까지 도는 명령(row-check.sh --full, 도장 확인이 요구할 때 merge-row.sh)	make verify-full
 실행자 시험	선택	실행자에게 허락할 시험 명령 앞말(;로 나열, 빈 명령 없이). 브리프의 시험 절(바꾼 패키지·파일에만)과 agy 허용 목록(앞말 뒤 인자)이 된다. 전체 검사는 넣지 않는다	go test; flutter test
 기준선 시험	선택	실행자가 끝내기 전에 바꾼 패키지와 무관하게 늘 돌리는 완전한 명령(;로 나열, 빈 명령 없이. 기준선 파일을 읽는 래칫 시험처럼 바꾼 패키지 밖의 시험). 브리프의 시험 절과 agy 허용 목록(그 명령 그대로)이 된다. 전체 검사는 넣지 않는다	go test ./internal/repocheck -count=1 -run '^TestRatchet$'
+통합 필요	선택	기준 커밋을 받아 작업 트리가 그 커밋에 비해 바꾼 통합 시험 경로를 내는 명령(빈 출력=일반 검사로 충분). row-check.sh가 --full 없이 불렸을 때 검사 전에 행 worktree에서 행의 기준 커밋으로 부르고, 출력이 있거나 실패하면 전체 검사를 돈다	scripts/verify-stamp.sh needs-full <기준 커밋>
 사전 점검	선택	dispatch.sh가 실행자를 띄우기 전에 행 worktree(--start면 만들기 전이라 같은 트리인 본 worktree)에서 돌리는 명령(디스크·시계 등, 파일을 쓰지 않는다). 실패하면 띄우지 않는다(exit 2)	scripts/preflight.sh
 브랜치	필수	행 브랜치 이름 규칙({행}이 행 ID). dispatch.sh --start가 대상에서 이 이름으로 만든다	srd-{행}
 병합	선택	병합 방식 옵션(없으면 --no-ff)	--no-ff
