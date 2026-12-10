@@ -10,7 +10,9 @@
 #                        만든 뒤 행 상태에 적기 전에 거부·오류·신호로 끝나면 만든 worktree·브랜치를 지운다. 행 상태는 지난 기록(보류 뒤
 #                        다시 여는 행 등)을 잇지 않고 새로 쓴다. 그래서 거부되면 아무것도 남지 않고 다시 --start로 부른다. --dry-run이면 만들지 않고 말만 한다
 #   --state-dir <dir>    행 상태 디렉터리(기본: rowstate.sh dir). 실행 기록은 그 옆 runs/<행>/ 에 둔다
-#   --brief <파일>       brief.sh로 만든 뒤 행 맞춤 지시를 덧붙인 브리프. 머리의 출처 sha256이 지금 출처와 다르면 거부한다(brief.sh 자신 포함).
+#   --brief <파일>       brief.sh로 만든 뒤 행 맞춤 지시를 덧붙인 브리프. 머리의 출처 sha256이 지금 출처와 다르면 거부한다.
+#                        brief.sh는 브리프에 적힌 경로가 아니라 이 디렉터리의 brief.sh 해시와 비교하고, 없거나 다르면
+#                        "brief.sh가 바뀜: brief.sh 다시"로 거부한다.
 #                        없으면 brief.sh로 지금 출처에서 새로 만든다
 #   --fix <파일>         수정·인계 지시. 기록된 세션이 있으면 같은 실행자의 그 세션을 잇고, 없으면(또는 --skip과 함께면) 새로 고른
 #                        실행자에게 인계한다. 인계는 기준 커밋 위에 남은 작업을 이어받아 고친다(깨끗한 트리를 요구하지 않는다)
@@ -186,12 +188,19 @@ if [ -n "$start_dir" ]; then
 fi
 
 # 1. 브리프: --brief는 출처 표지가 지금 출처와 같아야 한다. 없으면 지금 출처에서 만든다.
-stale_sources() { # <브리프>: 바뀐 출처를 줄마다. 표지가 하나도 없으면 1. brief.sh 해시가 없으면 brief.sh
-  local h p f cur n=0 saw_self=0
+stale_sources() { # <브리프>: 바뀐 출처를 줄마다. 표지가 하나도 없으면 1. brief.sh는 $here/brief.sh 해시와 비교
+  local h p f cur n=0 saw_self=0 self
+  self=$(shasum -a 256 "$here/brief.sh" | cut -d' ' -f1)
   while read -r h p; do
     n=$((n+1))
     case "$p" in /*) f="$p" ;; *) f="$main_wt/$p" ;; esac
-    case "$f" in */brief.sh|brief.sh) saw_self=1 ;; esac
+    case "$f" in
+      */brief.sh|brief.sh)
+        saw_self=1
+        [ "$h" = "$self" ] || echo "brief.sh"
+        continue
+        ;;
+    esac
     if [ ! -f "$f" ]; then echo "$p(없음)"; continue; fi
     cur=$(shasum -a 256 "$f" | cut -d' ' -f1)
     [ "$cur" = "$h" ] || echo "$p"
@@ -206,8 +215,26 @@ if [ -n "$brief_in" ]; then
   grep -qF "<!-- brief.sh 행=$row " "$brief_in" || die "브리프 $brief_in 은 행 $row 를 brief.sh로 만든 것이 아니다(머리 표지 없음)"
   changed=$(stale_sources "$brief_in") || die "브리프 $brief_in 에 출처 표지가 없다: brief.sh $row 로 다시 만든다"
   if [ -n "$changed" ]; then
-    echo "dispatch: 새 주의사항: brief.sh 다시. 브리프 $brief_in 을 만든 뒤 바뀐 출처:" >&2
-    printf '%s\n' "$changed" | sed 's/^/- /' >&2
+    selfc="" otherc=""
+    while IFS= read -r line; do
+      [ -n "$line" ] || continue
+      case "$line" in
+        brief.sh|*/brief.sh) selfc="${selfc}${line}
+" ;;
+        *) otherc="${otherc}${line}
+" ;;
+      esac
+    done <<EOF
+$changed
+EOF
+    if [ -n "$selfc" ]; then
+      echo "dispatch: brief.sh가 바뀜: brief.sh 다시. 브리프 $brief_in 을 만든 뒤 바뀐 출처:" >&2
+      printf '%s' "$selfc" | sed 's/^/- /' >&2
+    fi
+    if [ -n "$otherc" ]; then
+      echo "dispatch: 새 주의사항: brief.sh 다시. 브리프 $brief_in 을 만든 뒤 바뀐 출처:" >&2
+      printf '%s' "$otherc" | sed 's/^/- /' >&2
+    fi
     echo "brief.sh $row 로 다시 만들고 행 맞춤 지시를 다시 덧붙인다." >&2
     exit 2
   fi

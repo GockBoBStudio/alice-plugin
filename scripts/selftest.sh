@@ -6,7 +6,7 @@ set -u
 # (dispatch.sh가 넣는 것)이 "메인" 쪽 시험에 섞이지 않게 지우고 시작한다.
 unset GIT_CONFIG_PARAMETERS AUTOPILOT_GIT_COMMON_DIR AUTOPILOT_EXECUTOR AUTOPILOT_ROW
 here=$(cd "$(dirname "$0")" && pwd)
-NAMES=(ap-config changeset rowstate status start brief brief-cautions brief-sources brief-check ap-run executor-hooks dispatch claude-hook merge merge-record row-check abort)
+NAMES=(ap-config changeset rowstate status start brief brief-cautions brief-sources brief-check skill-text ap-run executor-hooks dispatch claude-hook merge merge-record row-check abort)
 fails=0
 sandbox=""
 cleanup() { [ -n "$sandbox" ] && rm -rf "$sandbox"; }
@@ -347,7 +347,6 @@ t_brief() {
   expect "일하는 법: 의도 검사 실패 때 할 일" 0 "" grep -qF "검사·예외 표시는 고치지 않는다" "$out"
   expect "일하는 법: 보고 항목" 0 "" grep -qF "보고: 바꾼 파일" "$out"
   expect "일하는 법: 한계·후속은 보고" 0 "" grep -qF "한계·후속은 주석이 아니라 보고에 적는다" "$out"
-  expect "1차 리뷰: comment-sicko 서브에이전트" 0 "" grep -qF '1차 리뷰와 함께 `pstack:comment-sicko` 서브에이전트(subagent_type)에 행 diff를 넘겨 주석을 보게 하고, 받아들인 지적은 --fix로 보낸다' "$here/../SKILL.md"
   expect "전역 CLAUDE.md는 싣지 않음" 1 "" grep -qF "가장 깔끔한 구조가 정답이다." "$out"
   expect "전역 다른 절은 없음" 1 "" grep -qF "무관한 줄" "$out"
   expect "표지 T1-2c(표 행)" 0 "T1-2c. 주사위" brief T1-2c
@@ -390,6 +389,14 @@ t_brief-sources() {
   expect "기준선 시험 키가 없으면 그 줄도 없다" 1 "" grep -qF "끝내기 전에 늘 돌린다" "$sandbox/out.md"
   printf -- '- [ ] R5 같은 ID\n' >> "$sandbox/docs/plans/plan_b.md"
   expect "두 곳에 있는 행" 2 "행 R5 가 여러 곳에 있다" brief R5
+}
+
+t_skill-text() {
+  local skill="$here/../SKILL.md"
+  expect "comment-sicko 서브에이전트" 0 "" grep -qF 'pstack:comment-sicko' "$skill"
+  expect "읽기 전용" 0 "" grep -qF '파일을 고치지 말고 지울 주석·MUST KILL 목록만 보고' "$skill"
+  expect "행 worktree 절대 경로" 0 "" grep -qF '행 worktree 절대 경로' "$skill"
+  expect "diff 범위" 0 "" grep -qF '기준 커밋..작업 트리, untracked 포함' "$skill"
 }
 
 t_brief-check() {
@@ -877,7 +884,15 @@ t_dispatch() {
   printf '\n추가 지시: 행 맞춤.\n' >> "$sandbox/old-brief.md"
   expect "출처가 같은 --brief는 받는다(덧붙인 지시 포함)" 0 "추가 지시: 행 맞춤." dp --dry-run R5 --brief "$sandbox/old-brief.md" --quota-json "$(quota agy)"
   sed -E 's|(<!-- 출처: .*/brief\.sh sha256:)[0-9a-f]{64}|\1aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|' "$sandbox/old-brief.md" > "$sandbox/stale-briefsh.md"
-  expect "brief.sh가 바뀐 뒤 만든 적 없는 브리프 → 거부" 2 "scripts/brief.sh" dp --dry-run R5 --brief "$sandbox/stale-briefsh.md" --quota-json "$(quota agy)"
+  expect "brief.sh가 바뀐 뒤 만든 적 없는 브리프 → 거부" 2 "brief.sh가 바뀜: brief.sh 다시" dp --dry-run R5 --brief "$sandbox/stale-briefsh.md" --quota-json "$(quota agy)"
+  grep -v -E '^<!-- 출처: .*/brief\.sh sha256:[0-9a-f]{64} -->$' "$sandbox/old-brief.md" > "$sandbox/no-briefsh.md"
+  expect "brief.sh 출처 줄이 없는 옛 브리프 → 거부" 2 "- brief.sh" dp --dry-run R5 --brief "$sandbox/no-briefsh.md" --quota-json "$(quota agy)"
+  mkdir -p "$sandbox/other"
+  other="$sandbox/other/brief.sh"
+  printf 'not the real script\n' > "$other"
+  oh=$(shasum -a 256 "$other" | cut -d' ' -f1)
+  sed -E "s|(<!-- 출처: ).*/brief\\.sh sha256:[0-9a-f]{64}|\\1${other} sha256:${oh}|" "$sandbox/old-brief.md" > "$sandbox/other-path.md"
+  expect "적힌 경로가 아니라 이 brief.sh 해시로 비교" 2 "brief.sh가 바뀜: brief.sh 다시" dp --dry-run R5 --brief "$sandbox/other-path.md" --quota-json "$(quota agy)"
   printf -- '- [유효] 2026-12-08: "새로 생긴 주의사항"\n' >> "$d/docs/plans/cautions.md"
   expect "출처를 바꾼 뒤 옛 브리프 → 거부" 2 "새 주의사항: brief.sh 다시" dp --dry-run R5 --brief "$sandbox/old-brief.md" --quota-json "$(quota agy)"
   expect "거부에 바뀐 출처 이름" 2 "- docs/plans/cautions.md" dp --dry-run R5 --brief "$sandbox/old-brief.md" --quota-json "$(quota agy)"
