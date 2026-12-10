@@ -19,6 +19,7 @@
 #   기록 진행·병합 대기 → 보류 접두 없는 열린 행 / 기록 완료·취소 → 행 줄 없음 / 기록 보류-* → 같은 보류 접두
 # 표에는 상태 파일이나 행 브랜치가 있는 행만 나온다. 기록 없는 행 브랜치는 참고로만 보인다(상태 파일은 dispatch.sh부터 쓴다).
 # 대상 브랜치 기본값은 본 저장소 worktree가 가리키는 브랜치다.
+main() {
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
 die() { echo "ap-status: $*" >&2; exit 2; }
@@ -260,3 +261,6 @@ if [ "$nprob" -gt 0 ]; then
   exit 10
 fi
 exit 0
+}
+
+main "$@"; exit

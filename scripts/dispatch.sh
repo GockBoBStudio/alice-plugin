@@ -54,6 +54,7 @@
 #      31 통과한 실행자가 모두 다른 행에 점유됨(새 위임), 이어 갈 실행자가 다른 행에 점유됨(재개·수정), 또는 병렬 끔인데 다른 행이
 #         진행·병합 대기(새 위임). 비면 다시 부른다
 #      128+신호  dispatch.sh가 신호를 받아 실행을 멈춤
+main() {
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
 skill=$(cd "$here/.." && pwd -P)
@@ -555,3 +556,6 @@ esac
 [ "$rc" -eq 0 ] && exit 0
 echo "dispatch: 실행자 $executor 가 exit $rc 로 끝났다($(sed -n 2p "$out/exit" 2>/dev/null)). 쓸 결과가 아니면 abort-row.sh 뒤 --skip $executor 로 다음 실행자에게"
 exit 1
+}
+
+main "$@"; exit

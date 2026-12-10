@@ -15,6 +15,7 @@
 # 도는 동안 caffeinate -ims -w <자기 pid>로 잠들지 않게 한다(만료 없음, 끝나면 풀림).
 # 끝나면 설명 한 줄과 출력 경로를 stdout에 내고, 실패면 출력 끝 30줄을 덧붙인다. exit는 명령의 종료 코드(신호로 끝났으면 128+신호).
 #   exit 2  쓰는 법·설정 오류(명령을 돌리지 않음)
+main() {
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
 die() { echo "ap-run: $*" >&2; exit 2; }
@@ -143,3 +144,6 @@ if ($code != 0) {
 }
 exit $code;
 ' ap-run.sh "$out" "$secs" "$split" "$@"
+}
+
+main "$@"; exit

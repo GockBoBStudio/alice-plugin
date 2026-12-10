@@ -33,6 +33,7 @@
 #       prompt.md 전문을 보낸다)면 경고한다. 대기가 없을 때 표지 없는 프롬프트(리뷰·조사 서브에이전트)는 그대로 둔다.
 # 등록: 프로젝트 .claude/settings.json의 hooks.PreToolUse에 matcher "Bash|Agent|SendMessage"로 건다(REPL 호출 자체는 절대 걸지
 #       않는다: REPL을 막으면 code mode 전체가 막힌다). ap-start.sh가 등록을 확인한다.
+main() {
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 
@@ -255,7 +256,7 @@ pending_prompts() {
   done
 }
 
-main() {
+hook_main() {
   command -v jq >/dev/null 2>&1 || return 0
   local in tool aid cmd why sub=0 cwd prompt pend sha kind dir full core extra fs; local -a g
   in=$(cat) || return 0
@@ -312,5 +313,8 @@ main() {
   return 0
 }
 
-main 2>/dev/null
+hook_main 2>/dev/null
 exit 0
+}
+
+main "$@"; exit

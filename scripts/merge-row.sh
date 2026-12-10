@@ -73,6 +73,7 @@
 #     10  의도 diff가 비어 있지 않다(행은 병합 대기 그대로). SKILL §1로 판정: 계획 행이 명시한 변경이면 --t1-approved,
 #         아니면 T1(보류-결정), 사용자가 승인하면 --t1-approved
 #   128+n 신호로 멈춤(② 도중이면 병합을 되돌린 뒤)
+main() {
 set -u
 # bash 5.2의 patsub_replacement는 ${v//pat/rep}의 rep 안 &를 매치로 바꾼다: 설정 자리표시 치환 값을 그대로 넣게 끈다(3.2에는 없다)
 shopt -u patsub_replacement 2>/dev/null || true
@@ -595,3 +596,6 @@ else
   echo "계획 파일: 설정 \"상태 기록\"이 없다: 대상 브랜치에서 행 $row 줄을 지운다(병합 $merged)"
 fi
 exit 0
+}
+
+main "$@"; exit

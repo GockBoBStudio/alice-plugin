@@ -28,6 +28,7 @@
 #   - 보존은 작업 트리 기준이다. 인덱스의 staged 상태는 따로 남지 않는다(staged X를 고쳐 Y로 만들었으면 Y만 남는다).
 # Claude 서브에이전트에는 pid가 없다: 메인이 먼저 멈춘다.
 # exit 0 멈춤·정리 끝   2 거부(위치·브랜치·기록·기준 뒤 커밋), 프로세스가 멈추지 않음, 쓰는 법 오류
+main() {
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
 die() { echo "abort-row: $*" >&2; exit 2; }
@@ -185,3 +186,6 @@ else
   say "③ $top 를 기준 커밋 ${base_c:0:12} 로 되돌렸다. 다음 실행자는 dispatch.sh $row"
 fi
 exit 0
+}
+
+main "$@"; exit

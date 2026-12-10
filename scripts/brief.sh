@@ -10,6 +10,7 @@
 # 머리: "<!-- brief.sh 행=<행> 계획=<계획 파일> -->"과 출처 파일마다 "<!-- 출처: <경로> sha256:<값> -->"(경로는 루트 기준, 루트 밖은 절대).
 #       brief.sh 자신도 출처다.
 # 보호 원칙 표의 make 타깃은 루트 Makefile에 있어야 한다(없으면 exit 2).
+main() {
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
 
@@ -265,3 +266,6 @@ if [ -n "$cautions_file" ]; then
   printf '\n## 주의사항 (%s, 표지 유효만)\n' "$(rel "$cautions_file")"
   printf '%s' "$cautions_ok" | awk -F '\t' '$2 != last { printf "\n### %s\n", $2; last = $2 } { print "- " substr($0, length($1) + length($2) + 3) }'
 fi
+}
+
+main "$@"; exit

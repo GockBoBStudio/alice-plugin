@@ -16,6 +16,7 @@
 #     fold <행> <from> <to>       stdin 줄들을 접힌 커밋 목록으로 .folded 끝에 더한다(changeset.sh)
 #     check <행>                  스키마·상태별 필수 필드를 검사해 문제를 줄마다 낸다. 있으면 exit 10
 # 쓰기는 같은 디렉터리의 임시 파일에 쓴 뒤 mv한다. 필드 정본은 이 파일의 spec 함수다.
+main() {
 set -u
 die() { echo "rowstate: $*" >&2; exit 2; }
 command -v jq >/dev/null || die "jq가 필요하다"
@@ -187,3 +188,6 @@ case "$cmd" in
     printf '%s' "$probs"; exit 10 ;;
   *) die "알 수 없는 명령 $cmd" ;;
 esac
+}
+
+main "$@"; exit

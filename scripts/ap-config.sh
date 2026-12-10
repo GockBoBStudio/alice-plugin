@@ -9,6 +9,7 @@
 # 줄 형식: - `키`: `값` (값 뒤의 글은 자유). 한 줄에 키 하나, 절 밖의 줄은 읽지 않는다.
 # 프로젝트 루트 기본값은 git rev-parse --show-toplevel. 선택 키가 없을 때의 기본값은 읽는 스크립트가 정한다.
 # 키 목록·형식의 정본은 이 파일의 spec_rows 하나다(--table이 사람에게 보인다).
+main() {
 set -u
 
 # spec_rows: "키<TAB>필수|선택<TAB>값 형식<TAB>예" 줄들. 키 목록과 형식의 유일한 정본
@@ -167,3 +168,6 @@ elif [ "$optional" -eq 1 ]; then
 fi
 fail_key "$mode"
 exit 2
+}
+
+main "$@"; exit

@@ -9,6 +9,7 @@
 #      1  실패(연속 실패 1회): 수정 지시 뒤 다시
 #      12 차단기: 검사가 연속 2회 실패했다. 행을 보류-막힘(<원인>)으로 두고 abort-row.sh <행> --park, 의존하지 않는 다음 행으로
 #      2  쓰는 법·설정·상태 오류(행 상태 파일·worktree 없음, worktree가 행 브랜치가 아님, 검사를 띄우지 못함 등). check_fails는 그대로
+main() {
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
 die() { echo "row-check: $*" >&2; exit 2; }
@@ -79,3 +80,6 @@ if [ "$n" -ge 2 ]; then
 fi
 echo "row-check: 행 $row 검사 실패(exit $rc, 연속 $n 회, 출력 $out): 수정 지시(dispatch.sh $row --fix) 뒤 다시 돌린다" >&2
 exit 1
+}
+
+main "$@"; exit

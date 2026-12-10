@@ -1,12 +1,13 @@
 #!/bin/bash
 # selftest.sh [이름...]: 스크립트별 자체 시험. 이름 없이 부르면 등록된 것을 모두 돈다.
 # 새 스크립트는 t_<이름> 함수를 더하고 NAMES에 이름을 적는다.
+main() {
 set -u
 # 모래상자 시험은 메인·실행자 환경을 스스로 만든다(xgit·ygit·dispatch.sh). 실행자 안에서 돌 때 물려받은 실행자 환경
 # (dispatch.sh가 넣는 것)이 "메인" 쪽 시험에 섞이지 않게 지우고 시작한다.
 unset GIT_CONFIG_PARAMETERS AUTOPILOT_GIT_COMMON_DIR AUTOPILOT_EXECUTOR AUTOPILOT_ROW
 here=$(cd "$(dirname "$0")" && pwd)
-NAMES=(ap-config changeset rowstate status start brief brief-cautions brief-sources brief-check skill-text ap-run executor-hooks dispatch claude-hook merge merge-record row-check abort)
+NAMES=(ap-config changeset rowstate status start brief brief-cautions brief-sources brief-check skill-text ap-run executor-hooks dispatch claude-hook merge merge-record row-check abort script-form script-live)
 fails=0
 sandbox=""
 cleanup() { [ -n "$sandbox" ] && rm -rf "$sandbox"; }
@@ -397,6 +398,66 @@ t_skill-text() {
   expect "읽기 전용" 0 "" grep -qF '파일을 고치지 말고 지울 주석·MUST KILL 목록만 보고' "$skill"
   expect "행 worktree 절대 경로" 0 "" grep -qF '행 worktree 절대 경로' "$skill"
   expect "diff 범위" 0 "" grep -qF '기준 커밋..작업 트리, untracked 포함' "$skill"
+}
+
+wrapped_form() {
+  local f="$1" d out
+  [ "$(tail -n 1 "$f")" = 'main "$@"; exit' ] || { echo "마지막 줄이 'main \"\$@\"; exit' 가 아니다"; return 1; }
+  d=$(mktemp -d "${TMPDIR:-/tmp}/ap-form.XXXXXX") || return 1
+  sed '$d' "$f" > "$d/body.sh"
+  out=$(env -i PATH=/usr/bin:/bin /bin/bash --noprofile --norc -c '
+    ap_skip() { if [[ $BASH_COMMAND == "source \"\$1\"" || $BASH_COMMAND == "declare -F" ]]; then return 0; fi; echo "TOP $BASH_COMMAND"; return 1; }
+    shopt -s extdebug; set -T; trap ap_skip DEBUG
+    source "$1"; declare -F' _ "$d/body.sh" 2>&1 </dev/null | grep -vx 'declare -f ap_skip')
+  rm -rf "$d"
+  if [ "$out" != 'declare -f main' ]; then echo "main 밖에 명령이나 함수 정의가 있다(실행 없이 본 결과: $(printf '%s' "$out" | head -c 200))"; return 1; fi
+}
+
+t_script-form() {
+  local f n why d
+  for f in "$here"/*.sh; do
+    n=$(basename "$f"); [ "$n" = aplock.sh ] && continue
+    if why=$(wrapped_form "$f"); then echo "ok   $n: 본문은 main 안, 끝은 main \"\$@\"; exit"; else echo "FAIL $n: $why"; fails=$((fails+1)); fi
+  done
+  if grep -q '^main "\$@"' "$here/aplock.sh"; then echo "FAIL aplock.sh: source하는 도우미는 main으로 감싸지 않는다"; fails=$((fails+1)); else echo "ok   aplock.sh: source하는 도우미(감싸지 않음)"; fi
+  d=$(mktemp -d "${TMPDIR:-/tmp}/ap-form.XXXXXX") || return
+  printf '%s\n' 'main() {' 'echo a' '}' 'echo 밖의 코드' 'helper() { :; }' 'main "$@"; exit' > "$d/early.sh"
+  printf '%s\n' "touch $d/made" 'main() {' 'echo a' '}' 'main "$@"; exit' > "$d/top.sh"
+  printf '%s\n' "x=\$(touch $d/made2)" 'main() {' 'echo a' '}' 'main "$@"; exit' > "$d/subst.sh"
+  printf '%s\n' 'main() {' 'echo a' '}' "touch $d/made3" 'main "$@"; exit' > "$d/after.sh"
+  printf '%s\n' 'main() {' 'echo a' '}' 'main "$@"; exit' > "$d/good.sh"
+  for n in early top subst after; do
+    if wrapped_form "$d/$n.sh" >/dev/null; then echo "FAIL main 밖 코드($n)가 형태 검사를 통과했다"; fails=$((fails+1)); else echo "ok   main 밖 코드($n)는 형태 검사가 잡는다"; fi
+  done
+  if [ -e "$d/made" ] || [ -e "$d/made2" ] || [ -e "$d/made3" ]; then echo "FAIL 형태 검사가 main 밖 코드를 실행했다"; fails=$((fails+1)); else echo "ok   형태 검사는 코드를 실행하지 않는다"; fi
+  if BASH_ENV="$d/top.sh" wrapped_form "$d/good.sh" >/dev/null; then echo "ok   BASH_ENV가 있어도 거짓 실패하지 않는다"; else echo "FAIL BASH_ENV 때문에 올바른 형태가 실패했다"; fails=$((fails+1)); fi
+  rm -rf "$d"
+}
+
+# overwrite_in_place <파일> <내용...>: 같은 inode를 잘라 줄마다 다시 쓴다
+overwrite_in_place() { local f="$1"; shift; printf '%s\n' "$@" > "$f"; }
+
+wait_for_line() {
+  local i
+  for ((i = 0; i < $3 * 20; i++)); do grep -qx "$2" "$1" 2>/dev/null && return 0; sleep 0.05; done
+  return 1
+}
+
+t_script-live() {
+  local d out rc k pid; d=$(mktemp -d "${TMPDIR:-/tmp}/ap-live.XXXXXX") || return
+  printf '%s\n' '#!/bin/bash' 'main() {' 'echo start' 'sleep 2' 'echo middle' 'echo end' '}' '' 'main "$@"; exit' > "$d/wrapped.sh"
+  printf '%s\n' '#!/bin/bash' 'echo start' 'sleep 2' 'echo middle' 'echo end' > "$d/plain.sh"
+  chmod +x "$d/wrapped.sh" "$d/plain.sh"
+  for k in wrapped plain; do
+    "$d/$k.sh" > "$d/$k.out" 2>&1 & pid=$!
+    wait_for_line "$d/$k.out" start 10 || { echo "FAIL $k: 시작을 기다리다 시간 초과"; fails=$((fails+1)); }
+    overwrite_in_place "$d/$k.sh" '#!/bin/bash' 'if then ((( 문법 오류' 'echo changed'
+    wait "$pid"; echo "$?" > "$d/$k.rc"
+  done
+  out=$(cat "$d/wrapped.out"); rc=$(cat "$d/wrapped.rc")
+  if [ "$rc" -eq 0 ] && [ "$out" = "$(printf 'start\nmiddle\nend')" ]; then echo "ok   main으로 감싼 스크립트는 실행 중 파일이 바뀌어도 끝까지 돈다"; else echo "FAIL 감싼 스크립트가 흔들렸다(exit $rc): $out"; fails=$((fails+1)); fi
+  if [ "$(cat "$d/plain.out")" = "$(printf 'start\nmiddle\nend')" ] && [ "$(cat "$d/plain.rc")" -eq 0 ]; then echo "FAIL 대조군(감싸지 않은 스크립트)이 흔들리지 않았다: 이 시험이 실행 중 수정을 재현하지 못한다"; fails=$((fails+1)); else echo "ok   대조군: 감싸지 않은 스크립트는 실행 중 수정에 흔들린다"; fi
+  rm -rf "$d"
 }
 
 t_brief-check() {
@@ -2392,3 +2453,6 @@ for n in "${want[@]}"; do
 done
 [ "$fails" -eq 0 ] && { echo "selftest 통과"; exit 0; }
 echo "selftest 실패 ${fails}건"; exit 1
+}
+
+main "$@"; exit

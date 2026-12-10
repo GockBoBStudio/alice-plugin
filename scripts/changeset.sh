@@ -18,6 +18,7 @@
 #      (<기준 커밋>을 기준으로 바꿔 돌림)의 비어 있지 않은 출력. 의도 diff 명령이 실패해도 판단 사유다.
 # glob 형식: ** 여러 디렉터리, * 한 이름 안, ? 한 글자, [..], {a,b}, 끝 / 는 그 디렉터리 아래 전부,
 #   글자만 있으면 그 경로 또는 그 디렉터리 아래. 영역은 쉼표(중괄호 밖)로 나열한다.
+main() {
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
 die() { echo "changeset: $*" >&2; exit 2; }
@@ -223,3 +224,6 @@ jq -n \
    needs_judgment: $needs}'
 [ "$(printf '%s' "$needs" | jq length)" -eq 0 ] && exit 0
 exit 10
+}
+
+main "$@"; exit

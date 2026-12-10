@@ -12,6 +12,7 @@
 #   설정 "절전 방지"의 명령이 있으면 그 명령에 -w <세션 pid>를 덧붙여 건다(-t·-d·-w가 든 설정은 무시하고 기본 명령).
 #   같은 세션에 이미 걸려 있으면 다시 걸지 않는다.
 # 잔량: python3 -I ~/.claude/scripts/agent-quota.py 의 JSON을 executor 4행 표로. --quota-json은 그 JSON 대신 읽을 파일(시험용).
+main() {
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
 die() { echo "ap-start: $*" >&2; exit 2; }
@@ -150,3 +151,6 @@ echo "== 행 상태"
 src=$?
 [ "$src" -eq 0 ] || { [ "$src" -eq 10 ] && rc=10 || exit "$src"; }
 exit "$rc"
+}
+
+main "$@"; exit
