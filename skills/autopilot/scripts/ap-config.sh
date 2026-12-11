@@ -120,6 +120,7 @@ md="$root/CLAUDE.md"
 entries() {
   awk '
     BEGIN { bt = sprintf("%c", 96) }
+    { sub(/\r$/, "") }
     /^## / { insec = ($0 == "## autopilot"); next }
     insec && index($0, "- " bt) == 1 {
       line = substr($0, 4); n = index(line, bt); if (n == 0) next
@@ -145,7 +146,7 @@ EOF
 
 if [ "$mode" = "--check" ]; then
   bad=0
-  grep -q '^## autopilot$' "$md" || { echo "$md 에 '## autopilot' 절이 없다" >&2; exit 2; }
+  grep -Eq $'^## autopilot\r?$' "$md" || { echo "$md 에 '## autopilot' 절이 없다" >&2; exit 2; }
   while IFS=$'\t' read -r k kind _; do
     if v=$(lookup "$k"); then
       valid "$k" "$v" || { fail_key "$k"; bad=1; }
@@ -172,7 +173,7 @@ spec "$mode" >/dev/null || { echo "키 $mode: 모르는 키(ap-config.sh --table
 if v=$(lookup "$mode"); then
   if valid "$mode" "$v"; then printf '%s\n' "$v"; exit 0; fi
 elif [ "$optional" -eq 1 ]; then
-  grep -q '^## autopilot$' "$md" || { echo "$md 에 '## autopilot' 절이 없다" >&2; exit 2; }
+  grep -Eq $'^## autopilot\r?$' "$md" || { echo "$md 에 '## autopilot' 절이 없다" >&2; exit 2; }
   exit 0
 fi
 fail_key "$mode"

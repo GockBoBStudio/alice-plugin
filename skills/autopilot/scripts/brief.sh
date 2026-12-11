@@ -40,6 +40,7 @@ cfg() { "$here/ap-config.sh" --root "$root" "$@"; }
 # section <파일> <제목> [prefix]: "## 제목" 절 본문(앞뒤 빈 줄 제외)을 낸다. prefix면 "제목 …"도 받는다. 절이 없으면 1
 section() {
   awk -v t="$2" -v pre="${3:-}" '
+    { sub(/\r$/, "") }
     /^# / || /^## / {
       if (insec) exit
       if (substr($0, 1, 3) == "## ") {

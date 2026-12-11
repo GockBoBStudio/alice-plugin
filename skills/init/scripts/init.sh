@@ -7,6 +7,7 @@ trap 'rm -rf "$stage"' EXIT
 python3 -I - "$here" "$stage" "$@" <<'PY'
 import argparse
 import difflib
+import os
 import re
 import subprocess
 import sys
@@ -47,19 +48,24 @@ def project_file(name):
 
 
 def read(path):
+    if path.exists() and not path.is_file():
+        parser.error(f"일반 파일이 아닙니다: {path}")
     return path.read_bytes().decode() if path.exists() else ""
 
 
 def section(doc, title, addition):
     heading = "## " + title
-    match = re.search("^" + re.escape(heading) + r"$(.*?)(?=^#{1,2} |\Z)", doc, re.M | re.S)
+    match = re.search("^" + re.escape(heading) + r"(?=\r?$)(.*?)(?=^#{1,2} |\Z)", doc, re.M | re.S)
     body = match[1] if match else ""
     extra = addition(body)
     if not extra:
         return doc
+    newline = "\r\n" if "\r\n" in (body or doc) else "\n"
+    extra = extra.replace("\n", newline)
     if match:
-        return doc[:match.end()] + ("" if body.endswith("\n") else "\n") + extra + "\n" + doc[match.end():]
-    return doc + ("\n\n" if doc else "") + heading + "\n" + extra
+        separator = "" if body.endswith("\n") else newline
+        return doc[:match.end()] + separator + extra + newline + doc[match.end():]
+    return doc + (newline * 2 if doc else "") + heading + newline + extra
 
 
 md = project_file("CLAUDE.md")
@@ -111,10 +117,12 @@ def rules(body):
 
 
 doc = section(doc, setting("보호 원칙"), rules)
-if not re.fullmatch(r"[\w.-]+", args.name):
+if not re.fullmatch(r"[\w. -]+", args.name):
     parser.error("--name에는 파일 이름만 지정하세요")
 plan = project_file(args.plan_file or f"docs/plans/plan_{args.name}.md")
-if not plan.match(str(root / setting("계획 파일"))) or any(c.isspace() for c in str(plan.relative_to(root))):
+plan_glob = setting("계획 파일")
+project_file(plan_glob)
+if not plan.match(str(root / plan_glob)) or any(c in str(plan) for c in "\t\r\n"):
     parser.error("기존 계획 파일 glob에 맞는 --plan-file을 지정하세요")
 cautions = project_file(setting("주의사항"))
 ignore = project_file(".gitignore")
@@ -122,39 +130,114 @@ if len({md, plan, cautions, ignore}) != 4:
     parser.error("설정 파일 경로가 겹칩니다")
 
 
-def plan_rows(body):
-    lines = []
-    for row, why in args.row:
-        if not re.fullmatch(r"- \[ \] [\w.-]+ .+ — 인수: .+ — 의존: .+ — 영역: .+ — 등급: [상중]", row):
-            parser.error(f"계획 행 형식: {row}")
-        if not why.strip() or len(why.splitlines()) != 1:
-            parser.error("--row의 둘째 인자에는 이유 한 줄이 필요합니다")
-        block = row + "\n  왜: " + why + "\n"
-        existing = body + "".join(lines)
-        if "\n" + block in "\n" + existing.rstrip("\n") + "\n":
-            continue
-        if re.search(r"^- \[ \] " + re.escape(row.split()[3]) + r" ", existing, re.M):
-            parser.error("계획 행 ID가 겹칩니다: " + row.split()[3])
-        lines.append(block)
-    return "".join(lines)
+def scan_plan(path, content):
+    lines = content.splitlines(keepends=True)
+    has_section = any(re.match(r"^## 행(?: |$)", line) for line in lines)
+    active = not has_section
+    fenced = False
+    insert = None if has_section else 0
+    for i, line in enumerate(lines):
+        if line.startswith("```"):
+            fenced = not fenced
+        elif not fenced:
+            if has_section and line.startswith("## "):
+                active = bool(re.match(r"^## 행(?: |$)", line))
+            if active:
+                match = re.match(r"^- \[ \] (?:보류-[^ (]+(?:\([^)]*\))? )?\s*(\S+)", line)
+                if match:
+                    row_id = re.sub(r"[:.]$", "", match[1].replace("*", ""))
+                    if row_id in rows:
+                        parser.error(f"계획 행 ID가 겹칩니다: {row_id}")
+                    rows[row_id] = (path, "".join(lines[i:i + 2]).rstrip("\n"))
+        if active and not fenced:
+            insert = i + 1
+    return lines, insert
 
+
+rows = {}
+for other in root.glob(plan_glob):
+    if other != plan and other.is_file():
+        project_file(other.relative_to(root))
+        scan_plan(other, read(other))
 
 plan_doc = read(plan) if plan.exists() else f"# {plan.stem}\n\n## 행\n"
+lines, insert = scan_plan(plan, plan_doc)
+blocks = []
+for row, why in args.row:
+    match = re.fullmatch(r"- \[ \] ([^./\s-][^/\s]*) .+ — 인수: .+ — 의존: .+ — 영역: .+ — 등급: [상중]", row)
+    if not match or any(ord(c) < 32 or ord(c) == 127 for c in row):
+        parser.error(f"계획 행 형식: {row}")
+    row_id = match[1]
+    if "*" in row_id or row_id.endswith((".", ":")):
+        parser.error(f"계획 파서가 행 ID를 그대로 읽을 수 없습니다: {row_id}")
+    if not why.strip() or len(why.splitlines()) != 1 or "\n" in why or "\r" in why:
+        parser.error("--row의 둘째 인자에는 이유 한 줄이 필요합니다")
+    block = row + "\n  왜: " + why
+    if row_id in rows:
+        if rows[row_id] == (plan, block):
+            continue
+        parser.error(f"계획 행 ID가 겹칩니다: {row_id}")
+    rows[row_id] = (plan, block)
+    blocks.append(block + "\n")
+if blocks:
+    if insert is None:
+        parser.error("계획 파일에 코드 펜스 밖의 행 절이 필요합니다")
+    prefix = "".join(lines[:insert])
+    plan_doc = prefix + ("\n" if prefix and not prefix.endswith("\n") else "") + "".join(blocks + lines[insert:])
+
 ignore_doc = read(ignore)
-if ".autopilot/" not in ignore_doc.splitlines():
+probe = subprocess.run(["git", "-C", root, "check-ignore", "-q", "--", ".autopilot/"])
+if probe.returncode == 1:
     ignore_doc += ("" if not ignore_doc or ignore_doc.endswith("\n") else "\n") + ".autopilot/\n"
-files = {md: doc, plan: section(plan_doc, "행", plan_rows), ignore: ignore_doc}
+elif probe.returncode:
+    parser.error("git check-ignore 실패")
+
+files = {md: doc, plan: plan_doc, ignore: ignore_doc}
 if not cautions.exists():
     files[cautions] = "# 주의사항\n\n## 공통\n\n- [유효] 실행자는 바꾼 범위의 시험과 행 인수를 돌리고, 전체 검사는 메인이 돌린다.\n"
+else:
+    read(cautions)
 
+changes = {}
+directories = set()
 for path, content in files.items():
     before = read(path)
     if before == content:
         continue
+    parent = path.parent
+    while not parent.exists():
+        directories.add(parent)
+        parent = parent.parent
+    if (not parent.is_dir() or not os.access(parent, os.X_OK)
+            or (not path.exists() and not os.access(parent, os.W_OK))
+            or (path.exists() and not os.access(path, os.W_OK))):
+        parser.error(f"쓸 수 없는 경로: {path}")
+    changes[path] = before if path.exists() else None
     label = str(path.relative_to(root))
     sys.stdout.writelines(difflib.unified_diff(before.splitlines(True), content.splitlines(True),
                                                fromfile=label if path.exists() else "/dev/null", tofile=label))
-    if args.apply:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(content.encode())
+if directories.intersection(files):
+    parser.error("설정 파일과 디렉터리 경로가 겹칩니다")
+
+if args.apply:
+    created = []
+    written = []
+    try:
+        for directory in sorted(directories, key=lambda p: len(p.parts)):
+            directory.mkdir()
+            created.append(directory)
+        for path, before in changes.items():
+            with path.open("xb" if before is None else "r+b") as output:
+                written.append(path)
+                output.write(files[path].encode())
+                output.truncate()
+    except OSError:
+        for path in reversed(written):
+            if changes[path] is None:
+                path.unlink()
+            else:
+                path.write_bytes(changes[path].encode())
+        for directory in reversed(created):
+            directory.rmdir()
+        raise
 PY

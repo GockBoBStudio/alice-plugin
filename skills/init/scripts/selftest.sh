@@ -51,7 +51,7 @@ fixture python pyproject.toml '[tool.ruff]' Python 'ruff format --check .'
 fixture requirements requirements.txt 'pytest==8' Python 'python -m pytest'
 fixture rust Cargo.toml '[package]' Rust 'cargo test'
 
-git -C "$scratch/go" -c user.name=test -c user.email=noreply@local -c commit.gpgSign=false commit -qm setup
+git -C "$scratch/go" -c user.name=5GockBoB -c user.email=noreply@local -c commit.gpgSign=false commit -qm setup
 mkdir -p "$scratch/cache/alice"
 date +%s > "$scratch/cache/alice/hook-seen"
 printf '{}\n' > "$scratch/quota.json"
@@ -80,7 +80,7 @@ cat > CLAUDE.md <<'MD'
 MD
 mkdir plans
 printf '# 기존 계획\n\n## 행\n기존 작업\n' > plans/plan_test.md
-printf '# 기존 주의\n' > plans/cautions.md
+printf '# 기존 주의\n\n## 공통\n- [유효] 팀 규칙을 읽는다.\n' > plans/cautions.md
 printf 'build/' > .gitignore
 git add .
 existing=(--plan-file plans/plan_test.md --executor-tests 'go test' --check-cmd ignored "${opts[@]}")
@@ -99,3 +99,86 @@ git add .
 test ! -s "$scratch/repeat"
 git diff --exit-code
 echo 'ok 기존 절·경로·값 보존'
+
+reject() {
+  if "$@" > "$scratch/rejection" 2>&1; then
+    echo "예상과 달리 성공: $*" >&2
+    return 1
+  fi
+}
+
+python3 -c 'from pathlib import Path; p=Path("CLAUDE.md"); p.write_bytes(p.read_bytes().replace(b"\n", b"\r\n"))'
+cp CLAUDE.md "$scratch/crlf"
+"$here/init.sh" --apply "${existing[@]}" >/dev/null
+cmp "$scratch/crlf" CLAUDE.md
+"$here/init.sh" --apply "${existing[@]}" --rule '| 추가 규칙 | TestBoundary |' >/dev/null
+python3 -c 'from pathlib import Path; b=Path("CLAUDE.md").read_bytes(); assert b.count(b"## autopilot\r\n")==1 and b"\n" not in b.replace(b"\r\n", b"")'
+test "$("$ap/ap-config.sh" 검사)" = 'make verify'
+"$ap/brief.sh" INIT-1 | grep -Fq 'TestBoundary'
+echo 'ok H1 CRLF 절·줄끝·브리프'
+
+plan='plans/plan_queue one.md'
+printf '# 기존 계획\n\n%s\n' "${row/INIT-1/OLD}" > "$plan"
+"$here/init.sh" --apply --plan-file "$plan" --row "${row/INIT-1/NEW}" '새 이유' >/dev/null
+test "$(grep -c '^## 행' "$plan")" = 0
+for id in OLD NEW; do
+  test "$("$ap/ap-status.sh" --accept-cmd "$id")" = 'go test ./internal/arch'
+done
+"$ap/brief.sh" NEW | grep -Fq '새 이유'
+"$here/init.sh" --root "$scratch/go" --name 'team plan' --apply >/dev/null
+test -f "$scratch/go/docs/plans/plan_team plan.md"
+echo 'ok H2·L10 절 없는 계획과 공백 든 경로'
+
+for prefix in '' '보류-결정(팀 논의) '; do
+  printf '%s\n' "- [ ] ${prefix}**TAKEN**: 기존 행" > plans/plan_other.md
+  reject "$here/init.sh" --apply --plan-file "$plan" --row "${row/INIT-1/TAKEN}" 이유
+  grep -Fq '계획 행 ID가 겹칩니다: TAKEN' "$scratch/rejection"
+done
+echo 'ok M4 다른 계획 파일·보류 접두의 중복'
+
+for id in .hidden -option a/b; do
+  reject "$here/init.sh" --apply --plan-file "$plan" --row "${row/INIT-1/$id}" 이유
+  grep -Fq '계획 행 형식' "$scratch/rejection"
+done
+echo 'ok M7 dispatch에서 거부하는 ID'
+
+printf '.autopilot/\n!.autopilot/\n' > .gitignore
+reject git check-ignore -q .autopilot/rows/x.json
+"$here/init.sh" --apply "${existing[@]}" >/dev/null
+git check-ignore -q .autopilot/rows/x.json
+"$here/init.sh" --apply "${existing[@]}" > "$scratch/repeat"
+test ! -s "$scratch/repeat"
+echo 'ok M8 부정 패턴 뒤 무시·재실행'
+
+printf 'verify:\n\tpython -m unittest tests.TestBoundaryLong\n' > Makefile
+reject "$here/check-listed.sh" tests.TestBoundary make -n verify
+printf '\tpython -m unittest tests.TestBoundary\n' >> Makefile
+"$here/check-listed.sh" tests.TestBoundary make -n verify
+echo 'ok H3 통합 검사 dry-run의 실제 시험 이름 대조'
+
+skill="$here/../SKILL.md"
+grep -Fq '영역: internal/arch/, Makefile — 등급:' "$skill"
+echo 'ok M6 예제의 두 영역 구분'
+
+git init -q "$scratch/blocked"
+cd "$scratch/blocked"
+touch docs
+reject "$here/init.sh" --check-cmd true --apply
+test ! -e CLAUDE.md && test ! -e .gitignore && test ! -s docs || exit 1
+mv docs blocker
+reject "$here/init.sh" --check-cmd true --apply --cautions CLAUDE.md/notes
+test ! -e CLAUDE.md && test ! -e docs && test ! -e .gitignore || exit 1
+echo 'ok M9 쓸 수 없는 부모 경로에서 부분 적용 방지'
+
+cd "$scratch/android"
+touch gradlew
+"$here/detect.sh" > "$scratch/detection"
+grep -Fxq 'executor_tests=' "$scratch/detection"
+grep -Fxq 'check_cmd=./gradlew check' "$scratch/detection"
+printf 'verify:\n\t./gradlew check\n' > Makefile
+printf '## autopilot\n- `검사`: `make verify`\n' > CLAUDE.md
+jq -n --arg cwd "$PWD" '{cwd:$cwd,tool_name:"Bash",agent_id:"executor",tool_input:{command:"./gradlew :app:test"}}' |
+  XDG_CACHE_HOME="$scratch/cache" "$ap/claude-hook.sh" |
+  jq -e '.hookSpecificOutput.permissionDecision == "deny"' > "$scratch/verdict"
+grep -Fxq true "$scratch/verdict"
+echo 'ok M5 전체 검사 wrapper의 모듈 호출 차단과 실행자 기본값'
