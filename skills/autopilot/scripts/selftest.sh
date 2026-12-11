@@ -946,11 +946,11 @@ t_dispatch() {
   expect "dry-run 출력은 brief.sh --check를 통과" 0 "" env HOME="$sandbox/home" "$here/brief.sh" --root "$d" --check "$out"
   expect "dry-run은 아무것도 쓰지 않는다" 1 "" ls "$st"
   # 고르기: 우선순위·잔량·--skip
-  expect "우선순위 첫째 agy" 0 "실행자: agy  모델: Gemini 4 Neon (Medium)" dp --dry-run R5 --quota-json "$(quota agy grok codex claude)"
-  expect "agy 미달이면 grok" 0 "실행자: grok  모델: grok-4.7-xhigh" dp --dry-run R5 --quota-json "$(quota grok codex claude)"
-  expect "--skip grok이면 codex(effort)" 0 "실행자: codex  모델: gpt-6.2-sol (high)" dp --dry-run R5 --skip grok --quota-json "$(quota grok codex claude)"
-  expect "셋 다 미달이면 Claude" 0 "실행자: claude  모델: opus" dp --dry-run R5 --quota-json "$(quota claude)"
-  expect "건너뛴 사유를 보인다" 0 "agy: 잔량 미달(시험 agy)" dp --dry-run R5 --quota-json "$(quota claude)"
+  expect "우선순위 첫째 codex(effort)" 0 "실행자: codex  모델: gpt-6.2-astra (medium)" dp --dry-run R5 --quota-json "$(quota agy grok codex claude)"
+  expect "codex 미달이면 grok" 0 "실행자: grok  모델: grok-4.7-xhigh" dp --dry-run R5 --quota-json "$(quota agy grok claude)"
+  expect "--skip grok이면 Claude" 0 "실행자: claude  모델: opus" dp --dry-run R5 --skip grok --quota-json "$(quota agy grok claude)"
+  expect "셋 다 미달이면 agy" 0 "실행자: agy  모델: Gemini 4 Neon (Medium)" dp --dry-run R5 --quota-json "$(quota agy)"
+  expect "건너뛴 사유를 보인다" 0 "codex: 잔량 미달(시험 codex)" dp --dry-run R5 --quota-json "$(quota agy)"
   expect "Claude 미리보기 프롬프트에 행 worktree 경로" 0 "행 worktree: $(cd "$d" && pwd -P)" dp --dry-run R5 --quota-json "$(quota claude)"
   expect "Claude 인계 미리보기: 인계 머리 바로 뒤에 행 worktree 경로" 0 "# 인계: 행 R5
 
@@ -997,11 +997,11 @@ t_dispatch() {
   git -C "$d" -c user.name=t -c user.email=t@t commit -qam "주의사항 추가"; base=$(git -C "$d" rev-parse HEAD)
   # 사전 점검: 실패하면 실행자를 띄우지 않는다
   echo x > "$d/NOPRE"
-  expect "사전 점검 실패 → exit 2와 출력" 2 "사전 점검 실패(test ! -e NOPRE)" dp R5 --quota-json "$(quota agy grok codex claude)"
+  expect "사전 점검 실패 → exit 2와 출력" 2 "사전 점검 실패(test ! -e NOPRE)" dp R5 --quota-json "$(quota agy)"
   expect "사전 점검 실패 뒤 상태 파일이 없다" 1 "" "$here/rowstate.sh" --state-dir "$st" exists R5
   rm -f "$d/NOPRE"
   # 실제 발송(가짜 agy): 상태 기록, 커밋 거부, 세션
-  expect "가짜 agy 발송 exit 0" 0 '"conversation_id": "conv-agy-1"' dp R5 --quota-json "$(quota agy grok codex claude)"
+  expect "가짜 agy 발송 exit 0" 0 '"conversation_id": "conv-agy-1"' dp R5 --quota-json "$(quota agy)"
   l=$(lastlog agy)
   expect "실행자 환경에서 커밋 거부" 0 "실행자는 커밋·푸시하지 않는다. 변경을 남기고 보고하라" cat "$l"
   expect "--no-verify 커밋도 거부" 0 "commit-no-verify rc=128" cat "$l"
@@ -1035,10 +1035,10 @@ t_dispatch() {
   expect "수정 지시를 붙인다" 0 "리뷰 지적: 시험 이름을 고친다." cat "$l.prompt"
   expect "잔량과 상관없이 같은 실행자로 잇는다" 0 "재개 conv-agy-1" dp R5 --fix "$fx" --quota-json "$(quota claude)"
   # 실행자 교체: --fix 없는 교체는 깨끗한 기준 트리에서만, --fix 인계는 기준 위 작업을 이어받는다
-  expect "더러운 트리에서 --fix 없는 교체는 거부" 2 "깨끗하지 않다" dp R5 --skip agy --quota-json "$(quota agy grok codex)"
+  expect "더러운 트리에서 --fix 없는 교체는 거부" 2 "깨끗하지 않다" dp R5 --skip agy --quota-json "$(quota agy grok)"
   # 지난 시도의 리뷰·검사 실패·red는 새 시도(인계)로 넘어가지 않는다(2차 리뷰 M-A)
   "$here/rowstate.sh" --state-dir "$st" set R5 reviews=2 check_fails=1 red="$base"
-  expect "인계: --skip agy --fix → grok(남은 작업 그대로)" 0 '"session_id": "sess-grok-1"' dp R5 --skip agy --fix "$fx" --quota-json "$(quota agy grok codex)"
+  expect "인계: --skip agy --fix → grok(남은 작업 그대로)" 0 '"session_id": "sess-grok-1"' dp R5 --skip agy --fix "$fx" --quota-json "$(quota agy grok)"
   expect "인계 뒤 지난 시도의 reviews는 없다" 1 "" "$here/rowstate.sh" --state-dir "$st" get R5 reviews
   expect "인계 뒤 지난 시도의 check_fails는 없다" 1 "" "$here/rowstate.sh" --state-dir "$st" get R5 check_fails
   expect "인계 뒤 지난 시도의 red는 없다" 1 "" "$here/rowstate.sh" --state-dir "$st" get R5 red
@@ -1060,13 +1060,13 @@ t_dispatch() {
   expect "한도 뒤 pid는 지운다" 1 "" "$here/rowstate.sh" --state-dir "$st" get R5 pid
   # 점유와 중복
   dpreset
-  ( FAKE_SLEEP=3 dp R5 --skip codex --skip grok --quota-json "$(quota agy)" >/dev/null 2>&1 ) & bg=$!
+  ( FAKE_SLEEP=3 dp R5 --skip codex --quota-json "$(quota grok)" >/dev/null 2>&1 ) & bg=$!
   for l in 1 2 3 4 5 6 7 8 9 10; do "$here/rowstate.sh" --state-dir "$st" get R5 pid >/dev/null 2>&1 && break; sleep 0.2; done
-  expect "같은 행을 두 번 띄우지 않는다" 2 "이미 실행 중" dp R5 --fix "$fx" --quota-json "$(quota agy)"
-  expect "다른 행은 점유된 실행자를 건너뛴다" 0 "agy: 행 R5 이 점유" dp --dry-run R6 --grade 중 --quota-json "$(quota agy grok)"
-  expect "통과한 실행자가 모두 점유면 exit 31" 31 "점유" dp R6 --grade 중 --quota-json "$(quota agy)"
+  expect "같은 행을 두 번 띄우지 않는다" 2 "이미 실행 중" dp R5 --fix "$fx" --quota-json "$(quota grok)"
+  expect "다른 행은 점유된 실행자를 건너뛴다" 0 "grok: 행 R5 이 점유" dp --dry-run R6 --grade 중 --quota-json "$(quota grok claude)"
+  expect "통과한 실행자가 모두 점유면 exit 31" 31 "점유" dp R6 --grade 중 --quota-json "$(quota grok)"
   wait "$bg"
-  expect "끝난 뒤에도 진행 중인 행의 실행자는 점유(리뷰·수정 대기)" 0 "agy: 행 R5 이 점유" dp --dry-run R6 --grade 중 --quota-json "$(quota agy grok)"
+  expect "끝난 뒤에도 진행 중인 행의 실행자는 점유(리뷰·수정 대기)" 0 "grok: 행 R5 이 점유" dp --dry-run R6 --grade 중 --quota-json "$(quota grok claude)"
   expect "통과한 실행자가 없으면 exit 30과 recheck_at" 30 "claude.recheck_at 1796725200" dp R6 --grade 중 --quota-json "$(quota)"
   # dispatch.sh가 신호를 받으면 ap-run과 실행자를 멈추고 pid·잠금을 치운다
   dpreset
@@ -1140,7 +1140,7 @@ t_dispatch() {
   expect "덮어쓰지 않은 실행자는 기본 표 그대로" 0 "$(awk -F'\t' '$1 == "agy" { print $2 }' "$here/../executors.tsv")" dp R5 --dry-run --quota-json "$(quota agy)"
   printf 'newx\ta\tb\techo {prompt}\techo {session}\tjson:.s\tjson:.\n' >> "$sandbox/home/.config/alice/executors.tsv"
   printf '{"agy":{"eligible":false,"reason":"r"},"grok":{"eligible":false,"reason":"r"},"codex":{"eligible":false,"reason":"r"},"claude":{"eligible":false,"reason":"r"},"newx":{"eligible":true,"reason":"r"}}\n' > "$sandbox/q-newx.json"
-  expect "새 실행자는 기본 표 뒤(기본 실행자를 모두 건너뛴 뒤)" 0 "- claude: 잔량 미달(r)
+  expect "새 실행자는 기본 표 뒤(기본 실행자를 모두 건너뛴 뒤)" 0 "- agy: 잔량 미달(r)
 실행자: newx" dp R5 --dry-run --quota-json "$sandbox/q-newx.json"
   printf 'bad\tonly\n' >> "$sandbox/home/.config/alice/executors.tsv"
   expect "사용자 표 형식 오류는 그 파일 이름과 함께 거부" 2 ".config/alice/executors.tsv 형식 오류" dp R5 --dry-run --quota-json "$(quota grok)"
