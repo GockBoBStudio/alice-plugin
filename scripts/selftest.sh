@@ -7,7 +7,7 @@ set -u
 # (dispatch.sh가 넣는 것)이 "메인" 쪽 시험에 섞이지 않게 지우고 시작한다.
 unset GIT_CONFIG_PARAMETERS AUTOPILOT_GIT_COMMON_DIR AUTOPILOT_EXECUTOR AUTOPILOT_ROW
 here=$(cd "$(dirname "$0")" && pwd)
-NAMES=(ap-config changeset rowstate status start brief brief-cautions brief-sources brief-check skill-text ap-run executor-hooks dispatch claude-hook merge merge-record row-check abort script-form script-live)
+NAMES=(ap-config changeset rowstate status start brief brief-cautions brief-sources brief-check skill-text ap-run executor-hooks dispatch claude-hook merge merge-record merge-shrink row-check abort script-form script-live)
 fails=0
 sandbox=""
 cleanup() { [ -n "$sandbox" ] && rm -rf "$sandbox"; }
@@ -98,6 +98,14 @@ t_ap-config() {
   expect "상태 기록이 있는 정상 --check" 0 "" "$cfg" --root "$sandbox" --check
   good_md | awk -v v='./rec' '{ print } /^- .병렬./ { printf "- %c상태 기록%c: %c%s%c\n", 96, 96, 96, v, 96 }' > "$sandbox/CLAUDE.md"
   expect "상태 기록에 <행> 없음 → exit 2" 2 "키 상태 기록: 설정 형식" "$cfg" --root "$sandbox" --optional "상태 기록"
+  # 기준선 축소: <경로 glob …>: <명령>. 경로는 루트 기준(:·..·절대 경로 없이), 명령은 비지 않는다
+  good_md | awk -v v='base/*.txt x/y.txt: ./shrink.sh -a "b: c"' '{ print } /^- .병렬./ { printf "- %c기준선 축소%c: %c%s%c\n", 96, 96, 96, v, 96 }' > "$sandbox/CLAUDE.md"
+  expect "기준선 축소 읽기" 0 'base/*.txt x/y.txt: ./shrink.sh -a "b: c"' "$cfg" --root "$sandbox" --optional "기준선 축소"
+  expect "기준선 축소가 있는 정상 --check" 0 "" "$cfg" --root "$sandbox" --check
+  for v in './shrink.sh' ': ./shrink.sh' 'base/x.txt: ' 'base/x.txt:   ' '/abs/x.txt: ./s' '../x.txt: ./s' 'a/../x.txt: ./s' 'a:b x.txt: ./s'; do
+    good_md | awk -v v="$v" '{ print } /^- .병렬./ { printf "- %c기준선 축소%c: %c%s%c\n", 96, 96, 96, v, 96 }' > "$sandbox/CLAUDE.md"
+    expect "기준선 축소 '$v' 는 형식 오류" 2 "키 기준선 축소: 설정 형식" "$cfg" --root "$sandbox" --check
+  done
   mk -e 's/^- `병합`/- `병함`/'
   expect "모르는 키(오타)" 2 "키 병함: 모르는 키" "$cfg" --root "$sandbox" --check
   mk -e 's/^- `병합`: `--no-ff`/- `검사`: `make`/'
@@ -120,7 +128,7 @@ t_ap-config() {
   # --table: spec_rows 하나에서 키 표를 낸다(저장소 밖에서도). 모든 키가 한 줄씩 있고 칸 안의 |는 \|
   expect "--table은 저장소 밖에서도 exit 0" 0 "| 키 | 필수 | 값 형식 | 예 |" env -C "$sandbox" "$cfg" --table
   local k n=0 pat
-  for k in "계획 파일" 검사 "전체 검사" "실행자 시험" "기준선 시험" "통합 필요" "사전 점검" 브랜치 병합 "도장 확인" "상태 기록" "보호 원칙" 주의사항 "의도 diff" "T1 경로" "리뷰 강도" "시간 한도" 병렬 "절전 방지"; do
+  for k in "계획 파일" 검사 "전체 검사" "실행자 시험" "기준선 시험" "통합 필요" "사전 점검" 브랜치 병합 "도장 확인" "상태 기록" "기준선 축소" "보호 원칙" 주의사항 "의도 diff" "T1 경로" "리뷰 강도" "시간 한도" 병렬 "절전 방지"; do
     pat=$(printf '| \140%s\140 |' "$k")
     if "$cfg" --table | grep -qF -e "$pat"; then n=$((n+1)); else echo "FAIL --table에 키 $k 줄이 없다"; fails=$((fails+1)); fi
   done
@@ -2197,6 +2205,111 @@ Row: R20"
   if plan_has "$d" R10; then echo "ok   상태 기록이 없으면 계획 파일을 건드리지 않는다"; else echo "FAIL 상태 기록 없이 R10 줄이 지워졌다"; fails=$((fails+1)); fi
   if [ "$(git -C "$d" log -1 --format='%(trailers:key=Row,valueonly)' main | head -n 1)" = R10 ]; then echo "ok   상태 기록이 없어도 Row 트레일러"; else echo "FAIL 상태 기록 없는 병합의 Row 트레일러: $(git -C "$d" log -1 --format=%B main)"; fails=$((fails+1)); fi
   expect "R10 완료" 0 "완료" $rsh get R10 status
+}
+
+# 기준선 축소 모래상자(mrr_box 위): comments.src의 줄 수가 base/count.txt 기준선을 넘지 않아야 하는 래칫.
+#   shrink.sh: 줄 수가 기준선보다 많으면 쓰지 않고 exit 1, 아니면 줄 수를 기준선에 쓰고 바뀐 트리에 축소 전 트리의 도장 수준을 옮긴다
+#   (NatCrit에서 이 일을 맡을 명령과 같은 꼴). 병합 트리의 표지 파일: SHRINKOUT(선언 밖 a.txt도 고침), SHRINKUNTR(새 untracked),
+#   SHRINKNOSTAMP(도장을 옮기지 않음)
+mrs_box() {
+  local d="$1"
+  mrr_box "$1" "$2" || return 1
+  printf 'c1\nc2\nc3\n' > "$d/comments.src"; mkdir -p "$d/base"; echo 3 > "$d/base/count.txt"
+  cat > "$d/shrink.sh" <<'SH'
+#!/bin/bash
+c=$(git rev-parse --path-format=absolute --git-common-dir)
+n=$(wc -l < comments.src | tr -d ' '); old=$(cat base/count.txt)
+[ "$n" -le "$old" ] || { echo "기준선이 는다: $old → $n(쓰지 않았다)"; exit 1; }
+k0=$(./key.sh worktree) || exit 1
+level=$(cat "$c/stamps/$k0" 2>/dev/null) || { echo "축소 전 트리에 도장이 없다"; exit 1; }
+echo "$n" > base/count.txt
+[ ! -e SHRINKOUT ] || echo shrink >> a.txt
+k1=$(./key.sh worktree) || exit 1
+[ -e SHRINKNOSTAMP ] || [ "$k1" = "$k0" ] || echo "$level" > "$c/stamps/$k1"
+[ ! -e SHRINKUNTR ] || echo junk > shrink.out
+exit 0
+SH
+  chmod +x "$d/shrink.sh"
+  (cd "$d" && ./check.sh >/dev/null) && git -C "$d" add -A && git -C "$d" commit -q -m "래칫" || return 1
+  mr_cfg "$d" -e 's/^- `상태 기록`: .*/&\
+- `기준선 축소`: `base\/*.txt: .\/shrink.sh`/'
+}
+# ms_row <본> <상태 디렉터리> <행> del|add|none [표지]: mr_row 뒤 comments.src에서 줄 하나를 지우거나(del) 더한(add) 커밋을 얹고
+#   head·리뷰를 다시 적는다(리뷰한 트리 = 끝)
+ms_row() {
+  local d="$1" sd="$2" r="$3" w="$1-$3"
+  mr_row "$d" "$sd" "$r" ${5:+"--with=$5"} || return 1
+  case "$4" in
+    del) awk 'NR > 1' "$w/comments.src" > "$w/c.new" && mv "$w/c.new" "$w/comments.src" ;;
+    add) echo extra >> "$w/comments.src" ;;
+    none) return 0 ;;
+  esac
+  (cd "$w" && ./check.sh >/dev/null) && git -C "$w" add -A && git -C "$w" commit -q -m "$r 주석 $4" || return 1
+  "$here/rowstate.sh" --state-dir "$sd" set "$r" head="$(git -C "$w" rev-parse HEAD)" reviews=2
+}
+
+t_merge-shrink() {
+  local d="$sandbox/mrs" sd="$sandbox/mrsst/rows" mr="$here/merge-row.sh" before c mark frag r
+  export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+  mrs_box "$d" "$sandbox/mrsst" || { echo "FAIL 모래상자 저장소를 못 만듦"; fails=$((fails+1)); return; }
+  local clean="test -z \"\$(git -C '$d' status --porcelain --untracked-files=no)\""
+
+  # 줄어든 수: 같은 병합 커밋이 기록(계획 파일)과 줄인 기준선을 함께 담는다
+  ms_row "$d" "$sd" R1 del || { echo "FAIL R1 준비"; fails=$((fails+1)); return; }
+  before=$(git -C "$d" rev-parse main)
+  expect "주석을 지운 행: 기준선을 줄여 병합" 0 "기준선 축소가 바꾼 파일(병합 커밋에 넣는다): base/count.txt" "$mr" --root "$d" --state-dir "$sd" R1
+  expect "병합 커밋의 기준선은 줄어든 수" 0 "2" git -C "$d" show main:base/count.txt
+  expect "대상에 새 first-parent 커밋은 병합 커밋 하나" 0 "1" git -C "$d" rev-list --first-parent --count "$before..main"
+  expect "줄인 기준선은 병합 커밋 자신의 변경(둘째 부모에는 없다)" 0 "base/count.txt" git -C "$d" diff --name-only main^2 main -- base
+  if plan_has "$d" R1; then echo "FAIL 상태 기록이 R1 줄을 지우지 않았다"; fails=$((fails+1)); else echo "ok   같은 병합 커밋에 상태 기록도 있다"; fi
+  expect "병합 뒤 본 worktree 깨끗" 0 "" sh -c "$clean"
+
+  # 줄어든 것이 없는 행도 명령은 돌고(병합마다), 바뀐 파일이 없다
+  ms_row "$d" "$sd" R2 none || { echo "FAIL R2 준비"; fails=$((fails+1)); return; }
+  expect "변화 없는 행: 축소 명령을 돌리고 바뀐 파일 없음" 0 "④ 기준선 축소: 바뀐 파일 없음" "$mr" --root "$d" --state-dir "$sd" R2
+  expect "변화 없으면 기준선 그대로" 0 "2" git -C "$d" show main:base/count.txt
+
+  # 늘어난 수: 축소 명령이 실패하면 병합하지 않는다(exit 4, 대상·계획 파일 그대로)
+  ms_row "$d" "$sd" R3 add || { echo "FAIL R3 준비"; fails=$((fails+1)); return; }
+  before=$(git -C "$d" rev-parse main)
+  expect "기준선이 느는 행 → exit 4" 4 "④ 기준선 축소가 exit 1" "$mr" --root "$d" --state-dir "$sd" R3
+  expect "늘어남 거부 뒤 대상 그대로" 0 "$before" git -C "$d" rev-parse main
+  expect "늘어남 거부 뒤 본 worktree 깨끗(기록한 계획 파일도 되돌림)" 0 "" sh -c "$clean"
+  expect "늘어남 거부 뒤 병합 진행 중이 아니다" 1 "" git -C "$d" rev-parse -q --verify MERGE_HEAD
+  expect "늘어남 거부 뒤 행은 병합 대기" 0 "병합 대기" "$here/rowstate.sh" --state-dir "$sd" get R3 status
+  expect "축소 출력 경로(ap-run 기록)" 0 "기준선이 는다" sh -c "cat '$sandbox/mrsst/runs/R3/'*-merge-shrink/output"
+
+  # 축소가 기준선을 쓴 뒤 거부되는 경우: 선언 밖 변경, 새 untracked, 줄인 트리에 도장 없음. 줄인 기준선도 되돌린다
+  for c in R4:SHRINKOUT:"선언한 경로(설정 \"기준선 축소\") 밖을 바꿨다" R5:SHRINKUNTR:"새 untracked 파일이 생겼다" R6:SHRINKNOSTAMP:"도장 확인을 통과하지 못한다"; do
+    r="${c%%:*}"; c="${c#*:}"; mark="${c%%:*}"; frag="${c#*:}"
+    ms_row "$d" "$sd" "$r" del "$mark" || { echo "FAIL $r 준비"; fails=$((fails+1)); return; }
+    before=$(git -C "$d" rev-parse main)
+    expect "$mark → exit 4" 4 "$frag" "$mr" --root "$d" --state-dir "$sd" "$r"
+    expect "$mark 뒤 대상 그대로" 0 "$before" git -C "$d" rev-parse main
+    expect "$mark 뒤 병합 진행 중이 아니다" 1 "" git -C "$d" rev-parse -q --verify MERGE_HEAD
+    expect "$mark 뒤 본 worktree의 기준선도 되돌림" 0 "2" cat "$d/base/count.txt"
+    case "$mark" in
+      SHRINKOUT) expect "선언 밖 변경(a.txt)은 남기고 보고" 0 " M a.txt" git -C "$d" status --porcelain --untracked-files=no; git -C "$d" checkout -q -- a.txt ;;
+      SHRINKUNTR) expect "새 untracked는 지우지 않는다" 0 "junk" cat "$d/shrink.out"; rm -f "$d/shrink.out" ;;
+    esac
+    expect "$mark 뒤 본 worktree 깨끗" 0 "" sh -c "$clean"
+  done
+
+  # 설정: --no-ff 없는 병합에 기준선 축소 → exit 2. 키가 없으면 축소하지 않는다(지금 동작)
+  mr_cfg "$d" -e '/^- `상태 기록`/d' -e 's/^- `병합`: .*/- `병합`: `--ff`/'
+  expect "--no-ff 없는 병합에 기준선 축소 → exit 2" 2 "설정 \"기준선 축소\" 값은 병합 커밋에 쓴다" "$mr" --root "$d" --state-dir "$sd" R7
+  # 상태 기록 없이 기준선 축소만: 병합 커밋이 줄인 기준선을 담고 계획 파일은 건드리지 않는다
+  mr_cfg "$d" -e 's/^- `병합`: .*/- `병합`: `--no-ff`/'
+  ms_row "$d" "$sd" R8 del || { echo "FAIL R8 준비"; fails=$((fails+1)); return; }
+  expect "상태 기록 없이 기준선 축소만" 0 "기준선 축소가 바꾼 파일(병합 커밋에 넣는다): base/count.txt" "$mr" --root "$d" --state-dir "$sd" R8
+  expect "상태 기록 없이도 병합 커밋의 기준선은 줄어든 수" 0 "1" git -C "$d" show main:base/count.txt
+  if plan_has "$d" R8; then echo "ok   상태 기록이 없으면 계획 파일은 그대로"; else echo "FAIL 상태 기록 없이 R8 줄이 지워졌다"; fails=$((fails+1)); fi
+  expect "상태 기록 없이 축소한 병합 뒤 본 worktree 깨끗" 0 "" sh -c "$clean"
+  mr_cfg "$d" -e '/^- `기준선 축소`/d'
+  ms_row "$d" "$sd" R7 del || { echo "FAIL R7 준비"; fails=$((fails+1)); return; }
+  expect "키가 없으면 축소 없이 병합" 0 "줄을 지운다" "$mr" --root "$d" --state-dir "$sd" R7
+  expect "키가 없으면 기준선 그대로" 0 "1" git -C "$d" show main:base/count.txt
+  expect "키가 없으면 축소 단계 출력이 없다" 1 "" sh -c "ls -d '$sandbox/mrsst/runs/R7/'*-merge-shrink 2>/dev/null"
 }
 
 # ab_orphan <명령...>: 명령을 고아로 띄워(부모가 곧 끝나 init이 거둔다) pid를 낸다

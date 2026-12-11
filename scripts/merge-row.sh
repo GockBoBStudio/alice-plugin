@@ -47,26 +47,29 @@
 #      (설정 "계획 파일" glob)만 stage하고, HEAD·MERGE_HEAD가 그대로인지, 스냅숏과 다른 경로가 계획 파일 안뿐인지, 새 untracked가
 #      없는지, 그 트리가 여전히 "도장 확인"을 통과하는지 본다. 메시지는 "Merge: <행> (<브랜치>)"와 트레일러 Row: <행>,
 #      Accept-Red: <행 상태 red>(있을 때), 기록 명령의 트레일러. 그래서 기록 커밋이 따로 생기지 않는다.
+#      설정 "기준선 축소"(<경로 glob …>: <명령>)가 있으면 기록 뒤 병합 트리에서 그 명령을 ap-run.sh "시간 한도"로 돌린다(병합마다,
+#      줄어든 것이 없어도). 선언한 경로만 stage해 같은 병합 커밋에 넣고, 명령 실패·기록 뒤 트리와 선언 밖 경로가 다름·새 untracked면
+#      병합하지 않는다. 도장 확인은 기록·축소를 마친 트리로 한 번 한다(축소한 트리의 도장은 명령이 맞춘다).
 #      설정이 없으면 기록 없이 같은 병합 커밋(Row·Accept-Red 트레일러)을 만들고 계획 파일은 메인이 쓴다.
 #      어느 쪽이든 커밋 직전에 git hook run --ignore-missing pre-merge-commit을 부르고(git commit은 병합을 끝낼 때 그 hook을
 #      부르지 않는다. git hook run이 없는 git이면 시작할 때 exit 2), git commit이 pre-commit·commit-msg hook을 부른다.
 #      되돌림은 이 실행이 만든 병합 상태만(git merge --abort, 기록한 계획 파일 포함): 계획 파일 밖의 변경은 누구의 것인지 가를 수
 #      없으므로 지우지 않고 보고한다. HEAD나 MERGE_HEAD가 이 실행의 것이 아니면 되돌리지 않고 exit 2(수동 확인).
-#      기록 실패·경로 대조·도장 불일치·hook 거부면 되돌리고 exit 4, 신호면 되돌리고 128+n. 커밋하는 동안 받은 신호는 커밋이 끝난 뒤
+#      기록·축소 실패·경로 대조·도장 불일치·hook 거부면 되돌리고 exit 4, 신호면 되돌리고 128+n. 커밋하는 동안 받은 신호는 커밋이 끝난 뒤
 #      판정한다: 병합 커밋이 만들어졌으면 되감지 않고 128+n(다시 부르면 ⑤부터).
 #   ⑤ merge-base --is-ancestor로 브랜치(지금 끝)가 대상에 들어갔는지 확인한다.
 #   ⑥ 행 상태 파일에 status=완료를 쓰고 pid를 지운다.
 #   ⑦ git worktree remove(깨끗하지 않으면 git이 거부, --force 없음) 뒤 git branch -d(-D 경로 없음).
 #      git은 어느 worktree에든 체크아웃된 브랜치를 지우지 않으므로 worktree를 먼저 지운다.
 #      worktree remove는 .gitignore에 걸린 파일(로컬 .env, 빌드 산출물)을 묻지 않고 함께 지운다.
-# 선택 설정(도장 확인·의도 diff·전체 검사·병합·상태 기록)은 줄이 없을 때만 건너뛴다. 줄이 있는데 읽지 못하면 exit 2.
+# 선택 설정(도장 확인·의도 diff·전체 검사·병합·상태 기록·기준선 축소)은 줄이 없을 때만 건너뛴다. 줄이 있는데 읽지 못하면 exit 2.
 # 끝에 병합 해시를 낸다(상태 기록이 없으면 계획 파일에 적을 해시). 검사가 길 수 있으므로 메인은 백그라운드로 띄우고 종료 코드로 판정한다.
 # exit 0  병합·정리 끝
 #      1  반영 단계 검사 실패(병합을 되돌림, ap-run 출력 경로를 냄)
 #      2  거부(상태·기록·깨끗함·리뷰 패스 모자람·red 없음·행 브랜치 커밋의 Row 트레일러), 도장 없음, 쓰는 법·설정 오류, git hook run 없음,
 #         "병합 안 됨: 원인 확인"(⑤·⑦), 대상 병합 실패, ④를 되돌릴 수 없음(HEAD·MERGE_HEAD가 이 실행의 것이 아님: 수동 확인)
 #      3  반영 단계 충돌(병합을 되돌림): 한 번 풀어 볼지 보류-막힘으로 둘지는 메인이 정한다
-#      4  ④ 상태 기록 실패(기록 명령 실패·트레일러 형식·계획 파일 밖 변경·새 untracked·병합 상태 바뀜·기록 뒤 도장 불일치·
+#      4  ④ 상태 기록·기준선 축소 실패(기록·축소 명령 실패·선언 밖 변경·트레일러 형식·계획 파일 밖 변경·새 untracked·병합 상태 바뀜·기록 뒤 도장 불일치·
 #         pre-merge-commit·병합 커밋 hook 거부): 병합을 되돌림(계획 파일 밖 변경은 남기고 보고), 대상 그대로,
 #         행은 병합 대기. 출력이 "④ 사용자 승인 필요"면 행을 보류-결정으로 두고 사용자에게 묻는다(승인 줄은 사용자가 쓴다).
 #         그 밖에 인수가 통과하지 않으면 행 worktree로 돌려 고친다. 설정·기록 명령 탓이면 고친 뒤 다시 부른다
@@ -118,6 +121,13 @@ full_cmd=$(opt "전체 검사") || exit 2
 merge_opt=$(opt "병합") || exit 2
 [ -n "$merge_opt" ] || merge_opt="--no-ff"
 record_cmd=$(opt "상태 기록") || exit 2
+shrink_cfg=$(opt "기준선 축소") || exit 2
+shrink_cmd=""; shrink_in=(); shrink_out=()
+if [ -n "$shrink_cfg" ]; then
+  shrink_cmd="${shrink_cfg#*: }"
+  read -r -a shrink_globs <<< "${shrink_cfg%%: *}"
+  for g in "${shrink_globs[@]}"; do shrink_in+=(":(glob)$g"); shrink_out+=(":(exclude,glob)$g"); done
+fi
 recorded=0
 # 상태 기록이 쓸 수 있는 경로: 설정 "계획 파일"의 glob(git pathspec). 기록 뒤 그 밖이 바뀌었으면 병합하지 않는다
 plan_in=(); plan_out=()
@@ -126,14 +136,19 @@ if [ -n "$record_cmd" ]; then
   read -r -a plan_globs <<< "$plan_glob"
   for g in "${plan_globs[@]}"; do plan_in+=(":(glob)$g"); plan_out+=(":(exclude,glob)$g"); done
 fi
+# own_in: 이 실행이 병합 트리에 쓸 수 있는 경로(계획 파일·기준선 축소). 되돌릴 때 stage해 merge --abort가 함께 되돌린다
+own_in=(${plan_in[@]+"${plan_in[@]}"} ${shrink_in[@]+"${shrink_in[@]}"})
+own_out=(${plan_out[@]+"${plan_out[@]}"} ${shrink_out[@]+"${shrink_out[@]}"})
+stage_own() { [ "${#own_in[@]}" -eq 0 ] || mg add -u -- "${own_in[@]}"; }
 # ④는 병합 커밋 앞에 pre-merge-commit hook을 git hook run으로 부른다(git 2.36 이상)
 mg hook run -h 2>&1 | grep -q -e '--ignore-missing' || die "이 git은 'git hook run --ignore-missing'을 지원하지 않는다(git 2.36 이상): 병합 커밋 전에 pre-merge-commit hook을 부를 수 없어 병합하지 않는다"
-if [ -n "$record_cmd" ]; then
+for k in "상태 기록:$record_cmd" "기준선 축소:$shrink_cmd"; do
+  [ -n "${k#*:}" ] || continue
   case " $merge_opt " in
     *" --no-ff "*) ;;
-    *) die "설정 \"상태 기록\"은 병합 커밋에 쓴다: 설정 \"병합\"에 --no-ff가 있어야 한다(지금 '$merge_opt')" ;;
+    *) die "설정 \"${k%%:*}\" 값은 병합 커밋에 쓴다: 설정 \"병합\"에 --no-ff가 있어야 한다(지금 '$merge_opt')" ;;
   esac
-fi
+done
 
 # ① 상태·기록·깨끗함
 rs exists "$row" || die "행 $row 의 상태 파일이 없다($state_dir)"
@@ -154,9 +169,9 @@ target=$(mg symbolic-ref --short -q HEAD) || die "본 worktree $main_wt 가 브�
 # 지난 실행이 ④ 도중 멈춘 흔적: 본 worktree에 이 행 브랜치 쪽 MERGE_HEAD
 if mh=$(mg rev-parse -q --verify MERGE_HEAD); then
   if bt=$(mg rev-parse -q --verify "refs/heads/$branch") && mg merge-base --is-ancestor "$mh" "$bt"; then
-    # 그 실행이 만든 병합 상태만 되돌린다: 기록 명령이 쓴 계획 파일은 stage해 merge --abort가 함께 되돌리고,
+    # 그 실행이 만든 병합 상태만 되돌린다: 기록·축소 명령이 쓴 경로는 stage해 merge --abort가 함께 되돌리고,
     #   그 밖의 변경은 누구의 것인지 가를 수 없으므로 남긴다(아래 깨끗함 확인이 멈춘다)
-    [ -z "$record_cmd" ] || mg add -u -- "${plan_in[@]}" >/dev/null 2>&1
+    stage_own >/dev/null 2>&1
     mg merge --abort || die "본 worktree의 지난 대상 병합을 git merge --abort로 되돌리지 못했다: git status로 확인한다"
     say "① 지난 실행이 본 worktree에 남긴 대상 병합(MERGE_HEAD ${mh:0:12})을 되돌렸다"
   else
@@ -413,7 +428,7 @@ if [ "$status" = "병합 대기" ] && ! mg merge-base --is-ancestor "$tip" "$tar
     die "행 상태의 red 커밋 $red 이 브랜치 끝 ${tip:0:12} 의 조상이 아니다: red를 다시 확인해 적는다(rowstate.sh set $row red=<커밋>)"
   fi
   untracked0=$(mg ls-files --others --exclude-standard)
-  rec_pid=""; hook_pid=""; work=""
+  rec_pid=""; shr_pid=""; hook_pid=""; work=""
   # same_merge: 본 worktree가 이 실행이 만든 병합 상태 그대로다(HEAD = 대상, MERGE_HEAD = 판정한 끝)
   same_merge() { [ "$(mg rev-parse HEAD)" = "$target_sha" ] && [ "$(mg rev-parse -q --verify MERGE_HEAD)" = "$tip" ]; }
   # undo4: 이 실행이 만든 병합 상태만 되돌린다(git merge --abort). 기록 명령이 쓴 계획 파일은 먼저 stage해 abort가 함께 되돌린다.
@@ -433,7 +448,7 @@ if [ "$status" = "병합 대기" ] && ! mg merge-base --is-ancestor "$tip" "$tar
       echo "merge-row: MERGE_HEAD가 판정한 끝 ${tip:0:12} 이 아니라 ${mh:0:12} 다: 되돌리지 않았다" >&2
       return 1
     fi
-    [ -z "$record_cmd" ] || mg add -u -- "${plan_in[@]}" >/dev/null 2>&1
+    stage_own >/dev/null 2>&1
     if ! out=$(mg merge --abort 2>&1); then
       echo "$out" >&2
       echo "merge-row: git merge --abort가 실패했다" >&2
@@ -454,7 +469,7 @@ $left" >&2
   on_sig4() {
     trap '' INT TERM HUP
     local p
-    for p in $rec_pid $hook_pid; do kill -TERM "$p" 2>/dev/null; wait "$p" 2>/dev/null; done
+    for p in $rec_pid $shr_pid $hook_pid; do kill -TERM "$p" 2>/dev/null; wait "$p" 2>/dev/null; done
     echo "merge-row: ④ 도중 신호를 받았다" >&2
     undo4 || manual4 "④ 도중 신호를 받았고 대상 병합을 되돌리지 못했다"
     echo "merge-row: 대상 병합을 되돌렸다" >&2
@@ -503,12 +518,31 @@ $left" >&2
       if grep -Eiq '^(Row|Accept-Red):' "$work/trailers"; then
         fail4 "④ 상태 기록이 Row·Accept-Red 트레일러를 남겼다(merge-row.sh가 쓴다)"
       fi
-      if [ -n "$stamp_cmd" ]; then
-        probe=$(mg commit-tree "$(mg write-tree)" -p "$target_sha" -p "$tip" -m "merge-row 기록 판정용") || fail4 "④ 판정용 커밋 객체를 만들지 못했다"
-        if ! out=$(stamp_ok "$probe" 2>&1); then
-          echo "$out"
-          fail4 "④ 상태 기록 뒤 병합 트리가 도장 확인을 통과하지 못한다(기록 명령이 검사가 보는 파일을 바꿨다)"
-        fi
+    fi
+    if [ -n "$shrink_cmd" ]; then
+      # 기준선 축소: 기록까지 끝난 트리(계획 파일은 stage됨)를 기준으로 선언한 경로만 바뀌었는지 본다
+      snap2=$(mg write-tree) || fail4 "④ 기록 뒤 트리를 읽지 못했다"
+      out_dir="$(dirname "$state_dir")/runs/$row/$(date -u +%Y%m%dT%H%M%SZ)-merge-shrink"
+      say "④ 병합 트리의 기준선을 줄인다: $shrink_cmd"
+      (cd "$main_wt" && exec "$here/ap-run.sh" --root "$main_wt" --out "$out_dir" "시간 한도" -- bash -c "$shrink_cmd") &
+      shr_pid=$!
+      wait "$shr_pid"; rc=$?; shr_pid=""
+      # 명령이 쓴 선언 경로는 곧바로 stage한다: 커밋도 되돌림(undo4)도 이 경로를 다룬다
+      mg add -u -- "${shrink_in[@]}" || fail4 "④ 줄인 기준선을 stage하지 못했다"
+      [ "$rc" -eq 0 ] || fail4 "④ 기준선 축소가 exit $rc: 기준선이 늘었거나 명령이 실패했다(출력 $out_dir)"
+      same_merge || fail4 "④ 기준선 축소 도중 병합 상태(HEAD·MERGE_HEAD)가 바뀌었다: 축소 명령은 git 상태를 바꾸지 않고 선언한 경로만 쓴다"
+      outside=$({ mg diff --name-only "$snap2" -- . "${shrink_out[@]}"; mg diff --cached --name-only "$snap2" -- . "${shrink_out[@]}"; } | sort -u)
+      [ -z "$outside" ] || fail4 "④ 기준선 축소가 선언한 경로(설정 \"기준선 축소\") 밖을 바꿨다(이 실행 밖의 변경일 수 있어 그 경로는 그대로 둔다): $(echo $outside)"
+      fresh=$(mg ls-files --others --exclude-standard | grep -Fvx -f <(printf '%s\n' "$untracked0") || true)
+      [ -z "$fresh" ] || fail4 "④ 기준선 축소 뒤 새 untracked 파일이 생겼다(커밋에 들어가지 않는다. 지우지 않고 둔다): $(echo $fresh)"
+      shrunk=$(mg diff --cached --name-only "$snap2" -- "${shrink_in[@]}")
+      if [ -n "$shrunk" ]; then say "④ 기준선 축소가 바꾼 파일(병합 커밋에 넣는다): $(echo $shrunk)"; else say "④ 기준선 축소: 바뀐 파일 없음"; fi
+    fi
+    if [ -n "$record_cmd$shrink_cmd" ] && [ -n "$stamp_cmd" ]; then
+      probe=$(mg commit-tree "$(mg write-tree)" -p "$target_sha" -p "$tip" -m "merge-row 기록 판정용") || fail4 "④ 판정용 커밋 객체를 만들지 못했다"
+      if ! out=$(stamp_ok "$probe" 2>&1); then
+        echo "$out"
+        fail4 "④ 상태 기록·기준선 축소 뒤 병합 트리가 도장 확인을 통과하지 못한다(기록 명령이 검사가 보는 파일을 바꿨거나 축소 명령이 줄인 트리에 도장을 맞추지 않았다)"
       fi
     fi
     {
@@ -516,11 +550,11 @@ $left" >&2
       [ -z "$red" ] || printf 'Accept-Red: %s\n' "$red"
       grep -v '^[[:space:]]*$' "$work/trailers" || true
     } > "$work/msg"
-    # 커밋 직전: 병합 상태 그대로, 커밋할 트리는 병합 트리와 계획 파일에서만 다르다(기록이 없으면 같다)
+    # 커밋 직전: 병합 상태 그대로, 커밋할 트리는 병합 트리와 계획 파일·축소 경로에서만 다르다(둘 다 없으면 같다)
     same_merge || fail4 "④ 커밋 직전 병합 상태(HEAD·MERGE_HEAD)가 이 실행의 것이 아니다"
     idx=$(mg write-tree) || fail4 "④ 커밋할 트리를 읽지 못했다"
-    if [ -n "$record_cmd" ]; then
-      [ -z "$(mg diff --name-only "$snap" "$idx" -- . "${plan_out[@]}")" ] || fail4 "④ 커밋할 트리가 병합 트리와 계획 파일 밖에서 다르다"
+    if [ -n "$record_cmd$shrink_cmd" ]; then
+      [ -z "$(mg diff --name-only "$snap" "$idx" -- . "${own_out[@]}")" ] || fail4 "④ 커밋할 트리가 병합 트리와 계획 파일·기준선 축소 경로 밖에서 다르다"
     else
       [ "$idx" = "$snap" ] || fail4 "④ 커밋할 트리가 병합 트리와 다르다"
     fi
