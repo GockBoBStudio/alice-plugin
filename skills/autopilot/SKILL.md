@@ -6,7 +6,7 @@ description: 사용자가 자리를 비운 채 계획 파일의 남은 행을 �
 # 자율 진행 (Autopilot)
 
 남은 일은 계획 파일, 행의 기계 상태는 `scripts/rowstate.sh`, 완료 기록은 병합 커밋이다. 압축·재시작 뒤에는 이 셋에서 이어 간다.
-관련 파일: `SETUP.md`(도입), `executors.md`(실행자 판단), `executors.tsv`(우선순위·모델·명령 틀, `~/.config/alice/executors.tsv`가 있으면 그것), `scripts/agent-quota.py`(잔량 판정, agy 5h 기준은 `~/.config/alice/quota.json`의 `min_5h`), `scripts/`(각 머리 주석에 쓰는 법·종료 코드).
+관련 파일: `SETUP.md`(도입), `executors.md`(실행자 판단), `executors.tsv`(우선순위·모델·명령 틀, `~/.config/alice/executors.tsv`의 줄이 같은 이름 줄을 덮어씀), `scripts/agent-quota.py`(잔량 판정, agy 5h 기준은 `~/.config/alice/quota.json`의 `min_5h`), `scripts/`(각 머리 주석에 쓰는 법·종료 코드).
 규칙은 원칙이고 괄호는 예시다. 예시 밖은 원칙(되돌리기 쉬운가, 의도 검사가 통과하는가, 다른 작업과 부딪히는가)으로 판단한다.
 
 ## 0. 시작 (사용자가 아직 있을 때)

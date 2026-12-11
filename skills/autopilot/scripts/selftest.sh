@@ -41,6 +41,8 @@ good_md() {
 - `시간 한도`: `abc`
 MD
 }
+cs_md() { good_md; printf '\n## 서브에이전트 브리프에 항상 넣을 규칙\n- 시작 전 디스크를 본다.\n'; }
+seen_now() { mkdir -p "$XDG_CACHE_HOME/alice" && date +%s > "$XDG_CACHE_HOME/alice/hook-seen"; }
 # mk <sed 인자...>: 정상 사본에 sed를 적용해 sandbox/CLAUDE.md로 쓴다
 mk() { good_md | sed "$@" > "$sandbox/CLAUDE.md"; }
 
@@ -147,7 +149,7 @@ cs_repo() {
   local d="$sandbox/cs"
   rm -rf "$d"; mkdir -p "$d/docs/plans" "$d/a" "$d/b" "$d/mig"
   git init -q "$d" || return 1
-  good_md > "$d/CLAUDE.md"
+  cs_md > "$d/CLAUDE.md"
   cs_cfg '- `T1 경로`: `mig/ docs/*.md`'
   cat > "$d/docs/plans/plan_x.md" <<'MD'
 ## 행
@@ -676,6 +678,7 @@ t_start() {
   local as="$here/ap-start.sh" d="$sandbox/cs" q="$sandbox/quota.json" sleeper out cpid i sd="$sandbox/st3"
   cs_repo || { echo "FAIL 모래상자 저장소를 못 만듦"; fails=$((fails+1)); return; }
   rm -rf "$sd"
+  seen_now
   cat > "$q" <<'JSON'
 {"codex":{"eligible":false,"reason":"주간 사용 89% > 허용 85.7%","five_hour_used_pct":0,"weekly_used_pct":89,"weekly_allowed_used_pct":85.7},
  "agy":{"eligible":true,"reason":"통과","five_hour_remaining_pct":98,"weekly_used_pct":10,"weekly_allowed_used_pct":42.9},
@@ -696,6 +699,7 @@ JSON
   expect "행 상태 어긋남 → exit 10" 10 "브랜치 없음" "$as" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd"
   rm -rf "$sd"
   # claude-hook 등록: Bash·Agent·SendMessage를 모두 받아야 한다(Bash만이면 brief 표지 경고가 나지 않는다)
+  seen_now
   expect "claude-hook 등록됨 → exit 0" 0 "등록됨(Bash·Agent·SendMessage)" env HOME="$sandbox/nohome" "$as" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd"
   local pc="$sandbox/plug" pas="$sandbox/plug/skills/autopilot/scripts/ap-start.sh"
   rm -rf "$pc"; mkdir -p "$pc/skills/autopilot" && cp -R "$here" "$pc/skills/autopilot/scripts"
@@ -703,7 +707,14 @@ JSON
   expect "matcher가 Bash뿐(플러그인 밖) → exit 10과 고칠 줄" 10 "받지 않는 도구: Agent SendMessage" env HOME="$sandbox/nohome" "$pas" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd"
   rm -f "$d/.claude/settings.json"
   expect "등록 없음(플러그인 밖) → exit 10" 10 "받지 않는 도구: Bash Agent SendMessage" env HOME="$sandbox/nohome" "$pas" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd"
-  expect "settings 등록 없이 플러그인 hooks.json만으로 등록됨" 0 "등록됨(Bash·Agent·SendMessage)" env HOME="$sandbox/nohome" "$as" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd"
+  seen_now
+  expect "settings 등록 없이 플러그인 hook이 이 세션에 돌면 등록됨" 0 "등록됨(Bash·Agent·SendMessage)" env HOME="$sandbox/nohome" "$as" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd"
+  echo $(( $(date +%s) - 120 )) > "$XDG_CACHE_HOME/alice/hook-seen"
+  expect "hook 표지가 낡으면 → exit 10(새 세션)" 10 "hook이 이 세션에 로드되지 않았다: 새 세션을 열어라" env HOME="$sandbox/nohome" "$as" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd"
+  rm -f "$XDG_CACHE_HOME/alice/hook-seen"
+  expect "hook 표지가 없으면 → exit 10(새 세션)" 10 "hook이 이 세션에 로드되지 않았다: 새 세션을 열어라" env HOME="$sandbox/nohome" "$as" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd"
+  printf '{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"x"}]}]}}\n' | env XDG_CACHE_HOME="$XDG_CACHE_HOME" "$here/claude-hook.sh" >/dev/null
+  expect "claude-hook.sh가 남긴 표지로 등록됨" 0 "등록됨(Bash·Agent·SendMessage)" env HOME="$sandbox/nohome" "$as" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd"
   cp -R "$here/../../../.claude-plugin" "$here/../../../hooks" "$pc/"
   expect "플러그인 사본의 hooks.json도 등록으로 센다" 0 "등록됨(Bash·Agent·SendMessage)" env HOME="$sandbox/nohome" "$pas" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd"
   mkdir -p "$d/.claude" && printf '{"enabledPlugins":{"alice@skills-dir":false}}\n' > "$d/.claude/settings.json"
@@ -719,6 +730,11 @@ JSON
   sed -i.bak -e '/^- `검사`:/d' "$d/CLAUDE.md" && rm -f "$d/CLAUDE.md.bak"
   expect "설정이 틀리면 exit 2" 2 "키 검사" "$as" --root "$d" --no-sleep-guard
   good_md > "$d/CLAUDE.md"
+  expect "보호 원칙 절이 없으면 exit 2" 2 "보호 원칙 절 '## 서브에이전트 브리프에 항상 넣을 규칙'이 없거나 비었다" env HOME="$sandbox/nohome" "$as" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd"
+  { good_md; printf '\n## 서브에이전트 브리프에 항상 넣을 규칙\n\n## 뒤 절\n- x\n'; } > "$d/CLAUDE.md"
+  expect "보호 원칙 절이 비면 exit 2" 2 "없거나 비었다" env HOME="$sandbox/nohome" "$as" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd"
+  cs_md > "$d/CLAUDE.md"
+  seen_now
 
   # 절전 방지: 세션 pid에 묶고, 세션이 끝나면 사라진다
   expect "없는 세션 pid는 exit 2" 2 "세션 pid" "$as" --root "$d" --quota-json "$q" --session-pid 999999 --state-dir "$sd"
@@ -1119,8 +1135,15 @@ t_dispatch() {
   expect "tsv의 빈 칸은 줄 번호와 함께 거부" 2 "3번째 칸이 비었다" env PATH="$sandbox/fakebin:$sandbox/toolbin:/usr/bin:/bin" HOME="$sandbox/home" \
     "$sandbox/skillcopy/scripts/dispatch.sh" --root "$d" --state-dir "$st" --dry-run R5 --quota-json "$(quota grok)"
   mkdir -p "$sandbox/home/.config/alice"
-  awk -F'\t' -v OFS='\t' '$1 == "grok" { $2 = "grok-user-override"; $3 = "grok-user-override" } { print }' "$here/../executors.tsv" > "$sandbox/home/.config/alice/executors.tsv"
-  expect "~/.config/alice/executors.tsv가 플러그인 기본값보다 먼저" 0 "grok-user-override" dp R5 --dry-run --quota-json "$(quota grok)"
+  awk -F'\t' -v OFS='\t' '$1 == "grok" { $2 = "grok-user-override"; $3 = "grok-user-override"; print }' "$here/../executors.tsv" > "$sandbox/home/.config/alice/executors.tsv"
+  expect "~/.config/alice/executors.tsv의 줄이 같은 이름 기본 줄을 덮어쓴다" 0 "grok-user-override" dp R5 --dry-run --quota-json "$(quota grok)"
+  expect "덮어쓰지 않은 실행자는 기본 표 그대로" 0 "$(awk -F'\t' '$1 == "agy" { print $2 }' "$here/../executors.tsv")" dp R5 --dry-run --quota-json "$(quota agy)"
+  printf 'newx\ta\tb\techo {prompt}\techo {session}\tjson:.s\tjson:.\n' >> "$sandbox/home/.config/alice/executors.tsv"
+  printf '{"agy":{"eligible":false,"reason":"r"},"grok":{"eligible":false,"reason":"r"},"codex":{"eligible":false,"reason":"r"},"claude":{"eligible":false,"reason":"r"},"newx":{"eligible":true,"reason":"r"}}\n' > "$sandbox/q-newx.json"
+  expect "새 실행자는 기본 표 뒤(기본 실행자를 모두 건너뛴 뒤)" 0 "- claude: 잔량 미달(r)
+실행자: newx" dp R5 --dry-run --quota-json "$sandbox/q-newx.json"
+  printf 'bad\tonly\n' >> "$sandbox/home/.config/alice/executors.tsv"
+  expect "사용자 표 형식 오류는 그 파일 이름과 함께 거부" 2 ".config/alice/executors.tsv 형식 오류" dp R5 --dry-run --quota-json "$(quota grok)"
   rm -f "$sandbox/home/.config/alice/executors.tsv"
   expect "덮어쓰기가 없으면 플러그인 기본값" 0 "$(awk -F'\t' '$1 == "grok" { print $2 }' "$here/../executors.tsv")" dp R5 --dry-run --quota-json "$(quota grok)"
   printf '{"min_5h": 75}\n' > "$sandbox/home/.config/alice/quota.json"
@@ -1239,6 +1262,14 @@ t_claude-hook() {
   }
   command -v jq >/dev/null || { echo "FAIL jq 없음"; fails=$((fails+1)); return; }
   rm -rf "$d"; mkdir -p "$d" && git -C "$d" init -q && printf '## autopilot\n' > "$d/CLAUDE.md"
+  mkdir -p "$sandbox/apdir" && printf '## autopilot\n' > "$sandbox/apdir/CLAUDE.md"
+  export CLAUDE_PROJECT_DIR="$sandbox/apdir"
+  rm -f "$XDG_CACHE_HOME/alice/hook-seen"
+  chk "판정 단서(프로젝트 디렉터리·cwd의 절)가 하나도 없으면 아무것도 하지 않는다" '' "$(CLAUDE_PROJECT_DIR= HKCWD=/ hk Bash sub1 'git commit --no-verify -m x')"
+  if [ -s "$XDG_CACHE_HOME/alice/hook-seen" ]; then echo "ok   판정을 건너뛰어도 hook-seen 표지를 남긴다"; else echo "FAIL hook-seen 표지 없음"; fails=$((fails+1)); fi
+  mkdir -p "$sandbox/apcrlf" && printf '# x\r\n\r\n## autopilot\r\n' > "$sandbox/apcrlf/CLAUDE.md"
+  chk "CRLF CLAUDE.md의 ## autopilot 절도 찾는다" '--no-verify 금지' "$(CLAUDE_PROJECT_DIR="$sandbox/apcrlf" HKCWD=/ hk Bash - 'git commit --no-verify -m x')"
+  rm -rf "$sandbox/apcrlf"
   local other="$sandbox/hook-other" plain="$sandbox/hook-plain"
   rm -rf "$other" "$plain"; mkdir -p "$other/sub" "$plain" && git -C "$other" init -q
   chk "CLAUDE.md 없는 프로젝트에서는 아무것도 하지 않는다" '' "$(CLAUDE_PROJECT_DIR="$other" HKCWD="$other" hk Bash sub1 'git commit --no-verify -m x')"
@@ -1374,7 +1405,7 @@ MD
   printf '{"row":"R8","status":"진행","worktree":"%s"}\n' "$sandbox/hk-ghost" > "$d/.autopilot/rows/R8.json"
   printf '{"row":"R9","status":"진행","worktree":"%s"}\n' "$d-wt" > "$d/.autopilot/rows/R9.json"
   chk "사고 꼴: 저장소 밖 cwd에서 행 worktree들의 조상을 rm -rf 거부" "$W" "$(HKCWD=/ CLAUDE_PROJECT_DIR="$d" hk Bash sub1 "rm -rf $sandbox")"
-  chk "프로젝트 디렉터리 없이도 대상이 든 저장소에서 보호 경로를 모은다" "$W" "$(HKCWD=/ CLAUDE_PROJECT_DIR= hk Bash sub1 "rm -rf $d-wt")"
+  chk "프로젝트 디렉터리 없이도 대상이 든 저장소에서 보호 경로를 모은다" "$W" "$(HKCWD=/ hk Bash sub1 "rm -rf $d-wt")"
   chk "본 worktree에서 다른 행 worktree를 rm -rf 거부" "$W" "$(hk Bash sub1 "rm -rf $d-wt")"
   chk "glob으로 잡은 worktree도 거부" "$W" "$(HKCWD=/ hk Bash sub1 "cd $sandbox && rm -rf hook-proj*")"
   chk "자기 worktree 자체(rm -rf .)도 거부" "$W" "$(HKCWD="$d-wt" hk Bash sub1 'rm -rf .')"
@@ -1431,7 +1462,7 @@ MD
   chk "mv 목적지가 행 상태 파일이면 거부" "$W" "$(hk Bash sub1 'mv x .autopilot/rows/R7.json')"
   chk "mv -t 목적지가 .autopilot/ 아래면 거부" "$W" "$(hk Bash sub1 'mv -t .autopilot/rows x')"
   chk "mv 목적지가 worktree면 통과(안으로 옮김)" '' "$(hk Bash sub1 "mv $sandbox/hk-other $d-wt/server/")"
-  chk "프로젝트 디렉터리 없고 cwd·대상이 저장소 밖이어도 아래의 worktree를 찾아 거부" "$W" "$(HKCWD=/ CLAUDE_PROJECT_DIR= hk Bash sub1 "rm -rf $sandbox")"
+  chk "프로젝트 디렉터리 없고 cwd·대상이 저장소 밖이어도 아래의 worktree를 찾아 거부" "$W" "$(HKCWD=/ hk Bash sub1 "rm -rf $sandbox")"
   # 아래 찾기는 이미 모은 보호 경로로 판정한 뒤에만: 느린 find(시간 한도 넘김)가 있어도 아는 조상 지움은 곧바로 거부한다
   mkdir -p "$sandbox/slowfind" && printf '#!/bin/sh\nsleep 4\n' > "$sandbox/slowfind/find" && chmod +x "$sandbox/slowfind/find"
   chk "느린 아래 찾기에도 아는 조상 지움은 거부(fail open 아님)" "$W" "$(PATH="$sandbox/slowfind:$PATH" AP_HOOK_TIMEOUT=2 HKCWD=/ CLAUDE_PROJECT_DIR="$d" hk Bash sub1 "rm -rf $sandbox")"
@@ -1444,7 +1475,7 @@ MD
   chk "행 상태에 없는 임시 worktree의 git worktree remove는 통과" '' "$(hk Bash sub1 "git worktree remove --force $sandbox/hk-tmpwt")"
   chk "임시 클론 안 git clean은 통과" '' "$(HKCWD="$sandbox/hk-clone" hk Bash sub1 'git clean -fdx')"
   chk "행 worktree는 여전히 거부" "$W" "$(hk Bash sub1 "rm -rf $d-wt")"
-  chk "행 worktree의 조상은 여전히 거부" "$W" "$(HKCWD=/ CLAUDE_PROJECT_DIR= hk Bash sub1 "rm -rf $sandbox")"
+  chk "행 worktree의 조상은 여전히 거부" "$W" "$(HKCWD=/ hk Bash sub1 "rm -rf $sandbox")"
   chk "본 worktree 루트의 이름 거르개 find -delete는 통과" '' "$(hk Bash sub1 "find . -name '*.orig' -delete")"
   chk "하위 폴더의 rm -rf .* 는 . .. 를 빼고 통과" '' "$(HKCWD="$d-wt/server" hk Bash sub1 'rm -rf .*')"
   mkdir -p "$sandbox/hk-many" && (cd "$sandbox/hk-many" && for i in $(seq 1 1200); do : > "f$i"; done)
@@ -1506,6 +1537,7 @@ EOF')"
   if [ -n "$leak" ]; then echo "FAIL 다른 스크립트가 claude-hook.sh에 기댄다(보조 층이어야 한다): $leak"; fails=$((fails+1)); else echo "ok   다른 스크립트는 claude-hook.sh에 기대지 않는다"; fi
   printf '%s\n' 'x=$(dirname "$0")/claude-hook.sh' > "$sandbox/leak-probe.sh"
   if grep -nE '/claude-hook\.sh' "$sandbox/leak-probe.sh" | grep -vE '^[0-9]+:[[:space:]]*#' | grep -q .; then echo "ok   보조 층 검사는 dirname 꼴도 잡는다"; else echo "FAIL 보조 층 검사가 dirname 꼴을 놓친다"; fails=$((fails+1)); fi
+  unset CLAUDE_PROJECT_DIR
 }
 
 # mr_box: merge-row.sh·abort-row.sh 시험용 모래상자. 본 저장소 $1(main), 상태 디렉터리 $2/rows.
@@ -2588,6 +2620,7 @@ SH
 }
 
 sandbox=$(mktemp -d "${TMPDIR:-/tmp}/ap-selftest.XXXXXX") || exit 1
+export XDG_CACHE_HOME="$sandbox/xdg-cache"
 want=("$@"); [ $# -gt 0 ] || want=("${NAMES[@]}")
 for n in "${want[@]}"; do
   if ! declare -F "t_$n" >/dev/null; then echo "시험 이름 $n 없음(있는 것: ${NAMES[*]})" >&2; exit 2; fi

@@ -5,8 +5,8 @@
 #   exit 0  전부 통과
 #   exit 10 사람이 볼 것이 있다(도장 hook 미설치, claude-hook 미등록, .autopilot/이 git에 무시되지 않음, 행 상태 어긋남)
 # claude-hook 등록: 프로젝트 .claude/settings.json·settings.local.json, ~/.claude/settings.json·켜진 플러그인 hooks/hooks.json의 hooks.PreToolUse 가운데
-#   명령이 claude-hook.sh인 항목의 matcher가 Bash·Agent·SendMessage를 모두 받아야 한다(정규식 전체 일치, 빈 값·*는 모두).
-#   exit 3  절전 방지를 걸 Claude 세션을 못 찾음(--session-pid <pid> 또는 --no-sleep-guard)
+#   명령이 claude-hook.sh인 항목의 matcher가 Bash·Agent·SendMessage를 모두 받아야 하고(정규식 전체 일치, 빈 값·*는 모두), 이 세션에서
+#   hook이 돌았어야 한다: claude-hook.sh가 남긴 ${XDG_CACHE_HOME:-~/.cache}/alice/hook-seen이 60초 안(Bash로 부른 ap-start 직전에 돈다).#   exit 3  절전 방지를 걸 Claude 세션을 못 찾음(--session-pid <pid> 또는 --no-sleep-guard)
 #   exit 2  설정·쓰는 법 오류
 # 절전 방지(B3): caffeinate -ims -w <Claude 세션 pid>. 세션이 끝나면 같이 끝나고 만료가 없다. 시간(-t)·-d는 쓰지 않는다.
 #   설정 "절전 방지"의 명령이 있으면 그 명령에 -w <세션 pid>를 덧붙여 건다(-t·-d·-w가 든 설정은 무시하고 기본 명령).
@@ -39,6 +39,15 @@ rc=0
 echo "== 설정"
 "$here/ap-config.sh" --root "$root" --check || exit 2
 echo "ok"
+
+echo "== 보호 원칙"
+gt=$("$here/ap-config.sh" --root "$root" "보호 원칙") || exit 2
+if tr -d '\r' < "$root/CLAUDE.md" | awk -v t="## $gt" '$0 == t { f = 1; next } f && /^## / { exit } f && NF { n = 1 } END { exit !n }'; then
+  echo "있음(## $gt)"
+else
+  echo "CLAUDE.md에 보호 원칙 절 '## $gt'이 없거나 비었다: 실행자 브리프에 항상 넣을 규칙을 그 절에 적는다" >&2
+  exit 2
+fi
 
 echo "== 실행자 잔량"
 if [ -n "$quota_json" ]; then q=$(cat "$quota_json" 2>&1); qrc=$?; else q=$(python3 -I "$here/agent-quota.py" 2>&1); qrc=$?; fi
@@ -145,9 +154,16 @@ EOF
   done
   [ "$hit" -eq 1 ] || miss="$miss $tool"
 done
-if [ -z "$miss" ]; then
+seen=$(cat "${XDG_CACHE_HOME:-$HOME/.cache}/alice/hook-seen" 2>/dev/null)
+if [ -n "$miss" ]; then
+  :
+elif [[ "$seen" =~ ^[0-9]+$ ]] && [ $(( $(date +%s) - seen )) -le 60 ]; then
   echo "등록됨(Bash·Agent·SendMessage)"
 else
+  echo "hook이 이 세션에 로드되지 않았다: 새 세션을 열어라(claude-hook.sh 표지 ${XDG_CACHE_HOME:-~/.cache}/alice/hook-seen이 없거나 60초보다 낡았다)"
+  rc=10
+fi
+if [ -n "$miss" ]; then
   echo "claude-hook.sh가 받지 않는 도구:$miss. 플러그인 alice를 켜거나(claude plugin enable alice@skills-dir), .claude/settings.json의 hooks.PreToolUse에 {\"matcher\":\"Bash|Agent|SendMessage\",\"hooks\":[{\"type\":\"command\",\"command\":\"$here/claude-hook.sh\"}]}를 더한다"
   rc=10
 fi

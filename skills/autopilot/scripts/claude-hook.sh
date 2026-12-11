@@ -31,26 +31,28 @@
 #       적은 pending·pending_sha)와 대조한다. 대기가 있는데 그 prompt.md와 다른 프롬프트(표지 있음), 대기가 없는데 brief.sh 표지
 #       ("<!-- brief.sh 행=")가 든 프롬프트(dispatch.sh를 거치지 않은 실행자 발송), 대기 중에 표지 없는 프롬프트(실행자 발송이면
 #       prompt.md 전문을 보낸다)면 경고한다. 대기가 없을 때 표지 없는 프롬프트(리뷰·조사 서브에이전트)는 그대로 둔다.
-# 등록: 프로젝트 .claude/settings.json의 hooks.PreToolUse에 matcher "Bash|Agent|SendMessage"로 건다(REPL 호출 자체는 절대 걸지
-#       않는다: REPL을 막으면 code mode 전체가 막힌다). ap-start.sh가 등록을 확인한다.
+# 등록: 플러그인 alice의 hooks/hooks.json이 PreToolUse에 matcher "Bash|Agent|SendMessage"로 건다(REPL 호출 자체는 절대 걸지
+#       않는다: REPL을 막으면 code mode 전체가 막힌다). CLAUDE_PROJECT_DIR·hook cwd의 본 worktree CLAUDE.md에 "## autopilot" 절이
+#       있을 때만 판정하고, 판정 전에 ${XDG_CACHE_HOME:-~/.cache}/alice/hook-seen에 시각을 남긴다(ap-start.sh가 이 세션에서 hook이 도는지 본다).
 main() {
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 
 ap_on() {
-  local c m any=0
+  local c m
   for c in "$@"; do
     [ -n "$c" ] && [ -d "$c" ] || continue
     m=$(git -C "$c" worktree list --porcelain 2>/dev/null | awk '/^worktree /{ print substr($0, 10); exit }')
-    if [ -n "$m" ]; then any=1; elif [ "$c" = "${CLAUDE_PROJECT_DIR:-}" ]; then any=1; m="$c"; else continue; fi
-    grep -q '^## autopilot$' "$m/CLAUDE.md" 2>/dev/null && return 0
+    [ -n "$m" ] || m="$c"
+    tr -d '\r' < "$m/CLAUDE.md" 2>/dev/null | grep -qx '## autopilot' && return 0
   done
-  [ "$any" -eq 0 ]
+  return 1
 }
 
 # 바깥: 판정을 시간 한도 안에서 돌린다. 넘기거나 실패하면 아무것도 내지 않는다(통과)
 if [ "${1:-}" != --inner ]; then
   in=$(cat) || exit 0
+  { mkdir -p "${XDG_CACHE_HOME:-$HOME/.cache}/alice" && date +%s > "${XDG_CACHE_HOME:-$HOME/.cache}/alice/hook-seen"; } 2>/dev/null
   out=$(printf '%s' "$in" | perl -e 'alarm shift; exec @ARGV or exit 0' "${AP_HOOK_TIMEOUT:-8}" /bin/bash "$0" --inner 2>/dev/null) || out=""
   [ -z "$out" ] || printf '%s\n' "$out"
   exit 0

@@ -95,8 +95,9 @@ state_dir=$(rs dir) || exit 2
 main_wt=$(git -C "$root" worktree list --porcelain | awk '/^worktree /{ print substr($0, 10); exit }')
 [ -n "$main_wt" ] || die "본 worktree를 찾지 못했다"
 runs="$(dirname "$state_dir")/runs/$row"
-tsv="${XDG_CONFIG_HOME:-$HOME/.config}/alice/executors.tsv"
-[ -f "$tsv" ] || tsv="$skill/executors.tsv"
+tsv="$skill/executors.tsv"
+user_tsv="${XDG_CONFIG_HOME:-$HOME/.config}/alice/executors.tsv"
+[ -f "$user_tsv" ] || user_tsv=""
 hooks="$skill/executor-githooks"
 lock="$(dirname "$state_dir")/dispatch.lock"
 
@@ -278,10 +279,12 @@ if [ "$dry" -eq 0 ]; then
   fi
 fi
 
-# 4. 실행자 표: 주석이 아닌 줄은 머리 뒤에 탭 7칸, 빈 칸 없음
-tsv_bad=$(grep -v '^#' "$tsv" | awk -F'\t' 'NR > 1 && NF > 0 { if (NF != 7) { print NR ": 칸 " NF "개"; next } for (i = 1; i <= 7; i++) if ($i == "") { print NR ": " i "번째 칸이 비었다"; next } }')
-[ -z "$tsv_bad" ] || die "$tsv 형식 오류(주석을 뺀 줄 번호, 칸은 탭 7개 · 빈 칸 없음, 없는 값은 -): $tsv_bad"
-tsv_rows() { grep -v '^#' "$tsv" | awk -F'\t' 'NR > 1 && NF == 7'; }
+# 4. 실행자 표: 주석이 아닌 줄은 탭 7칸, 빈 칸 없음. 사용자 표의 줄은 기본 표의 같은 이름 줄을 그 자리에서 바꾸고 새 이름은 끝에 붙는다
+for f in "$tsv" ${user_tsv:+"$user_tsv"}; do
+  tsv_bad=$(grep -v '^#' "$f" | awk -F'\t' 'NF == 0 || $1 == "실행자" { next } { if (NF != 7) { print NR ": 칸 " NF "개"; next } for (i = 1; i <= 7; i++) if ($i == "") { print NR ": " i "번째 칸이 비었다"; next } }')
+  [ -z "$tsv_bad" ] || die "$f 형식 오류(주석을 뺀 줄 번호, 칸은 탭 7개 · 빈 칸 없음, 없는 값은 -): $tsv_bad"
+done
+tsv_rows() { grep -hv '^#' "$tsv" ${user_tsv:+"$user_tsv"} | awk -F'\t' 'NF != 7 || $1 == "실행자" { next } !($1 in o) { ord[++n] = $1 } { o[$1] = $0 } END { for (i = 1; i <= n; i++) print o[ord[i]] }'; }
 tsv_names() { tsv_rows | cut -f1; }
 busy_by() { # <실행자>: 점유한 다른 행 ID(상태가 진행이거나 pid가 살아 있는 행)
   local r e p
