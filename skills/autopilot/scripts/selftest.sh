@@ -5,7 +5,7 @@ main() {
 set -u
 # 모래상자 시험은 메인·실행자 환경을 스스로 만든다(xgit·ygit·dispatch.sh). 실행자 안에서 돌 때 물려받은 실행자 환경
 # (dispatch.sh가 넣는 것)이 "메인" 쪽 시험에 섞이지 않게 지우고 시작한다.
-unset GIT_CONFIG_PARAMETERS AUTOPILOT_GIT_COMMON_DIR AUTOPILOT_EXECUTOR AUTOPILOT_ROW
+unset GIT_CONFIG_PARAMETERS AUTOPILOT_GIT_COMMON_DIR AUTOPILOT_EXECUTOR AUTOPILOT_ROW XDG_CONFIG_HOME CLAUDE_PROJECT_DIR
 here=$(cd "$(dirname "$0")" && pwd)
 NAMES=(ap-config changeset rowstate status start brief brief-cautions brief-sources brief-check skill-text ap-run executor-hooks dispatch claude-hook merge merge-record merge-shrink row-check abort script-form script-live)
 fails=0
@@ -158,7 +158,7 @@ MD
   echo base > "$d/a/f.txt"
   printf '.autopilot/\n' > "$d/.gitignore"
   mkdir -p "$d/.claude"
-  printf '{"hooks":{"PreToolUse":[{"matcher":"Bash|Agent|SendMessage","hooks":[{"type":"command","command":"$HOME/.claude/skills/autopilot/scripts/claude-hook.sh"}]}]}}\n' > "$d/.claude/settings.json"
+  printf '{"hooks":{"PreToolUse":[{"matcher":"Bash|Agent|SendMessage","hooks":[{"type":"command","command":"%s/claude-hook.sh"}]}]}}\n' "$here" > "$d/.claude/settings.json"
   git -C "$d" add -A && git -C "$d" -c user.name=t -c user.email=t@t commit -q -m base || return 1
 }
 cs_commit() { git -C "$sandbox/cs" add -A && git -C "$sandbox/cs" -c user.name=t -c user.email=t@t commit -q -m "$1"; }
@@ -677,7 +677,7 @@ t_start() {
   cs_repo || { echo "FAIL 모래상자 저장소를 못 만듦"; fails=$((fails+1)); return; }
   rm -rf "$sd"
   cat > "$q" <<'JSON'
-{"codex":{"eligible":false,"reason":"주간 사용 89% > 허용 85.7%","five_hour_remaining_pct":100,"weekly_used_pct":89,"weekly_allowed_used_pct":85.7},
+{"codex":{"eligible":false,"reason":"주간 사용 89% > 허용 85.7%","five_hour_used_pct":0,"weekly_used_pct":89,"weekly_allowed_used_pct":85.7},
  "agy":{"eligible":true,"reason":"통과","five_hour_remaining_pct":98,"weekly_used_pct":10,"weekly_allowed_used_pct":42.9},
  "claude":{"eligible":true,"reason":"통과","five_hour_used_pct":5,"weekly_used_pct":47,"weekly_allowed_used_pct":57.1}}
 JSON
@@ -697,10 +697,20 @@ JSON
   rm -rf "$sd"
   # claude-hook 등록: Bash·Agent·SendMessage를 모두 받아야 한다(Bash만이면 brief 표지 경고가 나지 않는다)
   expect "claude-hook 등록됨 → exit 0" 0 "등록됨(Bash·Agent·SendMessage)" env HOME="$sandbox/nohome" "$as" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd"
+  local pc="$sandbox/plug" pas="$sandbox/plug/skills/autopilot/scripts/ap-start.sh"
+  rm -rf "$pc"; mkdir -p "$pc/skills/autopilot" && cp -R "$here" "$pc/skills/autopilot/scripts"
   sed -i.bak -e 's/Bash|Agent|SendMessage/Bash/' "$d/.claude/settings.json" && rm -f "$d/.claude/settings.json.bak"
-  expect "matcher가 Bash뿐 → exit 10과 고칠 줄" 10 "받지 않는 도구: Agent SendMessage" env HOME="$sandbox/nohome" "$as" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd"
+  expect "matcher가 Bash뿐(플러그인 밖) → exit 10과 고칠 줄" 10 "받지 않는 도구: Agent SendMessage" env HOME="$sandbox/nohome" "$pas" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd"
   rm -f "$d/.claude/settings.json"
-  expect "등록 없음 → exit 10" 10 "받지 않는 도구: Bash Agent SendMessage" env HOME="$sandbox/nohome" "$as" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd"
+  expect "등록 없음(플러그인 밖) → exit 10" 10 "받지 않는 도구: Bash Agent SendMessage" env HOME="$sandbox/nohome" "$pas" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd"
+  expect "settings 등록 없이 플러그인 hooks.json만으로 등록됨" 0 "등록됨(Bash·Agent·SendMessage)" env HOME="$sandbox/nohome" "$as" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd"
+  cp -R "$here/../../../.claude-plugin" "$here/../../../hooks" "$pc/"
+  expect "플러그인 사본의 hooks.json도 등록으로 센다" 0 "등록됨(Bash·Agent·SendMessage)" env HOME="$sandbox/nohome" "$pas" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd"
+  mkdir -p "$d/.claude" && printf '{"enabledPlugins":{"alice@skills-dir":false}}\n' > "$d/.claude/settings.json"
+  expect "꺼진 플러그인의 hook은 등록이 아니다 → exit 10" 10 "받지 않는 도구: Bash Agent SendMessage" env HOME="$sandbox/nohome" "$as" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd"
+  printf '{"enabledPlugins":{"alice@skills-dir":true}}\n' > "$d/.claude/settings.local.json"
+  expect "local 설정이 다시 켜면 등록됨" 0 "등록됨(Bash·Agent·SendMessage)" env HOME="$sandbox/nohome" "$as" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd"
+  rm -rf "$pc" "$d/.claude/settings.local.json"
   git -C "$d" checkout -q -- .claude/settings.json
   # 행 상태 디렉터리는 git에 무시돼야 한다
   printf 'x\n' > "$d/.gitignore"
@@ -1108,6 +1118,15 @@ t_dispatch() {
   awk -F'\t' -v OFS='\t' '$1 == "grok" { $3 = "" } { print }' "$here/../executors.tsv" > "$sandbox/skillcopy/executors.tsv"
   expect "tsv의 빈 칸은 줄 번호와 함께 거부" 2 "3번째 칸이 비었다" env PATH="$sandbox/fakebin:$sandbox/toolbin:/usr/bin:/bin" HOME="$sandbox/home" \
     "$sandbox/skillcopy/scripts/dispatch.sh" --root "$d" --state-dir "$st" --dry-run R5 --quota-json "$(quota grok)"
+  mkdir -p "$sandbox/home/.config/alice"
+  awk -F'\t' -v OFS='\t' '$1 == "grok" { $2 = "grok-user-override"; $3 = "grok-user-override" } { print }' "$here/../executors.tsv" > "$sandbox/home/.config/alice/executors.tsv"
+  expect "~/.config/alice/executors.tsv가 플러그인 기본값보다 먼저" 0 "grok-user-override" dp R5 --dry-run --quota-json "$(quota grok)"
+  rm -f "$sandbox/home/.config/alice/executors.tsv"
+  expect "덮어쓰기가 없으면 플러그인 기본값" 0 "$(awk -F'\t' '$1 == "grok" { print $2 }' "$here/../executors.tsv")" dp R5 --dry-run --quota-json "$(quota grok)"
+  printf '{"min_5h": 75}\n' > "$sandbox/home/.config/alice/quota.json"
+  expect "~/.config/alice/quota.json의 min_5h가 잔량 기준 기본값" 0 "75.0" env HOME="$sandbox/home" python3 -I -B -c 'import importlib.util, sys; s = importlib.util.spec_from_file_location("q", sys.argv[1]); m = importlib.util.module_from_spec(s); s.loader.exec_module(m); print(m.user_min_5h())' "$here/agent-quota.py"
+  rm -f "$sandbox/home/.config/alice/quota.json"
+  expect "잔량 기준 덮어쓰기가 없으면 90" 0 "90" env HOME="$sandbox/home" python3 -I -B -c 'import importlib.util, sys; s = importlib.util.spec_from_file_location("q", sys.argv[1]); m = importlib.util.module_from_spec(s); s.loader.exec_module(m); print(m.user_min_5h())' "$here/agent-quota.py"
   # --start: 대상 브랜치 끝에서 행 브랜치·worktree를 만들고 거기서 위임한다
   dpreset; git -C "$d" checkout -q main
   expect "--start 미리보기는 만들지 않는다" 0 "--start(미리보기)" dp --dry-run R5b --grade 중 --start "$sandbox/dp-R5b" --quota-json "$(quota agy)"
@@ -1219,7 +1238,18 @@ t_claude-hook() {
     fi
   }
   command -v jq >/dev/null || { echo "FAIL jq 없음"; fails=$((fails+1)); return; }
-  rm -rf "$d"; mkdir -p "$d" && git -C "$d" init -q
+  rm -rf "$d"; mkdir -p "$d" && git -C "$d" init -q && printf '## autopilot\n' > "$d/CLAUDE.md"
+  local other="$sandbox/hook-other" plain="$sandbox/hook-plain"
+  rm -rf "$other" "$plain"; mkdir -p "$other/sub" "$plain" && git -C "$other" init -q
+  chk "CLAUDE.md 없는 프로젝트에서는 아무것도 하지 않는다" '' "$(CLAUDE_PROJECT_DIR="$other" HKCWD="$other" hk Bash sub1 'git commit --no-verify -m x')"
+  printf '# 다른 프로젝트\n\n## 빌드\n- autopilot 아님\n' > "$other/CLAUDE.md"
+  chk "## autopilot 절 없는 CLAUDE.md면 아무것도 하지 않는다" '' "$(CLAUDE_PROJECT_DIR="$other" HKCWD="$other/sub" hk Bash sub1 'git commit --no-verify -m x')"
+  chk "저장소 아닌 프로젝트 디렉터리(절 없음)도 아무것도 하지 않는다" '' "$(CLAUDE_PROJECT_DIR="$plain" HKCWD="$plain" hk Bash sub1 'git commit --no-verify -m x')"
+  chk "## autopilot 절 있는 프로젝트는 판정한다" '--no-verify 금지' "$(CLAUDE_PROJECT_DIR="$d" HKCWD="$d" hk Bash sub1 'git commit --no-verify -m x')"
+  chk "프로젝트가 달라도 cwd가 autopilot 저장소면 판정한다" '--no-verify 금지' "$(CLAUDE_PROJECT_DIR="$other" HKCWD="$d" hk Bash sub1 'git commit --no-verify -m x')"
+  printf '## autopilot\n' > "$plain/CLAUDE.md"
+  chk "저장소 아닌 프로젝트 디렉터리라도 절이 있으면 판정한다" '--no-verify 금지' "$(CLAUDE_PROJECT_DIR="$plain" HKCWD=/ hk Bash - 'git commit --no-verify -m x')"
+  rm -rf "$other" "$plain"
 
   chk "git commit --no-verify 거부" '"permissionDecision": "deny"' "$(hk Bash - 'git commit --no-verify -m x')"
   chk "거부 메시지가 고칠 방법을 말한다" 'make verify로 도장을' "$(hk Bash - 'git commit -m x --no-verify')"

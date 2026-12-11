@@ -37,6 +37,17 @@ main() {
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 
+ap_on() {
+  local c m any=0
+  for c in "$@"; do
+    [ -n "$c" ] && [ -d "$c" ] || continue
+    m=$(git -C "$c" worktree list --porcelain 2>/dev/null | awk '/^worktree /{ print substr($0, 10); exit }')
+    if [ -n "$m" ]; then any=1; elif [ "$c" = "${CLAUDE_PROJECT_DIR:-}" ]; then any=1; m="$c"; else continue; fi
+    grep -q '^## autopilot$' "$m/CLAUDE.md" 2>/dev/null && return 0
+  done
+  [ "$any" -eq 0 ]
+}
+
 # 바깥: 판정을 시간 한도 안에서 돌린다. 넘기거나 실패하면 아무것도 내지 않는다(통과)
 if [ "${1:-}" != --inner ]; then
   in=$(cat) || exit 0
@@ -262,6 +273,7 @@ hook_main() {
   in=$(cat) || return 0
   tool=$(printf '%s' "$in" | jq -r '.tool_name // empty') || return 0
   cwd=$(printf '%s' "$in" | jq -r '.cwd // empty')
+  ap_on "${CLAUDE_PROJECT_DIR:-}" "$cwd" || return 0
   [ -n "$cwd" ] && [ -d "$cwd" ] || cwd="${CLAUDE_PROJECT_DIR:-$PWD}"
   case "$tool" in
     Bash)

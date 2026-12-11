@@ -4,14 +4,14 @@
 #   → ap-status.sh.
 #   exit 0  전부 통과
 #   exit 10 사람이 볼 것이 있다(도장 hook 미설치, claude-hook 미등록, .autopilot/이 git에 무시되지 않음, 행 상태 어긋남)
-# claude-hook 등록: 프로젝트 .claude/settings.json·settings.local.json, ~/.claude/settings.json의 hooks.PreToolUse 가운데
+# claude-hook 등록: 프로젝트 .claude/settings.json·settings.local.json, ~/.claude/settings.json·켜진 플러그인 hooks/hooks.json의 hooks.PreToolUse 가운데
 #   명령이 claude-hook.sh인 항목의 matcher가 Bash·Agent·SendMessage를 모두 받아야 한다(정규식 전체 일치, 빈 값·*는 모두).
 #   exit 3  절전 방지를 걸 Claude 세션을 못 찾음(--session-pid <pid> 또는 --no-sleep-guard)
 #   exit 2  설정·쓰는 법 오류
 # 절전 방지(B3): caffeinate -ims -w <Claude 세션 pid>. 세션이 끝나면 같이 끝나고 만료가 없다. 시간(-t)·-d는 쓰지 않는다.
 #   설정 "절전 방지"의 명령이 있으면 그 명령에 -w <세션 pid>를 덧붙여 건다(-t·-d·-w가 든 설정은 무시하고 기본 명령).
 #   같은 세션에 이미 걸려 있으면 다시 걸지 않는다.
-# 잔량: python3 -I ~/.claude/scripts/agent-quota.py 의 JSON을 executor 4행 표로. --quota-json은 그 JSON 대신 읽을 파일(시험용).
+# 잔량: python3 -I scripts/agent-quota.py 의 JSON을 executor 4행 표로. --quota-json은 그 JSON 대신 읽을 파일(시험용).
 main() {
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
@@ -41,7 +41,7 @@ echo "== 설정"
 echo "ok"
 
 echo "== 실행자 잔량"
-if [ -n "$quota_json" ]; then q=$(cat "$quota_json" 2>&1); qrc=$?; else q=$(python3 -I "$HOME/.claude/scripts/agent-quota.py" 2>&1); qrc=$?; fi
+if [ -n "$quota_json" ]; then q=$(cat "$quota_json" 2>&1); qrc=$?; else q=$(python3 -I "$here/agent-quota.py" 2>&1); qrc=$?; fi
 {
   printf '실행자\t판정\t사용\t사유\n'
   for name in agy grok codex claude; do
@@ -53,7 +53,7 @@ if [ -n "$quota_json" ]; then q=$(cat "$quota_json" 2>&1); qrc=$?; else q=$(pyth
         else
           [$n, (if $e.eligible then "가능" else "불가" end),
            (if $n == "grok" then "주기 " + ($e.cycle_used_pct | pct) + "/허용 " + ($e.cycle_allowed_used_pct | pct)
-            elif $n == "claude" then "5h " + ($e.five_hour_used_pct | pct) + " 주간 " + ($e.weekly_used_pct | pct) + "/허용 " + ($e.weekly_allowed_used_pct | pct)
+            elif $n == "claude" or $n == "codex" then "5h " + ($e.five_hour_used_pct | pct) + " 주간 " + ($e.weekly_used_pct | pct) + "/허용 " + ($e.weekly_allowed_used_pct | pct)
             else "5h 잔량 " + ($e.five_hour_remaining_pct | pct) + " 주간 " + ($e.weekly_used_pct | pct) + "/허용 " + ($e.weekly_allowed_used_pct | pct) end),
            ($e.reason // "-")]
         end | @tsv' 2>/dev/null \
@@ -117,15 +117,29 @@ else
 fi
 
 echo "== claude-hook 등록"
+settings=("$root/.claude/settings.local.json" "$root/.claude/settings.json" "$HOME/.claude/settings.json")
+sources=("${settings[@]}")
+proot=$(cd "$here/../../.." && pwd -P)
+pname=$(jq -r '.name // empty' "$proot/.claude-plugin/plugin.json" 2>/dev/null)
+if [ -n "$pname" ] && [ -f "$proot/hooks/hooks.json" ]; then
+  on=true
+  for sf in "${settings[@]}"; do
+    v=$(jq -r --arg p "$pname@" '[.enabledPlugins // {} | to_entries[] | select(.key | startswith($p)) | .value | tostring] | first // empty' "$sf" 2>/dev/null)
+    [ -z "$v" ] || { on="$v"; break; }
+  done
+  [ "$on" = false ] || sources+=("$proot/hooks/hooks.json")
+fi
 miss=""
 for tool in Bash Agent SendMessage; do
   hit=0
-  for sf in "$root/.claude/settings.json" "$root/.claude/settings.local.json" "$HOME/.claude/settings.json"; do
+  for sf in "${sources[@]}"; do
     [ -f "$sf" ] || continue
+    ms=$(jq -r '.hooks.PreToolUse[]? | select(any(.hooks[]?; (.command // "") | test("claude-hook\\.sh"))) | .matcher // "" | if . == "" then "*" else . end' "$sf" 2>/dev/null)
+    [ -n "$ms" ] || continue
     while IFS= read -r m; do
       if [ -z "$m" ] || [ "$m" = "*" ] || [[ "$tool" =~ ^($m)$ ]]; then hit=1; break; fi
     done <<EOF
-$(jq -r '.hooks.PreToolUse[]? | select(any(.hooks[]?; (.command // "") | test("claude-hook\\.sh"))) | .matcher // ""' "$sf" 2>/dev/null)
+$ms
 EOF
     [ "$hit" -eq 0 ] || break
   done
@@ -134,7 +148,7 @@ done
 if [ -z "$miss" ]; then
   echo "등록됨(Bash·Agent·SendMessage)"
 else
-  echo "claude-hook.sh가 받지 않는 도구:$miss. .claude/settings.json의 hooks.PreToolUse에 {\"matcher\":\"Bash|Agent|SendMessage\",\"hooks\":[{\"type\":\"command\",\"command\":\"\$HOME/.claude/skills/autopilot/scripts/claude-hook.sh\"}]}를 더한다"
+  echo "claude-hook.sh가 받지 않는 도구:$miss. 플러그인 alice를 켜거나(claude plugin enable alice@skills-dir), .claude/settings.json의 hooks.PreToolUse에 {\"matcher\":\"Bash|Agent|SendMessage\",\"hooks\":[{\"type\":\"command\",\"command\":\"$here/claude-hook.sh\"}]}를 더한다"
   rc=10
 fi
 

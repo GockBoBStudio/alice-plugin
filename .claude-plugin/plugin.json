@@ -1,0 +1,9 @@
+{
+  "$schema": "https://anthropic.com/claude-code/plugin.schema.json",
+  "name": "alice",
+  "version": "0.1.0",
+  "description": "계획 파일의 행을 실행자에게 위임해 리뷰·검사·병합까지 자율 진행하는 autopilot 스킬과 그 가드 hook",
+  "author": {
+    "name": "5GockBoB"
+  }
+}

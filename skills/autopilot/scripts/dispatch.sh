@@ -19,7 +19,7 @@
 #   --resume <세션>      기록된 실행자의 이 세션을 잇는다
 #   --skip <실행자>      이 실행자를 빼고 새로 고른다(여러 번). 기록된 세션을 잇지 않는다(실행자 교체)
 #   --grade 상|중        행 줄에 "등급: 상|중"이 없을 때만 준다
-#   --quota-json <파일>  잔량 JSON(시험용). 없으면 python3 -I ~/.claude/scripts/agent-quota.py
+#   --quota-json <파일>  잔량 JSON(시험용). 없으면 python3 -I scripts/agent-quota.py
 #   --dry-run            방식·실행자·모델·명령과 보낼 프롬프트 전문을 stdout에 내고 끝낸다(아무것도 띄우거나 쓰지 않음, exit 0)
 #   --sent <실행 디렉터리> [--session <id>]
 #                        Claude 차례(exit 20) 뒤 메인이 실제로 보냈음을 적는다: 그 실행의 브리프를 "지난 발송"(재개 때 새 주의사항
@@ -95,7 +95,8 @@ state_dir=$(rs dir) || exit 2
 main_wt=$(git -C "$root" worktree list --porcelain | awk '/^worktree /{ print substr($0, 10); exit }')
 [ -n "$main_wt" ] || die "본 worktree를 찾지 못했다"
 runs="$(dirname "$state_dir")/runs/$row"
-tsv="$skill/executors.tsv"
+tsv="${XDG_CONFIG_HOME:-$HOME/.config}/alice/executors.tsv"
+[ -f "$tsv" ] || tsv="$skill/executors.tsv"
 hooks="$skill/executor-githooks"
 lock="$(dirname "$state_dir")/dispatch.lock"
 
@@ -297,7 +298,7 @@ busy_by() { # <실행자>: 점유한 다른 행 ID(상태가 진행이거나 pid
 # 잔량은 잠금 밖에서 읽는다(조회가 느릴 수 있다)
 if [ "$mode" = new ]; then
   if [ -n "$quota_json" ]; then q=$(cat "$quota_json") || die "잔량 파일 $quota_json 을 못 읽는다"
-  else q=$(python3 -I "$HOME/.claude/scripts/agent-quota.py" 2>/dev/null) || q="{}"; fi
+  else q=$(python3 -I "$here/agent-quota.py" 2>/dev/null) || q="{}"; fi
   printf '%s' "$q" | jq -e 'type == "object"' >/dev/null 2>&1 || q="{}"
 fi
 # 여기부터 점유 기록까지 잠금 안(미리보기는 아무것도 쓰지 않으므로 잡지 않는다)
