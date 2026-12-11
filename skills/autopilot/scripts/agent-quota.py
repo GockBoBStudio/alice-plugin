@@ -7,8 +7,9 @@
     예) 주 4일째(리셋 후 3일 지남)면 사용 4/7≈57%까지 허용.
 둘 다 통과해야 eligible=true. 조회 실패는 eligible=false(알 수 없으면 쓰지 않는다).
 grok(Cursor)은 5시간 창이 없고 결제 주기(약 한 달) 하나뿐이라, 그 창을 같은 방식(일 단위 올림)으로 본다.
-Claude·Codex(둘 다 Max 요금제)는 5시간 창도 주간처럼 '창 시작 뒤 지난 시간(시간 단위 올림)/5시간'까지만 허용한다.
+Claude(Max 요금제)는 5시간 창도 주간처럼 '창 시작 뒤 지난 시간(시간 단위 올림)/5시간'까지만 허용한다.
   미달이면 recheck_at(epoch)에 다시 확인할 시각을 준다(다음 5시간 창 리셋).
+Codex는 주간 창만 판정한다(5시간 창 값은 표시용으로만 남긴다).
 
 출력: JSON 한 덩어리(stdout). 종료코드는 항상 0.
 사용: agent-quota.py [--min-5h 90(agy만)] [--only codex|agy|grok|claude]"""
@@ -31,8 +32,9 @@ def pace(used_pct, resets_at, window, step, now):
     return used_pct, elapsed, allowed, used_pct <= allowed
 
 
-def max_plan(used5, reset5, usedw, resetw, now):
-    """Max 요금제(Claude·Codex): 5시간·주간 모두 '경과 비율만큼만 사용' 기준."""
+def max_plan(used5, reset5, usedw, resetw, now, weekly_only=False):
+    """Max 요금제(Claude·Codex): 5시간·주간 모두 '경과 비율만큼만 사용' 기준.
+    weekly_only면 5시간 창은 값만 남기고 판정(eligible·reason·recheck_at)은 주간 창만 본다."""
     u5, _, a5, ok5 = pace(used5 or 0, reset5, FIVE, 3600, now)
     uw, _, aw, okw = pace(usedw or 0, resetw, WEEK, 86400, now)
     out = {
@@ -41,17 +43,17 @@ def max_plan(used5, reset5, usedw, resetw, now):
         "five_hour_resets_at": reset5,
         "weekly_used_pct": uw, "weekly_allowed_used_pct": aw,
         "weekly_reset_epoch": resetw,
-        "ok_5h": ok5, "ok_weekly": okw, "eligible": bool(ok5 and okw),
+        "ok_5h": ok5, "ok_weekly": okw, "eligible": bool(okw if weekly_only else ok5 and okw),
     }
     why = []
-    if not ok5:
+    if not ok5 and not weekly_only:
         why.append(f"5시간 사용 {u5}% > 허용 {a5}%")
     if not okw:
         why.append(f"주간 사용 {uw}% > 허용 {aw}%")
     out["reason"] = "; ".join(why) if why else "통과"
     if not out["eligible"]:
         # 다시 확인할 시각: 다음 5시간 창 리셋. 활성 창이 없으면 주간 허용치가 오르는 다음 날 경계.
-        if reset5 and reset5 > now:
+        if reset5 and reset5 > now and not weekly_only:
             out["recheck_at"] = int(reset5) + 60
         else:
             start = resetw - WEEK
@@ -143,7 +145,7 @@ def codex_quota(now):
             return {"eligible": False, "reason": f"주간 창 정보 없음: {sorted(k for k in wins if k)}"}
         # 이미 리셋된 창·없는 5시간 창은 pace()가 사용 0%로 본다.
         res = max_plan(w5.get("usedPercent"), w5.get("resetsAt"),
-                       ww.get("usedPercent"), ww["resetsAt"], now)
+                       ww.get("usedPercent"), ww["resetsAt"], now, weekly_only=True)
         res["has_5h_window"] = bool(w5)
         res["plan"] = rl.get("planType")
         res["limit_reached"] = rl.get("rateLimitReachedType")
