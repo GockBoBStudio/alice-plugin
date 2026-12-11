@@ -1,0 +1,35 @@
+---
+name: init
+description: 새 프로젝트에 autopilot 설정과 설계 의도를 지키는 검사를 준비한다. 트리거는 `/alice:init`, `alice 셋업`, `이 프로젝트에 autopilot 적용`이다.
+---
+
+# 프로젝트 셋업
+
+1. 프로젝트에서 이 스킬의 `scripts/detect.sh`를 실행한다. `git_root`에서 작업한다. Git 저장소 밖이면 대상 저장소를 확인한다. `languages`, `build_tools`, `check_cmd`, `executor_tests`, `candidates`, `claude_sections`를 읽는다. 루트에 없는 모듈은 각 모듈의 manifest와 CI 명령을 확인해 루트에서 돌릴 명령으로 합친다. 기존 `## autopilot` 값은 형제 스킬의 `scripts/ap-config.sh`로 읽는다. 셸에서 감지 출력을 source하지 않는다.
+2. `AskUserQuestion`으로 다음 네 질문을 한 묶음으로 묻는다. 추가 설계 질문도 네 개씩 묶는다. 각 질문에 감지한 프로젝트의 모듈·데이터 예를 넣는다.
+   - 어느 층이 어느 층의 타입이나 패키지를 몰라야 하는가?
+   - 어떤 값이나 동작을 새 코드 없이 데이터만으로 추가할 수 있어야 하는가?
+   - 어떤 외부 의존을 어디에서 갈아 끼울 수 있어야 하는가?
+   - 정상 입력과 잘못된 입력을 비교했을 때 절대 일어나면 안 되는 동작은 무엇인가?
+3. 답마다 `| 규칙과 의도 | 지키는 검사 |` 표에 한 줄을 만든다. 검사 칸에는 실제 타깃·시험 이름을 쓴다. 검사가 없으면 `예정 INIT-1 · import 경계 시험`처럼 계획 행과 연결한다. 예컨대 코어가 저장소 어댑터를 몰라야 한다면 금지 import를 넣은 fixture에서 실패하고 정상 의존에서 통과하는 검사를 계획한다. 기계로 판별할 결과가 불분명하면 구체적인 반례부터 묻는다.
+4. 도구별로 아래 장치를 제안한다. 감지한 후보를 저장소 설정·CI와 대조하고, 설치된 도구로 로컬에서 실행 가능한 읽기 전용 검사를 확인한다. `format --write`, 설치·배포·유료 호출을 포함한 명령은 검사로 쓰지 않는다. 기존 통합 타깃이 있으면 해당 타깃을 재사용한다. 메인 검사는 실패를 전파하도록 `&&`로 묶고, 실행자에게는 바뀐 파일·패키지만 지정할 수 있는 시험 앞말을 준다.
+
+   | 언어 | 확인할 장치 |
+   |---|---|
+   | Go | gofmt, go vet, go test, 패키지 import 경계 검사 |
+   | Flutter/Dart | flutter/dart analyze, dart format 검사 모드, flutter/dart test |
+   | Kotlin/Android | Gradle wrapper의 check·lint·단위 시험, ktlintCheck 또는 spotlessCheck |
+   | Node/TS | 저장소 패키지 매니저의 lint·format:check·typecheck·test 스크립트 |
+   | Python | 프로젝트 환경의 Ruff 검사·포맷 확인, 타입 검사와 pytest |
+   | Rust | cargo fmt -- --check, clippy, cargo test |
+
+   주석 금지 또는 기존 주석 수를 늘리지 않는 기준이 필요하면 언어 파서로 주석과 문자열을 구분하고 필수 지시문을 보존하는 검사를 제안한다. 필요한 장치가 없으면 설치·설정·기본 검사 연결을 계획 행에 넣는다. 기존 검사가 하나도 없으면 현재 실행 가능한 최소 검사(예: `git diff --check && git diff --cached --check`)의 범위를 설명하고 첫 행에 언어 검사를 추가한다. 셋업 중 패키지를 설치하지 않는다.
+5. `scripts/init.sh`를 인자만 주어 실행하고 diff를 살핀 뒤 같은 인자에 `--apply`를 더한다. `--name`은 `plan_<이름>.md`의 이름이다. 기존 glob이 다르면 그에 맞춰 `--plan-file`을 준다. `--check-cmd`, `--executor-tests`, `--branch`, `--merge=--no-ff`, `--timeout`, `--guard-title`, `--cautions`로 기본값을 바꿀 수 있다. 규칙마다 `--rule` 한 번, 계획 행마다 `--row` 한 번을 준다. `--row`의 두 인자는 행 전체와 그 아래 `왜:`에 넣을 이유다. 기존 행 ID와 겹치지 않게 정한다.
+
+   ```sh
+   "$init" --name setup --check-cmd 'make verify' \
+     --rule '| 코어는 DB 교체를 위해 어댑터를 직접 참조하지 않는다. | 예정 INIT-1 · import 경계 시험 |' \
+     --row '- [ ] INIT-1 import 경계 검사 추가 — 인수: go test ./internal/arch — 의존: 없음 — 영역: internal/arch/ Makefile — 등급: 중' 'DB 교체가 코어 수정으로 번지는 회귀를 잡는다.'
+   ```
+
+6. 프로젝트 루트에서 형제 `autopilot/scripts/ap-config.sh --check`를 실행하고 `autopilot/scripts/ap-start.sh`의 표와 종료 코드를 보여 준다. 설정 오류(2), 세션 PID 필요(3), hook·상태 확인 필요(10)는 출력에 따라 해결한다. 새 행이 있으면 `brief.sh <행 ID>`로 보호 원칙·유효 주의사항·인수를 확인한다. 첫 커밋이 없는 브랜치에서는 시작 점검이 실패한다. 셋업 diff를 확인해 프로젝트의 커밋 절차로 설정과 계획 행을 대상 브랜치에 기록한 뒤 점검을 다시 돌린다. 새 행 worktree는 이 커밋에서 시작한다. 실행 가능한 첫 행과 `/alice:autopilot`을 안내한다.
