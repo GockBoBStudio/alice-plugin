@@ -3,6 +3,8 @@
 # 새 스크립트는 t_<이름> 함수를 더하고 NAMES에 이름을 적는다.
 main() {
 set -u
+# CI(Actions)에서 돌아도 시험이 그 실행의 PR 이벤트를 읽지 않게 한다(gh-review.sh는 GITHUB_EVENT_PATH가 있으면 그 PR을 검수한다)
+unset GITHUB_EVENT_PATH GITHUB_EVENT_NAME
 # 모래상자 시험은 메인·실행자 환경을 스스로 만든다(xgit·ygit·dispatch.sh). 실행자 안에서 돌 때 물려받은 실행자 환경
 # (dispatch.sh가 넣는 것)이 "메인" 쪽 시험에 섞이지 않게 지우고 시작한다.
 unset GIT_CONFIG_PARAMETERS AUTOPILOT_GIT_COMMON_DIR AUTOPILOT_EXECUTOR AUTOPILOT_ROW XDG_CONFIG_HOME CLAUDE_PROJECT_DIR
