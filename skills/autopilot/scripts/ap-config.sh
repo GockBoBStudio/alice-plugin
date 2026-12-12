@@ -35,6 +35,7 @@ T1 경로	선택	되돌리기 어려운 변경의 경로 glob(공백으로 나�
 리뷰 강도	선택	변경 종류별 검수 요구(코드·시험·문서 셋 다, 0 이상의 정수). merge-row.sh가 바뀐 파일 가운데 가장 높은 요구가 0보다 크면 행 상태 verdict가 PASS 판정(verdict.sh)이고 그 트리가 병합할 끝과 같기를 요구한다. 0이면 판정 없이 병합한다(문서만 바꾼 행). 없으면 코드=2 시험=1 문서=0	코드=2 시험=1 문서=0
 시간 한도	필수	초 단위 양의 정수(실행자 한 번·검사 한 번, ap-run.sh)	7200
 병렬	선택	켬 또는 끔(없으면 켬). 끔이면 dispatch.sh가 다른 행이 진행·병합 대기일 때 새 위임을 미룬다(exit 31)	끔
+검수 환경	선택	행 검수·병합을 어디서 하나: `로컬`(없으면 이것. 메인이 review 스킬로 검수하고 merge-row.sh로 병합) 또는 `github-pr`(행 브랜치를 push해 PR을 열고 PR 검수 job(review/github/alice-review.yml)의 판정·병합을 따른다. pr-row.sh, SKILL §3b)	github-pr
 절전 방지	선택	절전 방지 명령(옵션만). ap-start.sh가 -w <Claude 세션 pid>를 덧붙인다. -t·-d·-w가 든 값은 무시한다. 없으면 caffeinate -ims	caffeinate -ims
 EOF
 }
@@ -49,6 +50,7 @@ valid() {
   case "$k" in
     "시간 한도") case "$v" in *[!0-9]*) return 1 ;; esac; [ "$v" -gt 0 ] ;;
     "병렬")      [ "$v" = "켬" ] || [ "$v" = "끔" ] ;;
+    "검수 환경") [ "$v" = "로컬" ] || [ "$v" = "github-pr" ] ;;
     "브랜치")    case "$v" in *"{행}"*) return 0 ;; *) return 1 ;; esac ;;
     "상태 기록") case "$v" in *"<행>"*) return 0 ;; *) return 1 ;; esac ;;
     "기준선 축소") # <경로 glob …>: <명령>. 경로에는 :가 없으므로 첫 ": "가 나눈다

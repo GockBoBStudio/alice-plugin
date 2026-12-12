@@ -1,9 +1,9 @@
 #!/bin/bash
 # ap-start.sh [--root <dir>] [--session-pid <pid>] [--no-sleep-guard] [--quota-json <파일>] [--state-dir <dir>]
 # autopilot 시작 점검 한 번: 설정 검사 → 실행자 잔량 표 → 절전 방지(B3) → 도장 hook 설치 확인 → claude-hook 등록·상태 무시 확인
-#   → ap-status.sh.
+#   → 검수 환경(PR 모드면 gh·origin·검수 workflow·대상 브랜치가 origin에 앞서지 않음) → ap-status.sh.
 #   exit 0  전부 통과
-#   exit 10 사람이 볼 것이 있다(도장 hook 미설치, claude-hook 미등록, .autopilot/이 git에 무시되지 않음, 행 상태 어긋남)
+#   exit 10 사람이 볼 것이 있다(도장 hook 미설치, claude-hook 미등록, .autopilot/이 git에 무시되지 않음, PR 모드 준비 부족, 행 상태 어긋남)
 # claude-hook 등록: 프로젝트 .claude/settings.json·settings.local.json, ~/.claude/settings.json·켜진 플러그인 hooks/hooks.json의 hooks.PreToolUse 가운데
 #   명령이 claude-hook.sh인 항목의 matcher가 Bash·Agent·SendMessage를 모두 받아야 하고(정규식 전체 일치, 빈 값·*는 모두), 이 세션에서
 #   hook이 돌았어야 한다: claude-hook.sh가 남긴 ${XDG_CACHE_HOME:-~/.cache}/alice/hook-seen이 60초 안(Bash로 부른 ap-start 직전에 돈다).#   exit 3  절전 방지를 걸 Claude 세션을 못 찾음(--session-pid <pid> 또는 --no-sleep-guard)
@@ -174,6 +174,27 @@ if git -C "$root" check-ignore -q .autopilot/rows/x.json; then
 else
   echo ".autopilot/ 가 git에 무시되지 않는다: 프로젝트 .gitignore에 .autopilot/ 줄을 더한다"
   rc=10
+fi
+
+echo "== 검수 환경"
+renv=$("$here/ap-config.sh" --root "$root" --optional "검수 환경") || exit 2
+if [ "$renv" = github-pr ]; then
+  echo "github-pr: 행은 pr-row.sh로 PR을 내고 PR 검수 job이 판정·병합한다(로컬 검수·merge-row.sh 없음, SKILL §3b)"
+  command -v gh >/dev/null || { echo "gh가 없다: PR 모드는 gh CLI(로그인)가 필요하다"; rc=10; }
+  git -C "$root" remote get-url origin >/dev/null 2>&1 || { echo "원격 origin이 없다"; rc=10; }
+  wf=$(grep -l 'gh-review\.sh' "$root"/.github/workflows/*.yml "$root"/.github/workflows/*.yaml 2>/dev/null | head -1)
+  if [ -z "$wf" ]; then echo "PR 검수 workflow(gh-review.sh를 부르는 .github/workflows/*.yml)가 없다: review/github/alice-review.yml을 둔다"; rc=10
+  elif ! grep -q -- '--merge-on-pass' "$wf"; then echo "${wf#"$root"/}에 --merge-on-pass가 없다: PASS여도 job이 병합하지 않아 모든 행이 사람 병합(보류-결정)을 기다린다"
+  else echo "workflow ${wf#"$root"/}(--merge-on-pass)"; fi
+  tb=$(git -C "$root" symbolic-ref --short -q HEAD || true)
+  if [ -n "$tb" ] && git -C "$root" rev-parse -q --verify "refs/remotes/origin/$tb" >/dev/null; then
+    git -C "$root" merge-base --is-ancestor HEAD "refs/remotes/origin/$tb" ||
+      { echo "$tb 에 origin/$tb 에 없는 커밋이 있다: PR 모드에서 메인은 대상 브랜치에 쓰지 않는다. 사람이 push하거나 PR로 낸 뒤 시작한다"; rc=10; }
+  else
+    echo "origin/${tb:-?} 을 모른다: git fetch origin 뒤 다시 본다"; rc=10
+  fi
+else
+  echo "로컬: review 스킬로 검수하고 merge-row.sh로 병합한다"
 fi
 
 echo "== 행 상태"

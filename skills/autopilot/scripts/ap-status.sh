@@ -17,6 +17,8 @@
 # 계획 파일은 상태 글자를 쓰지 않는다. 행 줄 "- [ ] [보류-<종류>(<사유>) ]<ID> … — 의존: <ID, …|없음> …"이 있으면 열린 행,
 #   보류 접두가 있으면 그 보류, 줄이 없으면 닫힌 행(끝난 행은 지운다)이다. 기록과 짝이 맞는 조합:
 #   기록 진행·병합 대기 → 보류 접두 없는 열린 행 / 기록 완료·취소 → 행 줄 없음 / 기록 보류-* → 같은 보류 접두
+# PR 모드(설정 "검수 환경" github-pr): 메인은 대상 브랜치에 직접 쓰지 않으므로(SKILL §4) 보류는 행 상태 기록에만 둔다. 그래서 기록 보류-*에
+#   보류 접두 없는 열린 행 줄도 짝이 맞고, --next는 기록이 보류-*·PR 대기인 행을 고르지 않는다. 기록 PR 대기 → 보류 접두 없는 열린 행.
 # 표에는 상태 파일이나 행 브랜치가 있는 행만 나온다. 기록 없는 행 브랜치는 참고로만 보인다(상태 파일은 dispatch.sh부터 쓴다).
 # 대상 브랜치 기본값은 본 저장소 worktree가 가리키는 브랜치다.
 main() {
@@ -102,6 +104,8 @@ if [ "$mode" = acceptcmd ]; then
   field_of "$ask" 6; exit 0
 fi
 
+prmode=$("$here/ap-config.sh" --root "$root" --optional "검수 환경") || exit 2
+[ "$prmode" = github-pr ] || prmode=""
 state_dir=$(rs dir) || exit 2
 state_rows=$(rs rows)
 is_state() { printf '%s\n' "$state_rows" | grep -Fxq "$1"; }
@@ -148,7 +152,8 @@ if [ "$mode" = next ]; then
   for id in $(printf '%s\n' "$plan" | cut -f1); do
     if ! why=$(can_start "$id"); then blocked="$blocked- $why"$'\n'; continue; fi
     rec=$(rec_of "$id")
-    case "$rec" in 진행|"병합 대기") blocked="$blocked- 행 $id 은 이미 $rec 다"$'\n'; continue ;; esac
+    case "$rec" in 진행|"병합 대기"|"PR 대기") blocked="$blocked- 행 $id 은 이미 $rec 다"$'\n'; continue ;; esac
+    case "$prmode:$rec" in github-pr:보류-*) blocked="$blocked- 행 $id 은 기록이 $rec 다(PR 모드: 보류는 기록에만 둔다)"$'\n'; continue ;; esac
     printf '%s\n' "$id"; got=1
   done
   [ "$got" -eq 1 ] && exit 0
@@ -205,9 +210,9 @@ EOF
       if kill -0 "$pid" 2>/dev/null; then pidcol="$pid 살아 있음"; else pidcol="$pid 없음"; fi
     fi
     case "$rec" in
-      진행|"병합 대기") okp="열림" ;;
+      진행|"병합 대기"|"PR 대기") okp="열림" ;;
       완료|취소) okp="없음" ;;
-      보류-*) okp="$rec" ;;
+      보류-*) okp="$rec"; if [ -n "$prmode" ] && [ "$plst" = 열림 ]; then okp="열림"; fi ;;
       *) okp="" ;;
     esac
     if [ -n "$okp" ] && [ "$okp" != "$plst" ]; then
@@ -218,9 +223,12 @@ EOF
       esac
     fi
     case "$rec" in
-      진행|"병합 대기")
+      진행|"병합 대기"|"PR 대기")
         if [ "$bstate" = "없음" ]; then add "브랜치 없음($br)"; fi
-        if [ "$bstate" = "병합됨" ]; then add "브랜치가 이미 $target 에 병합됨: 기록이 $rec 로 남아 있다"; fi
+        if [ "$bstate" = "병합됨" ]; then
+          if [ "$rec" = "PR 대기" ]; then add "PR이 $target 에 병합됨: pr-row.sh sync로 완료를 적는다"
+          else add "브랜치가 이미 $target 에 병합됨: 기록이 $rec 로 남아 있다"; fi
+        fi
         if [ -n "$wt" ]; then
           if [ ! -d "$wt" ]; then add "worktree 없음($wt)"
           else

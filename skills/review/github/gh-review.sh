@@ -4,7 +4,7 @@
 #   로컬에서 흉내: --dir <병합 커밋 체크아웃> --head <끝> --base <대상> [--branch <이름>] [--title <글>] [--body-file <파일>] --dry-run
 # 쓰는 법
 #   gh-review.sh [--dir <미리보기, 기본 .>] [--pr <번호>] [--head <sha> --base <sha>] [--branch <head 브랜치>] [--title <글>]
-#                [--body-file <파일>] [--out <디렉터리>] [--reviewer-cmd <명령>] [--no-prep] [--merge-on-pass] [--dry-run]
+#                [--base-ref <대상 브랜치 이름>] [--body-file <파일>] [--out <디렉터리>] [--reviewer-cmd <명령>] [--no-prep] [--merge-on-pass] [--dry-run]
 # 순서
 #   1. 대상(base) 커밋을 임시 worktree로 꺼내 설정·계획을 거기서 읽는다(PR이 고친 검사·계획으로 돌지 않게).
 #   2. 행: head 브랜치가 설정 "브랜치" 꼴(예 ap-{행})이면 그 행, 아니면 PR 본문의 "Row: <행>" 줄. 없으면 행 없이(인수·영역 검사 없음).
@@ -14,7 +14,13 @@
 #   5. verdict.sh finalize --sink none. 검수자가 권한 값이 규칙에 막히면 게이트 실패 → FAIL, T1·판단 항목 → ESCALATE, 그 밖 → ERROR.
 #   5'. 가역성: 검수자가 PASS를 권해도 비가역(초안 t1: T1 경로·의도 diff, 또는 검수자 reversible false·답 없음)이면 ESCALATE로 바꾼다.
 #       병합은 사람이 정한다: PR에 사유를 코멘트로 남긴다. ESCALATE면(검수자가 처음부터 낸 것도) 라벨 alice:결정-필요를 붙인다.
-#   6. PR 코멘트(--dry-run이거나 PR 번호가 없으면 표준 출력). --merge-on-pass면 PASS(=가역)일 때 gh pr merge --match-head-commit <끝>.
+#   5''. 사용자 승인: 행의 인수가 사람:·비용:이면 PASS여도 ESCALATE로 바꾼다(라벨 alice:결정-필요). 대상 쪽 계획의 그 행 아래에 사용자가 쓴
+#       "승인:" 하위 줄이 있으면(plan-row.sh approval) 그대로 PASS다. 에이전트는 승인 줄을 쓰지 않는다. 사람이 확인하고 PR을 병합해도 된다.
+#   6. --merge-on-pass면 PASS(=가역·승인됨)일 때 병합한다. 단 검수한 대상(병합 ref의 첫 부모)이 지금 대상 브랜치 끝과 같을 때만
+#      (gh api …/branches/<대상>): 다른 PR이 그사이 병합됐으면 병합하지 않는다(merge=held-base). 그 행은 브랜치를 갱신해 다시 검수한다.
+#      gh pr merge --merge --match-head-commit <끝>. 그 뒤 PR 코멘트(--dry-run이거나 PR 번호가 없으면 표준 출력).
+#      코멘트 첫 줄은 기계용 표지 "<!-- alice-verdict value=<판정> head=<끝> base=<검수한 대상> merge=<merged|held-base|failed|off|none> -->"
+#      (autopilot PR 모드의 pr-row.sh wait가 읽는다).
 #   기록(초안·확정 판정·게이트 실행 기록·검수자 지시)은 --out(없으면 임시, 끝나면 지움) 아래에 남는다. Actions는 이것을 artifact로 올린다.
 # exit 0 PASS  1 FAIL·ESCALATE(check 실패)  3 ERROR  2 쓰는 법·환경 오류
 main() {
@@ -25,13 +31,14 @@ die() { echo "gh-review: $*" >&2; exit 2; }
 say() { echo "gh-review: $*" >&2; }
 command -v jq >/dev/null || die "jq가 필요하다"
 
-dir="."; pr=""; head=""; base=""; branch=""; title=""; body_file=""; out=""; reviewer_cmd=""; no_prep=""; merge_on_pass=0; dry=0
+dir="."; pr=""; head=""; base=""; base_ref=""; branch=""; title=""; body_file=""; out=""; reviewer_cmd=""; no_prep=""; merge_on_pass=0; dry=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --dir) dir="${2:-}"; shift 2 ;;
     --pr) pr="${2:-}"; shift 2 ;;
     --head) head="${2:-}"; shift 2 ;;
     --base) base="${2:-}"; shift 2 ;;
+    --base-ref) base_ref="${2:-}"; shift 2 ;;
     --branch) branch="${2:-}"; shift 2 ;;
     --title) title="${2:-}"; shift 2 ;;
     --body-file) body_file="${2:-}"; shift 2 ;;
@@ -56,11 +63,13 @@ if [ -n "${GITHUB_EVENT_PATH:-}" ] && [ -f "$GITHUB_EVENT_PATH" ] && jq -e '.pul
   [ -n "$head" ] || head=$(jq -r '.pull_request.head.sha' "$ev")
   [ -n "$base" ] || base=$(jq -r '.pull_request.base.sha' "$ev")
   [ -n "$branch" ] || branch=$(jq -r '.pull_request.head.ref' "$ev")
+  [ -n "$base_ref" ] || base_ref=$(jq -r '.pull_request.base.ref // ""' "$ev")
   [ -n "$title" ] || title=$(jq -r '.pull_request.title' "$ev")
   body=$(jq -r '.pull_request.body // ""' "$ev")
 elif [ -n "$pr" ] && { [ -z "$head" ] || [ -z "$base" ]; }; then
   command -v gh >/dev/null || die "gh가 필요하다(--pr로 PR 정보를 읽을 때)"
-  pj=$(gh pr view "$pr" --json headRefOid,baseRefOid,headRefName,title,body) || die "PR $pr 을 읽지 못했다"
+  pj=$(gh pr view "$pr" --json headRefOid,baseRefOid,baseRefName,headRefName,title,body) || die "PR $pr 을 읽지 못했다"
+  [ -n "$base_ref" ] || base_ref=$(printf '%s' "$pj" | jq -r '.baseRefName // ""')
   [ -n "$head" ] || head=$(printf '%s' "$pj" | jq -r '.headRefOid')
   [ -n "$base" ] || base=$(printf '%s' "$pj" | jq -r '.baseRefOid')
   [ -n "$branch" ] || branch=$(printf '%s' "$pj" | jq -r '.headRefName')
@@ -76,6 +85,9 @@ git -C "$dir" merge-base --is-ancestor "$head" HEAD || die "체크아웃 HEAD가
 git -C "$dir" merge-base --is-ancestor "$base" HEAD || die "체크아웃 HEAD가 base를 담고 있지 않다(병합 미리보기가 아니다)"
 [ -z "$(git -C "$dir" status --porcelain --untracked-files=no)" ] || die "체크아웃에 커밋하지 않은 변경이 있다"
 merge=clean; git -C "$dir" merge-base --is-ancestor "$base" "$head" && merge=ff
+# 검수한 대상: 체크아웃이 head를 둘째 부모로 둔 병합 커밋(병합 ref)이면 그 첫 부모, 아니면 base
+rbase="$base"
+if [ "$(git -C "$dir" rev-parse -q --verify HEAD^2 2>/dev/null)" = "$head" ]; then rbase=$(git -C "$dir" rev-parse HEAD^1); fi
 
 # 1. 대상 쪽 설정
 git -C "$dir" worktree add -q --detach "$tmp/base" "$base" >/dev/null 2>&1 || die "base worktree를 만들지 못했다"
@@ -166,6 +178,20 @@ if [ "$value" = PASS ] && [ "$(jq -r '.gates_ok' "$draft")" = true ] && [ "$(jq 
   note="검수는 통과했다. 비가역 변경이라 병합은 사람이 정한다($why).${note:+ 검수자: $note}"
 fi
 
+# 5''. 사용자 승인: 사람·비용 인수 행은 승인 줄 없이 자동 병합하지 않는다
+acc_kind=""; [ -z "$row" ] || acc_kind=$("$lib/ap-status.sh" --root "$cfg_root" --accept-kind "$row" 2>/dev/null) || acc_kind=""
+if [ "$value" = PASS ] && { [ "$acc_kind" = 사람 ] || [ "$acc_kind" = 비용 ]; }; then
+  approved=0
+  pglob=$("$lib/ap-config.sh" --root "$cfg_root" "계획 파일" 2>/dev/null) || pglob=""
+  for f in $(cd "$cfg_root" && for g in $pglob; do [ -f "$g" ] && printf '%s\n' "$g"; done); do
+    "$lib/plan-row.sh" approval "$row" < "$cfg_root/$f" >/dev/null 2>&1 && { approved=1; break; }
+  done
+  if [ "$approved" -eq 0 ]; then
+    value=ESCALATE; hold=2
+    note="검수는 통과했다. 인수가 ${acc_kind}이라 사용자 승인이 있어야 병합한다: 사람이 인수를 확인하고 이 PR을 병합하거나, 대상 브랜치의 행 아래에 사용자가 \"승인:\" 줄을 적은 뒤 PR을 갱신한다.${note:+ 검수자: $note}"
+  fi
+fi
+
 # 5. 확정(규칙에 막히면 대체 값)
 fin() { "$lib/verdict.sh" --root "$dir" finalize "$draft" "$1" --findings "$tmp/findings.json" ${2:+--note "$2"} --reversible "$rev" ${rev_why:+--reversible-why "$rev_why"} --sink none 2>"$tmp/fin.err"; }
 final=$(fin "$value" "$note"); frc=$?
@@ -181,9 +207,27 @@ if [ "$frc" -eq 2 ]; then
 fi
 final=$(printf '%s\n' "$final" | tail -1)
 
-# 6. 코멘트
+# 6. 병합(PASS, --merge-on-pass): 검수한 대상이 지금 대상 끝과 같을 때만
+mstate=none; mnote=""
+if [ "$value" = PASS ]; then
+  if [ "$merge_on_pass" -ne 1 ] || [ "$dry" -eq 1 ] || [ -z "$pr" ]; then mstate=off
+  else
+    cur=""; [ -z "$base_ref" ] || cur=$(gh api "repos/{owner}/{repo}/branches/$base_ref" --jq .commit.sha 2>/dev/null) || cur=""
+    if [ -z "$cur" ]; then mstate=held-base; mnote="대상 브랜치(${base_ref:-?}) 끝을 읽지 못해 병합하지 않았다"
+    elif [ "$cur" != "$rbase" ]; then mstate=held-base; mnote="검수한 뒤 대상이 움직였다(검수 ${rbase:0:12}, 지금 ${cur:0:12}): 병합하지 않았다. 행 브랜치를 대상에 맞춰 갱신하면 다시 검수한다"
+    elif gh pr merge "$pr" --merge --match-head-commit "$head" >&2; then mstate=merged; mnote="병합했다"
+    else mstate=failed; mnote="PASS지만 병합하지 못했다"; say "$mnote"
+    fi
+  fi
+fi
+
+# 6'. 코멘트
 {
-  if [ "$hold" -eq 1 ]; then printf '### alice 검수: **%s** · 사람 결정 필요(비가역)\n\n' "$value"; else printf '### alice 검수: **%s**\n\n' "$value"; fi
+  printf '<!-- alice-verdict value=%s head=%s base=%s merge=%s -->\n' "$value" "$head" "$rbase" "$mstate"
+  if [ "$hold" -eq 1 ]; then printf '### alice 검수: **%s** · 사람 결정 필요(비가역)\n\n' "$value"
+  elif [ "$hold" -eq 2 ]; then printf '### alice 검수: **%s** · 사용자 승인 필요(인수 %s)\n\n' "$value" "$acc_kind"
+  else printf '### alice 검수: **%s**\n\n' "$value"; fi
+  [ -z "$mnote" ] || printf -- '- 병합: %s\n' "$mnote"
   jq -r '"- 끝 \(.head[0:12]) · 대상 \(.base[0:12]) · 병합 \(.gates.merge)\n- 검사 exit \(.gates.check.exit // "-") · 인수 \(.gates.accept.kind // "-") exit \(.gates.accept.exit // "-") · 게이트 \(if .gates_ok then "통과" else "실패" end)" + (if .error then "\n- 게이트 오류: \(.error)" else "" end) + (if (.needs_judgment | length) > 0 then "\n- 판단 항목: \(.needs_judgment | join("; "))" else "" end)' "$final"
   jq -r 'if .note then "\n\(.note)" else "" end' "$final"
   jq -r 'if (.findings | length) > 0 then "\n| id | 축 | 막음 | 지적 | 위치 |\n|---|---|---|---|---|\n" + ([.findings[] | "| \(.id) | \(.axis) | \(if .block then "예" else "" end) | \(.claim | gsub("\\|"; "\\\\|") | gsub("\n"; " ")) | \(.where // "" | gsub("\\|"; "\\\\|")) |"] | join("\n")) else "" end' "$final"
@@ -200,11 +244,8 @@ else
   else
     gh pr edit "$pr" --remove-label "alice:결정-필요" >/dev/null 2>&1 || true
   fi
-  if [ "$value" = PASS ] && [ "$merge_on_pass" -eq 1 ]; then
-    gh pr merge "$pr" --merge --match-head-commit "$head" >&2 || say "PASS지만 병합하지 못했다"
-  fi
 fi
-say "판정 $value"
+say "판정 $value (병합 $mstate)"
 case "$value" in PASS) exit 0 ;; ERROR) exit 3 ;; *) exit 1 ;; esac
 }
 

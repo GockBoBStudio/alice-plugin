@@ -25,7 +25,7 @@ command -v jq >/dev/null || die "jq가 필요하다"
 spec() {
   printf '%s\t%s\t%s\t%s\n' \
     row      str    "rowstate(만들 때)"       "행 ID. 파일 이름과 같다" \
-    status   status "메인·merge-row.sh"        "기계 상태: 진행, 병합 대기, 완료, 보류-결정, 보류-막힘, 취소" \
+    status   status "메인·merge-row.sh·pr-row.sh" "기계 상태: 진행, 병합 대기, PR 대기(PR 모드: push해 PR 검수를 기다림), 완료, 보류-결정, 보류-막힘, 취소" \
     branch   str    "dispatch.sh"              "행 브랜치 이름" \
     worktree path   "dispatch.sh"              "행 worktree 절대 경로" \
     base     sha    "dispatch.sh"              "행을 시작한 기준 커밋" \
@@ -43,6 +43,12 @@ spec() {
     verdict  path   "verdict.sh(판정을 확정할 때)" "확정한 검수 판정 파일(review/verdict.md 형식). merge-row.sh가 리뷰 강도가 0보다 큰 행에 PASS이고 트리가 병합할 끝과 같은 판정을 요구한다" \
     review_fails int "verdict.sh"              "연속 검수 FAIL 횟수(PASS면 0, ERROR·ESCALATE는 세지 않음). 2가 되면 verdict.sh가 차단기 exit 12" \
     check_fails int "row-check.sh"             "연속 검사 실패 횟수(통과하면 0). 2가 되면 row-check.sh가 차단기 exit 12" \
+    pr       int    "pr-row.sh submit"         "PR 모드: 행 PR 번호(재작업·갱신 뒤에도 같은 PR)" \
+    pr_head  sha    "pr-row.sh submit"         "PR 모드: 마지막으로 push한 끝. 검수 판정은 이 끝에 묶인 코멘트만 센다" \
+    pr_verdict str  "pr-row.sh wait"           "PR 모드: 마지막으로 처리한 검수 판정(PASS·FAIL·ESCALATE·ERROR)" \
+    pr_comment str  "pr-row.sh wait"           "PR 모드: 마지막으로 처리한 판정 코멘트 id(같은 판정을 두 번 세지 않는다)" \
+    review_errors int "pr-row.sh wait"         "PR 모드: 연속 검수 ERROR 횟수(다른 판정이면 0). 2가 되면 pr-row.sh가 exit 13(보류-막힘(검수 환경))" \
+    pr_merged sha   "pr-row.sh(병합을 확인할 때)" "PR 모드: GitHub 병합 커밋" \
     folded   list   "changeset.sh"             "실행자가 몰래 만든 커밋을 접은 기록(끝에만 더한다)"
 }
 # required <상태>: 그 상태에서 있어야 하는 필드(공백 구분)
@@ -50,6 +56,7 @@ required() {
   case "$1" in
     진행) echo "branch worktree base executor started_at" ;;
     "병합 대기") echo "branch worktree base executor started_at head" ;;
+    "PR 대기") echo "branch worktree base executor started_at head pr pr_head" ;;
     *) echo "" ;;
   esac
 }
@@ -63,7 +70,7 @@ valid_value() {
     sha) printf '%s' "$2" | grep -Eq '^[0-9a-f]{7,40}$' ;;
     int) printf '%s' "$2" | grep -Eq '^[0-9]+$' ;;
     time) printf '%s' "$2" | grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$' ;;
-    status) case "$2" in 진행|"병합 대기"|완료|보류-결정|보류-막힘|취소) return 0 ;; *) return 1 ;; esac ;;
+    status) case "$2" in 진행|"병합 대기"|"PR 대기"|완료|보류-결정|보류-막힘|취소) return 0 ;; *) return 1 ;; esac ;;
     *) return 1 ;;
   esac
 }

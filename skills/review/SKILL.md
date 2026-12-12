@@ -46,7 +46,7 @@ description: 행 브랜치(또는 PR)를 작업 세션과 문맥을 나누지 �
 | 환경 | 시작시키는 것 | 게이트 | 판정 기록 | 병합 |
 |---|---|---|---|---|
 | 1 로컬 단독 | autopilot §3 | `review-check.sh`(미리보기 worktree·잠금) → `review-gates.sh` | `verdict.sh finalize`(sink local: 행 상태) | `merge-row.sh` |
-| 2 GitHub PR | `pull_request` 이벤트(Actions, self-hosted 권장) | `gh-review.sh` → `review-gates.sh`(병합 ref 체크아웃이 미리보기) | `--sink none` 확정 파일 → PR 코멘트, job 종료 코드가 check | `--merge-on-pass`면 PASS(가역)를 병합. 비가역은 ESCALATE와 라벨 `alice:결정-필요`, 사람이 병합 |
+| 2 GitHub PR | `pull_request` 이벤트(Actions, self-hosted 권장). autopilot PR 모드면 `pr-row.sh submit`의 push | `gh-review.sh` → `review-gates.sh`(병합 ref 체크아웃이 미리보기) | `--sink none` 확정 파일 → PR 코멘트(표지 줄), job 종료 코드가 check | `--merge-on-pass`면 PASS(가역, 사람·비용 인수는 승인 줄 있음)를 검수한 대상이 지금 끝일 때 병합. 비가역·승인 없음은 ESCALATE와 라벨 `alice:결정-필요`, 사람이 병합 |
 | 3 alice 서버 | 서버 사건 → runner | (runner가 `review-gates.sh`) | 서버 | 서버 (보류: runner가 생긴 뒤) |
 
 ## 하지 않는 것

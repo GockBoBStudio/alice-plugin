@@ -9,7 +9,7 @@ unset GITHUB_EVENT_PATH GITHUB_EVENT_NAME
 # (dispatch.sh가 넣는 것)이 "메인" 쪽 시험에 섞이지 않게 지우고 시작한다.
 unset GIT_CONFIG_PARAMETERS AUTOPILOT_GIT_COMMON_DIR AUTOPILOT_EXECUTOR AUTOPILOT_ROW XDG_CONFIG_HOME CLAUDE_PROJECT_DIR
 here=$(cd "$(dirname "$0")" && pwd)
-NAMES=(ap-config changeset rowstate status start brief brief-cautions brief-sources brief-check skill-text ap-run executor-hooks dispatch claude-hook review verdict verdict-sink gh-review merge merge-record merge-shrink row-check abort script-form script-live)
+NAMES=(ap-config changeset rowstate status start brief brief-cautions brief-sources brief-check skill-text ap-run executor-hooks dispatch claude-hook review verdict verdict-sink gh-review gh-review-pr plan-row pr-row merge merge-record merge-shrink row-check abort script-form script-live)
 fails=0
 sandbox=""
 cleanup() { [ -n "$sandbox" ] && rm -rf "$sandbox"; }
@@ -132,7 +132,7 @@ t_ap-config() {
   # --table: spec_rows 하나에서 키 표를 낸다(저장소 밖에서도). 모든 키가 한 줄씩 있고 칸 안의 |는 \|
   expect "--table은 저장소 밖에서도 exit 0" 0 "| 키 | 필수 | 값 형식 | 예 |" env -C "$sandbox" "$cfg" --table
   local k n=0 pat
-  for k in "계획 파일" 검사 "전체 검사" "실행자 시험" "기준선 시험" "통합 필요" "사전 점검" 브랜치 병합 "도장 확인" "상태 기록" "기준선 축소" "보호 원칙" 주의사항 "의도 diff" "T1 경로" "리뷰 강도" "시간 한도" 병렬 "절전 방지" "미리보기 준비"; do
+  for k in "계획 파일" 검사 "전체 검사" "실행자 시험" "기준선 시험" "통합 필요" "사전 점검" 브랜치 병합 "도장 확인" "상태 기록" "기준선 축소" "보호 원칙" 주의사항 "의도 diff" "T1 경로" "리뷰 강도" "시간 한도" 병렬 "절전 방지" "미리보기 준비" "검수 환경"; do
     pat=$(printf '| \140%s\140 |' "$k")
     if "$cfg" --table | grep -qF -e "$pat"; then n=$((n+1)); else echo "FAIL --table에 키 $k 줄이 없다"; fails=$((fails+1)); fi
   done
@@ -2900,6 +2900,243 @@ SH
   expect "pid_start도 지운다" 1 "" $rsh get R1 pid_start
   kill -TERM "$p" 2>/dev/null
   for i in 1 2 3 4 5 6 7 8; do kill -0 "$p" 2>/dev/null || break; sleep 1; done
+}
+
+t_plan-row() {
+  local pr="$here/plan-row.sh" f="$sandbox/pl.md"
+  printf '# t\n## 행\n- [ ] A1 첫 — 의존: 없음\n  왜: 이유\n- [ ] 보류-결정(물음) A2 둘\n  승인: 사용자 2026-12-12\n- [ ] A3 셋\n```\n- [ ] A3 펜스 안\n```\n## 다른 절\n- [ ] A4 절 밖\n' > "$f"
+  expect "strip: 행 줄과 하위 줄을 지운다" 0 "" sh -c '! "$1" strip A1 < "$2" | grep -qE "A1|이유"' _ "$pr" "$f"
+  expect "strip: 다른 행은 남는다" 0 "A2 둘" "$pr" strip A1 < "$f"
+  expect "strip: 보류 접두 행도 찾는다(승인 줄까지)" 0 "" sh -c '! "$1" strip A2 < "$2" | grep -qE "A2 둘|승인:"' _ "$pr" "$f"
+  expect "strip: 펜스 안 줄은 행이 아니다" 0 "A3 펜스 안" "$pr" strip A3 < "$f"
+  expect "strip: 행 절 밖은 행이 아니다(exit 3)" 3 "" "$pr" strip A4 < "$f"
+  expect "approval: 승인 줄" 0 "승인: 사용자" "$pr" approval A2 < "$f"
+  expect "approval: 승인 줄 없음 exit 1" 1 "" "$pr" approval A1 < "$f"
+  expect "approval: 없는 행 exit 3" 3 "" "$pr" approval A9 < "$f"
+}
+
+# pr_box <본> <원격>: PR 모드 설정의 시험 저장소와 bare 원격(origin)
+pr_box() {
+  local d="$1" o="$2"
+  rm -rf "$d" "$o"; mkdir -p "$d/docs/plans"
+  cat > "$d/CLAUDE.md" <<'MD'
+# 시험
+
+## autopilot
+- `계획 파일`: `docs/plans/plan_*.md`
+- `검사`: `true`
+- `브랜치`: `ap-{행}`
+- `보호 원칙`: `규칙`
+- `시간 한도`: `20`
+- `검수 환경`: `github-pr`
+
+## 규칙
+- 시험 규칙
+MD
+  cat > "$d/docs/plans/plan_p.md" <<'MD'
+## 행
+- [ ] P1 첫 행 — 인수: test -f P1.txt — 의존: 없음 — 영역: P1.txt
+  왜: 시험
+- [ ] P2 둘째 행 — 인수: test -f P2.txt — 의존: 없음 — 영역: P2.txt
+- [ ] P3 P2 뒤 — 인수: true — 의존: P2 — 영역: P3.txt
+- [ ] P4 사람 인수 — 인수: 사람: 화면을 본다 — 의존: 없음 — 영역: P4.txt
+- [ ] P5 다섯 — 인수: true — 의존: 없음 — 영역: P5.txt
+- [ ] P6 여섯 — 인수: true — 의존: 없음 — 영역: P6.txt
+MD
+  printf '.autopilot/\n' > "$d/.gitignore"
+  git init -q -b main "$d" && git -C "$d" add -A && git -C "$d" commit -q -m base &&
+    git init -q --bare -b main "$o" && git -C "$d" remote add origin "$o" && git -C "$d" push -q origin main
+}
+# pr_row <본> <상태 디렉터리> <행>: dispatch.sh --start처럼 행 브랜치·worktree를 만들고, 실행자 일을 커밋한 진행 행으로 적는다(red = 기준)
+pr_row() {
+  local d="$1" sd="$2" r="$3" w="$1-$3" base
+  base=$(git -C "$d" rev-parse main)
+  git -C "$d" worktree add -q -b "ap-$r" "$w" main && echo "row $r" > "$w/$r.txt" && git -C "$w" add -A && git -C "$w" commit -q -m "$r" &&
+    "$here/rowstate.sh" --state-dir "$sd" begin "$r" status=진행 branch="ap-$r" worktree="$(cd "$w" && pwd -P)" base="$base" \
+      executor=codex started_at=2026-12-12T00:00:00Z && "$here/rowstate.sh" --state-dir "$sd" set "$r" red="$base"
+}
+# pr_view <상태> <끝> [코멘트 JSON 배열] [병합 커밋]: 가짜 gh pr view 응답
+pr_view() { jq -n --arg s "$1" --arg h "$2" --argjson c "${3:-[]}" --arg m "${4:-}" --arg b "${5:-}" '{state: $s, headRefOid: $h, headRefName: $b, mergeable: "MERGEABLE", comments: $c, mergeCommit: (if $m == "" then null else {oid: $m} end)}' > "$FAKE_GH/pr-view.json"; }
+# vc <id> <판정> <끝> <merge> [본문]: 판정 코멘트(gh-review.sh 표지)
+vc() { jq -n --arg id "$1" --arg b "<!-- alice-verdict value=$2 head=$3 base=0000000 merge=$4 -->"$'\n'"### alice 검수: **$2**"$'\n'"${5:-}" '{id: $id, body: $b}'; }
+# gh_merge <원격> <브랜치>: GitHub의 PR 병합(--no-ff 병합 커밋을 원격 main에)을 흉내 내고 병합 커밋을 낸다
+gh_merge() {
+  local t="$sandbox/gh-merge-clone"; rm -rf "$t"
+  git clone -q "$1" "$t" && git -C "$t" merge -q --no-ff --no-edit "origin/$2" && git -C "$t" push -q origin HEAD:main && git -C "$t" rev-parse HEAD
+}
+t_pr-row() {
+  local d="$sandbox/pr" o="$sandbox/pr-origin.git" sd="$sandbox/prst/rows" p="$here/pr-row.sh" rsh rep="$sandbox/pr-report.md" tip om m f
+  export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+  export FAKE_GH="$sandbox/fake-gh"; rm -rf "$FAKE_GH"; mkdir -p "$FAKE_GH/bin"
+  cat > "$FAKE_GH/bin/gh" <<'SH'
+#!/bin/bash
+F="$FAKE_GH"; echo "$*" >> "$F/calls"
+body() { while [ $# -gt 0 ]; do [ "$1" != --body-file ] || cp "$2" "$F/body"; shift; done; }
+case "$1 $2" in
+  "pr list") cat "$F/pr-list" 2>/dev/null ;;
+  "pr create") body "$@"; echo "https://github.com/o/r/pull/$(cat "$F/next-pr")" ;;
+  "pr edit") body "$@" ;;
+  "pr view") cat "$F/pr-view-$3.json" 2>/dev/null || cat "$F/pr-view.json" ;;
+  "run list") cat "$F/run-list.json" 2>/dev/null || echo '[]' ;;
+esac
+SH
+  chmod +x "$FAKE_GH/bin/gh"
+  local PATH="$FAKE_GH/bin:$PATH"
+  rsh="$here/rowstate.sh --state-dir $sd"
+  pr_box "$d" "$o" || { echo "FAIL PR 모래상자"; fails=$((fails+1)); return; }
+  printf '바꾼 것: 행 파일\n인수: 통과\n남긴 것: 없음\n' > "$rep"
+  expect "설정 검수 환경 github-pr" 0 "" "$here/ap-config.sh" --root "$d" --check
+  sed 's/`github-pr`/`깃허브`/' "$d/CLAUDE.md" > "$sandbox/bad.md"; mkdir -p "$sandbox/badcfg"; cp "$sandbox/bad.md" "$sandbox/badcfg/CLAUDE.md"
+  expect "검수 환경의 다른 값은 형식 오류" 2 "검수 환경" "$here/ap-config.sh" --root "$sandbox/badcfg" --check
+  om=$(git -C "$o" rev-parse main)
+
+  # submit: 완료 기록 커밋, 행 브랜치만 push, PR 생성, PR 대기
+  pr_row "$d" "$sd" P1 || { echo "FAIL P1 준비"; fails=$((fails+1)); return; }
+  expect "PR 모드에서 merge-row.sh는 거부" 2 "github-pr" "$here/merge-row.sh" --root "$d" --state-dir "$sd" P1
+  expect "제출 보고 없이는 거부" 2 "제출 보고" "$p" --root "$d" --state-dir "$sd" submit P1
+  echo 7 > "$FAKE_GH/next-pr"
+  expect "submit: PR을 연다" 0 "PR #7 를 열었다" "$p" --root "$d" --state-dir "$sd" submit P1 --report "$rep"
+  tip=$(git -C "$d-P1" rev-parse HEAD)
+  expect "원격에 행 브랜치가 끝 그대로 있다" 0 "$tip" git -C "$o" rev-parse ap-P1
+  expect "원격 main은 그대로(대상 push 없음)" 0 "$om" git -C "$o" rev-parse main
+  expect "끝은 완료 기록 커밋(Row: 트레일러)" 0 "P1" git -C "$d" log -1 --format='%(trailers:key=Row,valueonly)' ap-P1
+  expect "행 브랜치 계획에서 P1 블록이 빠졌다" 0 "" sh -c '! git -C "$1" show ap-P1:docs/plans/plan_p.md | grep -qE "P1 첫|왜: 시험"' _ "$d"
+  expect "행 브랜치 계획에 다른 행은 남았다" 0 "P2 둘째" git -C "$d" show ap-P1:docs/plans/plan_p.md
+  expect "본 worktree 계획에는 P1이 남았다(대상은 PR 병합 때 바뀐다)" 0 "P1 첫" cat "$d/docs/plans/plan_p.md"
+  expect "PR 생성 호출(대상 main, 행 브랜치)" 0 "pr create --base main --head ap-P1" cat "$FAKE_GH/calls"
+  expect "PR 본문: Row·Accept-Red·제출 보고" 0 "Accept-Red: $(git -C "$d" rev-parse main)" cat "$FAKE_GH/body"
+  expect "PR 본문 첫 줄 Row:" 0 "Row: P1" head -1 "$FAKE_GH/body"
+  expect "행 상태 PR 대기·pr 7" 0 "PR 대기 7 $tip" sh -c "$rsh get P1 status | tr '\n' ' '; $rsh get P1 pr | tr '\n' ' '; $rsh get P1 pr_head"
+  expect "같은 끝을 다시 내면 할 일 없음" 0 "이미 끝" "$p" --root "$d" --state-dir "$sd" submit P1 --report "$rep"
+  expect "PR 대기 행은 --next에서 빠진다" 0 "" sh -c '! "$1" --root "$2" --state-dir "$3" --next | grep -qx P1' _ "$here/ap-status.sh" "$d" "$sd"
+  expect "PR 대기 행은 어긋남이 아니다" 0 "PR 대기" "$here/ap-status.sh" --root "$d" --state-dir "$sd"
+
+  # FAIL: 지적 파일, 진행으로, 같은 세션에 --fix. 재작업 뒤 다시 FAIL이면 차단기
+  pr_view OPEN "$tip" "[$(vc C1 FAIL "$tip" none '| S1 | spec | 예 | 인수 미달 |')]"
+  expect "wait FAIL exit 1과 --fix 안내" 1 "dispatch.sh P1 --fix" "$p" --root "$d" --state-dir "$sd" wait P1 --interval 0
+  expect "FAIL 뒤 행 상태 진행·review_fails 1" 0 "진행 1" sh -c "$rsh get P1 status | tr '\n' ' '; $rsh get P1 review_fails"
+  f=$(ls "$sandbox/prst/runs/P1/"*-fail.md 2>/dev/null | head -1)
+  expect "지적 파일에 코멘트 본문" 0 "인수 미달" cat "${f:-/dev/null}"
+  expect "진행 행은 wait하지 않는다" 2 "PR 대기가 아니다" "$p" --root "$d" --state-dir "$sd" wait P1 --interval 0
+  echo fix >> "$d-P1/P1.txt"; git -C "$d-P1" commit -qam "P1 수정"
+  : > "$FAKE_GH/calls"
+  expect "재작업 뒤 submit: 같은 PR에 push" 0 "PR #7 에 끝" "$p" --root "$d" --state-dir "$sd" submit P1 --report "$rep"
+  expect "재작업 submit은 PR을 새로 열지 않는다" 0 "" sh -c '! grep -q "pr create" "$1/calls"' _ "$FAKE_GH"
+  expect "완료 기록 커밋을 다시 만들지 않는다" 0 "1" sh -c 'git -C "$1" log --format=%s main..ap-P1 | grep -c "완료 기록"' _ "$d"
+  tip=$(git -C "$d-P1" rev-parse HEAD)
+  pr_view OPEN "$tip" "[$(vc C1 FAIL 0000000 none), $(vc C2 FAIL "$tip" none '두 번째 지적')]"
+  expect "FAIL 연속 2회는 차단기 exit 12" 12 "차단기" "$p" --root "$d" --state-dir "$sd" wait P1 --interval 0
+  $rsh set P1 status="PR 대기"
+  pr_view OPEN 1111111111111111111111111111111111111111
+  expect "PR 끝이 기록과 다르면 거부" 2 "누가 push" "$p" --root "$d" --state-dir "$sd" wait P1 --interval 0
+
+  # ESCALATE: 보류-결정(기록만), 사람이 병합하면 sync가 완료로 적는다. 의존한 행이 풀린다
+  pr_row "$d" "$sd" P2 || { echo "FAIL P2 준비"; fails=$((fails+1)); return; }
+  echo 8 > "$FAKE_GH/next-pr"
+  expect "P2 submit" 0 "PR #8" "$p" --root "$d" --state-dir "$sd" submit P2 --report "$rep"
+  tip=$(git -C "$d-P2" rev-parse HEAD)
+  pr_view OPEN "$tip" "[$(vc C3 ESCALATE "$tip" none '비가역: 사람이 정한다')]"
+  expect "wait ESCALATE exit 10" 10 "보류-결정" "$p" --root "$d" --state-dir "$sd" wait P2 --interval 0
+  expect "ESCALATE 뒤 행 상태 보류-결정" 0 "보류-결정" $rsh get P2 status
+  expect "PR 모드 보류는 기록에만: 어긋남 없음" 0 "보류-결정" "$here/ap-status.sh" --root "$d" --state-dir "$sd"
+  expect "기록 보류 행은 --next에서 빠진다" 0 "" sh -c '! "$1" --root "$2" --state-dir "$3" --next | grep -qx P2' _ "$here/ap-status.sh" "$d" "$sd"
+  expect "P3은 P2가 열려 있어 시작할 수 없다" 1 "아직 열려" "$here/ap-status.sh" --root "$d" --state-dir "$sd" --can-start P3
+  m=$(gh_merge "$o" ap-P2) || { echo "FAIL 원격 병합 흉내"; fails=$((fails+1)); return; }
+  pr_view MERGED "$tip" "[]" "$m" ap-P2
+  jq -n '{state: "OPEN", headRefName: "ap-P1"}' > "$FAKE_GH/pr-view-7.json"
+  expect "sync: 사람이 병합한 PR을 완료로" 0 "새로 완료 1 행" "$p" --root "$d" --state-dir "$sd" sync
+  expect "본 worktree main이 원격 병합으로 fast-forward" 0 "$m" git -C "$d" rev-parse main
+  expect "P2 완료·pr_merged" 0 "완료 $m" sh -c "$rsh get P2 status | tr '\n' ' '; $rsh get P2 pr_merged"
+  expect "대상 계획에서 P2 줄이 빠졌다" 0 "" sh -c '! grep -q "P2 둘째" "$1/docs/plans/plan_p.md"' _ "$d"
+  expect "P2 worktree·브랜치를 지웠다" 0 "" sh -c '[ ! -d "$1-P2" ] && ! git -C "$1" rev-parse -q --verify refs/heads/ap-P2' _ "$d"
+  expect "Row: 트레일러로 P2가 닫혀 P3을 시작할 수 있다" 0 "" "$here/ap-status.sh" --root "$d" --state-dir "$sd" --can-start P3
+  expect "열린 PR(P1)은 그대로" 0 "PR 대기" $rsh get P1 status
+  pr_view MERGED "$tip" "[]" "$m" ap-other
+  expect "sync: head 브랜치가 행 브랜치가 아니면 건드리지 않는다" 0 "건드리지 않는다" sh -c "$rsh set P2 status=보류-결정 && \"\$1\" --root \"\$2\" --state-dir \"\$3\" sync" _ "$p" "$d" "$sd"
+  $rsh set P2 status=완료; rm -f "$FAKE_GH/pr-view-7.json"
+  expect "완료 뒤 어긋남 없음" 0 "" "$here/ap-status.sh" --root "$d" --state-dir "$sd"
+
+  # ERROR: 사용량 한도는 세지 않는다(30), 1회는 rerun(3), 2회 연속은 보류-막힘(13)
+  pr_row "$d" "$sd" P4 || { echo "FAIL P4 준비"; fails=$((fails+1)); return; }
+  echo 9 > "$FAKE_GH/next-pr"
+  expect "사람 인수 행은 red 없이 낸다" 0 "PR #9" sh -c "$rsh unset P4 red && \"\$1\" --root \"\$2\" --state-dir \"\$3\" submit P4 --report \"\$4\"" _ "$p" "$d" "$sd" "$rep"
+  tip=$(git -C "$d-P4" rev-parse HEAD)
+  pr_view OPEN "$tip" "[$(vc C5 ERROR "$tip" none '검수자 실행 실패: Claude usage limit reached')]"
+  expect "사용량 한도 ERROR는 세지 않는다(30)" 30 "세지 않는다" "$p" --root "$d" --state-dir "$sd" wait P4 --interval 0
+  pr_view OPEN "$tip" "[$(vc C5 ERROR "$tip" none 'usage limit'), $(vc C6 ERROR "$tip" none '게이트를 돌리지 못했다')]"
+  expect "ERROR 1회는 rerun 안내(3)" 3 "rerun P4" "$p" --root "$d" --state-dir "$sd" wait P4 --interval 0
+  printf '[{"databaseId": 55, "headSha": "%s", "status": "completed", "conclusion": "failure"}]' "$tip" > "$FAKE_GH/run-list.json"
+  expect "rerun: 그 끝의 job을 다시" 0 "job 55" "$p" --root "$d" --state-dir "$sd" rerun P4
+  expect "gh run rerun 호출" 0 "run rerun 55" cat "$FAKE_GH/calls"
+  printf '[{"databaseId": 55, "attempt": 2, "headSha": "%s", "status": "in_progress", "conclusion": ""}]' "$tip" > "$FAKE_GH/run-list.json"
+  expect "처리한 판정은 다시 세지 않고 기다린다(시간 한도에서 ERROR)" 13 "판정·병합이 없다" "$p" --root "$d" --state-dir "$sd" wait P4 --interval 0 --timeout 0
+  expect "ERROR 연속 2회 뒤 보류-막힘" 0 "보류-막힘" $rsh get P4 status
+
+  # 병렬: P5가 병합되면 P6의 PASS는 병합되지 않는다(held-base) → update(인접 행 줄 삭제 충돌을 풂) → 다시 submit
+  rm -f "$FAKE_GH/run-list.json"
+  pr_row "$d" "$sd" P5 && pr_row "$d" "$sd" P6 || { echo "FAIL P5·P6 준비"; fails=$((fails+1)); return; }
+  echo 11 > "$FAKE_GH/next-pr"; "$p" --root "$d" --state-dir "$sd" submit P5 --report "$rep" >/dev/null
+  echo 12 > "$FAKE_GH/next-pr"; "$p" --root "$d" --state-dir "$sd" submit P6 --report "$rep" >/dev/null
+  tip=$(git -C "$d-P5" rev-parse HEAD)
+  m=$(gh_merge "$o" ap-P5) || { echo "FAIL P5 원격 병합"; fails=$((fails+1)); return; }
+  pr_view MERGED "$tip" "[$(vc C7 PASS "$tip" merged)]" "$m"
+  expect "wait: job이 병합한 PASS는 완료(0)" 0 "행 P5 완료" "$p" --root "$d" --state-dir "$sd" wait P5 --interval 0
+  tip=$(git -C "$d-P6" rev-parse HEAD)
+  pr_view OPEN "$tip" "[$(vc C8 PASS "$tip" held-base)]"
+  expect "PASS인데 대상이 움직여 병합 안 됨: 갱신 필요(4)" 4 "update P6" "$p" --root "$d" --state-dir "$sd" wait P6 --interval 0
+  expect "update: 인접한 완료 기록 충돌을 풀고 반영" 0 "반영했다" "$p" --root "$d" --state-dir "$sd" update P6
+  expect "update 뒤 계획 = 대상 계획에서 P6 블록만 뺀 글" 0 "" sh -c 'git -C "$1" show origin/main:docs/plans/plan_p.md | "$2" strip P6 | cmp -s - "$1-P6/docs/plans/plan_p.md"' _ "$d" "$here/plan-row.sh"
+  expect "update는 merge 커밋(rebase 없음): 이전 끝이 조상" 0 "" git -C "$d-P6" merge-base --is-ancestor "$tip" HEAD
+  expect "update 뒤 행 상태 진행" 0 "진행" $rsh get P6 status
+  expect "다시 submit은 fast-forward push" 0 "PR #12 에 끝" "$p" --root "$d" --state-dir "$sd" submit P6 --report "$rep"
+  expect "원격 행 브랜치 = 새 끝" 0 "$(git -C "$d-P6" rev-parse HEAD)" git -C "$o" rev-parse ap-P6
+  expect "update는 행 브랜치에만 썼다: 원격 main은 P5 병합 그대로" 0 "$m" git -C "$o" rev-parse main
+  unset FAKE_GH
+}
+
+# t_gh-review-pr: PR 모드에 필요한 gh-review.sh의 동작(완료 기록, 사람·비용 인수 승인, 대상이 움직이면 병합 보류)
+t_gh-review-pr() {
+  local d="$sandbox/ghp" g="$here/../../review/github/gh-review.sh" fk="$sandbox/fake-rev-p.sh" o="$sandbox/ghp-out" fb="$sandbox/ghp-bin" base head pv="$sandbox/ghp-pv"
+  export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+  mr_box "$d" "$sandbox/ghpst" || { echo "FAIL ghp 준비"; fails=$((fails+1)); return; }
+  mkdir -p "$d/docs/plans" && printf '%s\n' '## 행' '- [ ] H1 명령 행 — 인수: test -f H1.txt — 의존: 없음 — 영역: H1.txt' '  왜: 시험' \
+    '- [ ] H2 사람 행 — 인수: 사람: 화면을 본다 — 의존: 없음 — 영역: H2.txt' '- [ ] H3 비용 행 — 인수: 비용: API 1회 — 의존: 없음 — 영역: H3.txt' '  승인: 사용자 2026-12-12 비용 승인' > "$d/docs/plans/plan_h.md"
+  (cd "$d" && ./check.sh >/dev/null) && git -C "$d" add -A && git -C "$d" commit -qm "계획 H" || { echo "FAIL ghp 계획"; fails=$((fails+1)); return; }
+  printf '#!/bin/bash\ncat >/dev/null\nprintf "%%s" "$FAKE_REPLY"\n' > "$fk"; chmod +x "$fk"
+  mkdir -p "$fb"
+  printf '#!/bin/bash\necho "$*" >> "%s/ghp-calls"\ncase "$1 $2" in "pr view") cat "%s/ghp-view.json" ;; "api "*) cat "%s/ghp-base" ;; esac\n' "$sandbox" "$sandbox" "$sandbox" > "$fb/gh"; chmod +x "$fb/gh"
+  base=$(git -C "$d" rev-parse main)
+  # mkpr <행>: 행 파일과 완료 기록(행 블록 삭제) 커밋을 가진 브랜치, 그 병합 미리보기
+  mkpr() {
+    git -C "$d" checkout -q -b "srd-$1" "$base" && echo x > "$d/$1.txt" && git -C "$d" add -A && git -C "$d" commit -q --no-verify -m "$1" &&
+      "$here/plan-row.sh" strip "$1" < "$d/docs/plans/plan_h.md" > "$d/plan.tmp" && mv "$d/plan.tmp" "$d/docs/plans/plan_h.md" &&
+      git -C "$d" commit -q --no-verify -am "완료 기록: $1" -m "Row: $1" && git -C "$d" checkout -q main &&
+      head=$(git -C "$d" rev-parse "srd-$1") && rm -rf "$pv" && git -C "$d" worktree add -q --detach "$pv" "$base" &&
+      git -C "$pv" merge -q --no-ff --no-edit --no-verify "$head" >/dev/null &&
+      jq -n --arg h "$head" --arg b "$base" --arg br "srd-$1" '{headRefOid: $h, baseRefOid: $b, baseRefName: "main", headRefName: $br, title: "t", body: ""}' > "$sandbox/ghp-view.json"
+  }
+  run() { rm -f "$sandbox/ghp-calls"; env PATH="$fb:$PATH" FAKE_REPLY='{"value":"PASS","note":"","reversible":true,"findings":[]}' "$g" --dir "$pv" --pr 5 --reviewer-cmd "$fk" --out "$o" "$@"; }
+  mkpr H1 || { echo "FAIL H1 PR"; fails=$((fails+1)); return; }
+  echo "$base" > "$sandbox/ghp-base"
+  expect "완료 기록(행 블록 삭제)은 영역 밖이 아니다: PASS" 0 "판정 PASS" run
+  expect "판정 초안에 판단 항목이 없다" 0 "0 docs/plans/plan_h.md" sh -c 'ls -t "$1"/*.final.json | head -1 | xargs jq -r "\"\(.needs_judgment | length) \(.gates.changeset.row_record[0] // .row_record[0] // \"?\")\""' _ "$o"
+  expect "코멘트 표지(value·head·merge=off)" 0 "<!-- alice-verdict value=PASS head=$head base=$base merge=off -->" grep -F "alice-verdict" "$sandbox/ghp-calls" "$o/comment.md"
+  expect "--merge-on-pass: 대상 그대로면 병합" 0 "병합 merged" run --merge-on-pass
+  expect "gh pr merge 호출" 0 "pr merge 5 --merge --match-head-commit $head" cat "$sandbox/ghp-calls"
+  echo 1234567890123456789012345678901234567890 > "$sandbox/ghp-base"
+  expect "--merge-on-pass: 검수 뒤 대상이 움직였으면 병합하지 않는다" 0 "병합 held-base" run --merge-on-pass
+  expect "그때 gh pr merge를 부르지 않는다" 0 "" sh -c '! grep -q "pr merge" "$1"' _ "$sandbox/ghp-calls"
+  expect "held-base 표지" 0 "merge=held-base" cat "$o/comment.md"
+  git -C "$d" worktree remove --force "$pv"
+  echo "$base" > "$sandbox/ghp-base"
+  mkpr H2 || { echo "FAIL H2 PR"; fails=$((fails+1)); return; }
+  expect "사람 인수 행: 승인 줄 없으면 PASS도 ESCALATE(병합 안 함)" 1 "판정 ESCALATE" run --merge-on-pass
+  expect "사용자 승인 필요 코멘트" 0 "사용자 승인 필요(인수 사람)" cat "$o/comment.md"
+  expect "승인 없는 사람 인수 행은 병합 호출 없음" 0 "" sh -c '! grep -q "pr merge" "$1"' _ "$sandbox/ghp-calls"
+  git -C "$d" worktree remove --force "$pv"
+  mkpr H3 || { echo "FAIL H3 PR"; fails=$((fails+1)); return; }
+  expect "비용 인수 행: 대상 계획에 승인 줄이 있으면 PASS·병합" 0 "병합 merged" run --merge-on-pass
+  git -C "$d" worktree remove --force "$pv"
 }
 
 sandbox=$(mktemp -d "${TMPDIR:-/tmp}/ap-selftest.XXXXXX") || exit 1

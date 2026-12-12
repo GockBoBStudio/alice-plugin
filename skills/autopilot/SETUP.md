@@ -9,4 +9,6 @@
 - [ ] `scripts/ap-start.sh`가 exit 0인지 본다(설정·보호 원칙 절, claude-hook 등록과 이 세션에서 도는지, `.autopilot/` 무시, 도장 hook을 확인하고 고칠 줄을 낸다). claude-hook은 플러그인 alice의 `hooks/hooks.json`이 걸고, CLAUDE.md에 `## autopilot` 절이 없는 프로젝트에서는 아무것도 하지 않는다.
 - [ ] 사용자 값: 실행자 표는 `~/.config/alice/executors.tsv`에 바꿀 실행자 줄만 적는다(같은 이름 줄을 기본 표 위에 덮어쓰고, 새 이름은 끝에 붙는다). agy 5시간 잔량 기준은 `~/.config/alice/quota.json`에 `{"min_5h": 90}`.
 
+- [ ] PR 모드(선택, 검수 환경 2): CLAUDE.md `## autopilot`에 ``- `검수 환경`: `github-pr` ``. 프로젝트에 [검수 workflow](../review/github/README.md)를 `--merge-on-pass`·`contents: write`로 두고, `gh`가 로그인돼 있고 원격 `origin`이 있어야 한다. 행은 `scripts/pr-row.sh`로 PR을 내고 job의 판정을 따른다(SKILL §3b). `ap-start.sh`의 "검수 환경" 절이 확인한다.
+
 스크립트별 쓰는 법·종료 코드는 각 머리 주석에, 시험은 `scripts/selftest.sh <이름>`에 있다.

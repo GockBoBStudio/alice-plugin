@@ -8,7 +8,7 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
 
 permissions:
-  contents: read    # PASS(가역)면 병합까지 하려면 write로 바꾸고 아래 gh-review.sh에 --merge-on-pass를 붙인다. 비가역이면 병합하지 않고 사람에게 넘긴다
+  contents: read    # PASS(가역)면 병합까지 하려면 write로 바꾸고 아래 gh-review.sh에 --merge-on-pass를 붙인다(autopilot PR 모드는 필수). 비가역이면 병합하지 않고 사람에게 넘긴다
   pull-requests: write
 
 concurrency:

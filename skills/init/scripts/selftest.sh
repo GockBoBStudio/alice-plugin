@@ -51,6 +51,13 @@ fixture python pyproject.toml '[tool.ruff]' Python 'ruff format --check .'
 fixture requirements requirements.txt 'pytest==8' Python 'python -m pytest'
 fixture rust Cargo.toml '[package]' Rust 'cargo test'
 
+# 검수 환경 2(GitHub PR): --review-env가 설정 줄을 더한다(없으면 줄이 없고 로컬)
+! grep -q '검수 환경' "$scratch/go/CLAUDE.md"
+(cd "$scratch/go" && "$here/init.sh" --review-env github-pr "${opts[@]}") > "$scratch/review-env"
+grep -Fq -- '+- `검수 환경`: `github-pr`' "$scratch/review-env"
+! (cd "$scratch/go" && "$here/init.sh" --review-env pr "${opts[@]}") >/dev/null 2>&1
+echo "ok review-env"
+
 git -C "$scratch/go" -c user.name=5GockBoB -c user.email=noreply@local -c commit.gpgSign=false commit -qm setup
 mkdir -p "$scratch/cache/alice"
 date +%s > "$scratch/cache/alice/hook-seen"
