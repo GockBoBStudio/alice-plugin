@@ -14,7 +14,7 @@ description: 행 브랜치(또는 PR)를 작업 세션과 문맥을 나누지 �
 | 무엇을 읽나 | 행 브랜치 diff(대상과의 병합 기준부터), 행의 목표·인수·결정·영역, 제출 보고. **작업 세션의 대화는 받지 않는다** |
 | 무엇을 쓰나 | 판정 파일 하나(`verdicts/<행>/`)와 행 상태 `verdict`·`review_fails` |
 | 다음에 무엇을 부르나 | PASS → 병합, FAIL → 재작업, ESCALATE → 사람, ERROR → 검수 다시 |
-| 언제 사람에게 넘기나 | T1, 계획과 어긋남, 연속 FAIL 2회 |
+| 언제 사람에게 넘기나 | T1·비가역(병합 뒤 되돌릴 수 없는 변경), 계획과 어긋남, 연속 FAIL 2회 |
 
 ## 순서
 
@@ -32,6 +32,7 @@ description: 행 브랜치(또는 PR)를 작업 세션과 문맥을 나누지 �
 5. **확정:** 지적을 JSON 파일로 모아 `verdict.sh finalize <초안> <값> --findings <파일> [--note <글>] [--t1-approved]`.
    스크립트가 막는 것: 게이트 실패·차단 지적이 있는 PASS, 근거 없는 FAIL, 판단 항목이 있는데 근거 없는 PASS, 초안 뒤 끝이 움직임.
    - T1 후보는 사용자가 승인했을 때만 `--t1-approved`로 PASS다. 아니면 ESCALATE.
+   - 검수자가 비가역(`reversible: false`)으로 봤으면 `--reversible false --reversible-why <근거>`를 넘긴다. T1과 같이 다룬다: 승인 없이는 PASS가 아니고 ESCALATE다. 가역으로 봤으면 `--reversible true`.
    - 영역 밖·겹침은 검수자가 판단해 `--note`로 근거를 남기거나, 막을 일이면 FAIL.
 
 ## 검수자 지시
@@ -45,7 +46,7 @@ description: 행 브랜치(또는 PR)를 작업 세션과 문맥을 나누지 �
 | 환경 | 시작시키는 것 | 게이트 | 판정 기록 | 병합 |
 |---|---|---|---|---|
 | 1 로컬 단독 | autopilot §3 | `review-check.sh`(미리보기 worktree·잠금) → `review-gates.sh` | `verdict.sh finalize`(sink local: 행 상태) | `merge-row.sh` |
-| 2 GitHub PR | `pull_request` 이벤트(Actions, self-hosted 권장) | `gh-review.sh` → `review-gates.sh`(병합 ref 체크아웃이 미리보기) | `--sink none` 확정 파일 → PR 코멘트, job 종료 코드가 check | 사람, 또는 `--merge-on-pass` |
+| 2 GitHub PR | `pull_request` 이벤트(Actions, self-hosted 권장) | `gh-review.sh` → `review-gates.sh`(병합 ref 체크아웃이 미리보기) | `--sink none` 확정 파일 → PR 코멘트, job 종료 코드가 check | `--merge-on-pass`면 PASS(가역)를 병합. 비가역은 ESCALATE와 라벨 `alice:결정-필요`, 사람이 병합 |
 | 3 alice 서버 | 서버 사건 → runner | (runner가 `review-gates.sh`) | 서버 | 서버 (보류: runner가 생긴 뒤) |
 
 ## 하지 않는 것

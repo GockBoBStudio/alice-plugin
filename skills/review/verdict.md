@@ -19,15 +19,17 @@
 | `needs_judgment`, `t1` | changeset의 판단 항목(T1 후보·의도 diff·영역 밖·겹침)과 그 가운데 T1이 있나 |
 | `findings` | 지적 목록: `{id, axis, block, claim, where?, evidence?}`. axis는 `spec`·`standards`·`gate`·`adversarial` |
 | `note` | 판단 근거·질문·사유 |
-| `t1_approved` | T1을 사용자가 승인해 PASS로 확정했나 |
+| `t1_approved` | T1(또는 비가역)을 사용자가 승인해 PASS로 확정했나 |
+| `reversible`, `reversible_why` | 검수자가 본 가역성(병합 뒤 revert로 원상복구되나)과 근거. 답이 없으면 `null` |
+| `irreversible` | `t1` 또는 `reversible: false`. 참이면 PASS여도 자동 병합하지 않고 사람이 정한다 |
 
 ## 판정값
 
 | 값 | 뜻 | 다음 |
 |---|---|---|
-| `PASS` | 게이트 통과, 차단 지적 없음. T1은 승인됐고 그 밖의 판단 항목은 `note`에 근거가 있다 | 병합 |
+| `PASS` | 게이트 통과, 차단 지적 없음. T1·비가역은 승인됐고 그 밖의 판단 항목은 `note`에 근거가 있다 | 병합 |
 | `FAIL` | 게이트 실패나 재현 근거가 있는 차단 지적이 있다 | 지적을 재작업으로. 연속 2회면 보류-막힘 |
-| `ESCALATE` | 사람이 정할 것이 있다(T1, 계획과 어긋남) | 보류-결정. 질문은 `note` |
+| `ESCALATE` | 사람이 정할 것이 있다(T1, 비가역, 계획과 어긋남). 검수는 통과했는데 비가역이라 멈춘 것도 여기다 | 보류-결정(PR이면 라벨 `alice:결정-필요`). 질문은 `note` |
 | `ERROR` | 검수를 끝내지 못했다(도구·인증·환경). 작업 결함이 아니다 | 검수만 다시. 재작업하지 않는다 |
 
 ## 막는 기준

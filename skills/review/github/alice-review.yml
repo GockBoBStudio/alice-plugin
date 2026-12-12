@@ -8,7 +8,7 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
 
 permissions:
-  contents: read
+  contents: read    # PASS(가역)면 병합까지 하려면 write로 바꾸고 아래 gh-review.sh에 --merge-on-pass를 붙인다. 비가역이면 병합하지 않고 사람에게 넘긴다
   pull-requests: write
 
 concurrency:
@@ -26,6 +26,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          # GitHub 토큰을 .git/config에 남기지 않는다(뒤 단계의 PR 코드가 읽지 못하게).
+          persist-credentials: false
       - name: 검수자 준비 확인
         shell: bash
         env:
@@ -35,7 +37,7 @@ jobs:
           d="${ALICE_PLUGIN_DIR:-$HOME/.claude/skills/alice}"
           test -x "$d/skills/review/github/gh-review.sh" || { echo "플러그인이 없다: $d"; exit 1; }
           out=$(claude -p --setting-sources project --strict-mcp-config "ok라고만 답한다" </dev/null 2>&1) || true
-          printf '%s\n' "$out" | grep -qi ok || { echo "claude -p가 답하지 않는다(로그인 확인: secrets.CLAUDE_CODE_OAUTH_TOKEN). 출력:"; printf '%s\n' "$out" | head -20; exit 1; }
+          [ "$(printf '%s' "$out" | tr -cd '[:alpha:]' | tr '[:upper:]' '[:lower:]')" = ok ] || { echo "claude -p가 답하지 않는다(로그인 확인: secrets.CLAUDE_CODE_OAUTH_TOKEN). 출력:"; printf '%s\n' "$out" | head -20; exit 1; }
       # 프로젝트 준비(의존성 설치 등)가 필요하면 여기에 단계로 두고 아래에 --no-prep을 붙인다. 없으면 설정 "미리보기 준비"를 쓴다.
       - name: alice 검수
         shell: bash

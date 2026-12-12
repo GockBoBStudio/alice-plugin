@@ -12,7 +12,9 @@
 #   4. 검수자: skills/review/reviewer.md 원문 + 검수 자료를 --reviewer-cmd(표준 입력으로 지시, 표준 출력으로 JSON
 #      {value, note, findings})에 준다. 기본은 같은 디렉터리의 claude-reviewer.sh(claude -p, 읽기 도구만).
 #   5. verdict.sh finalize --sink none. 검수자가 권한 값이 규칙에 막히면 게이트 실패 → FAIL, T1·판단 항목 → ESCALATE, 그 밖 → ERROR.
-#   6. PR 코멘트(--dry-run이거나 PR 번호가 없으면 표준 출력). --merge-on-pass면 PASS일 때 gh pr merge --match-head-commit <끝>.
+#   5'. 가역성: 검수자가 PASS를 권해도 비가역(초안 t1: T1 경로·의도 diff, 또는 검수자 reversible false·답 없음)이면 ESCALATE로 바꾼다.
+#       병합은 사람이 정한다: PR에 사유를 코멘트로 남기고 라벨 alice:결정-필요를 붙인다(작성자에게 알림이 간다).
+#   6. PR 코멘트(--dry-run이거나 PR 번호가 없으면 표준 출력). --merge-on-pass면 PASS(=가역)일 때 gh pr merge --match-head-commit <끝>.
 #   기록(초안·확정 판정·게이트 실행 기록·검수자 지시)은 --out(없으면 임시, 끝나면 지움) 아래에 남는다. Actions는 이것을 artifact로 올린다.
 # exit 0 PASS  1 FAIL·ESCALATE(check 실패)  3 ERROR  2 쓰는 법·환경 오류
 main() {
@@ -105,7 +107,7 @@ env -u CLAUDE_CODE_OAUTH_TOKEN -u ANTHROPIC_API_KEY -u GH_TOKEN -u GITHUB_TOKEN 
 if [ -z "$row" ]; then jq --arg l "$label" '.row = $l' "$draft" > "$draft.t" && mv "$draft.t" "$draft"; fi
 
 # 4. 검수자
-value=""; note=""; echo '[]' > "$tmp/findings.json"
+value=""; note=""; rev=false; rev_why=""; hold=0; echo '[]' > "$tmp/findings.json"
 if [ "$grc" -eq 3 ]; then
   value=ERROR; note="게이트를 돌리지 못했다: $(jq -r '.error' "$draft")"
 else
@@ -144,6 +146,8 @@ else
   if (cd "$dir" && bash -c "$rcmd") < "$tmp/prompt.md" > "$tmp/reply.json" 2> "$tmp/reply.err" &&
      jq -e 'type == "object" and (.value | type == "string")' "$tmp/reply.json" >/dev/null 2>&1; then
     value=$(jq -r '.value' "$tmp/reply.json"); note=$(jq -r '.note // ""' "$tmp/reply.json")
+    rev=$(jq -r 'if .reversible == true then "true" else "false" end' "$tmp/reply.json")
+    rev_why=$(jq -r '.reversible_why // (if .reversible == null then "검수자가 가역 여부를 답하지 않았다" else "" end)' "$tmp/reply.json")
     jq '[(.findings // [])[] | {id: (.id // "?" | tostring), axis: (if (.axis == "spec" or .axis == "standards" or .axis == "gate" or .axis == "adversarial") then .axis else "spec" end), block: (.block == true), claim: (.claim // "(설명 없음)"), where, evidence}]' "$tmp/reply.json" > "$tmp/findings.json" || echo '[]' > "$tmp/findings.json"
     cp "$tmp/reply.json" "$out/reply-$label.json" 2>/dev/null || true
   else
@@ -151,8 +155,19 @@ else
   fi
 fi
 
+# 5'. 가역성: 비가역이면 PASS를 사람 결정(ESCALATE)으로 바꾼다
+t1=$(jq -r '.t1' "$draft")
+if [ "$value" = PASS ] && [ "$(jq -r '.gates_ok' "$draft")" = true ] && [ "$(jq '[.[] | select(.block)] | length' "$tmp/findings.json")" -eq 0 ] &&
+   { [ "$t1" = true ] || [ "$rev" = false ]; }; then
+  why=""
+  [ "$t1" != true ] || why="T1 경로·의도 diff: $(jq -r '[.needs_judgment[] | select(startswith("t1:") or startswith("intent_diff"))] | join("; ")' "$draft")"
+  [ "$rev" != false ] || why="${why:+$why; }검수자: ${rev_why:-비가역}"
+  value=ESCALATE; hold=1
+  note="검수는 통과했다. 비가역 변경이라 병합은 사람이 정한다($why).${note:+ 검수자: $note}"
+fi
+
 # 5. 확정(규칙에 막히면 대체 값)
-fin() { "$lib/verdict.sh" --root "$dir" finalize "$draft" "$1" --findings "$tmp/findings.json" ${2:+--note "$2"} --sink none 2>"$tmp/fin.err"; }
+fin() { "$lib/verdict.sh" --root "$dir" finalize "$draft" "$1" --findings "$tmp/findings.json" ${2:+--note "$2"} --reversible "$rev" ${rev_why:+--reversible-why "$rev_why"} --sink none 2>"$tmp/fin.err"; }
 final=$(fin "$value" "$note"); frc=$?
 if [ "$frc" -eq 2 ]; then
   why=$(cat "$tmp/fin.err"); asked="$value"
@@ -168,7 +183,7 @@ final=$(printf '%s\n' "$final" | tail -1)
 
 # 6. 코멘트
 {
-  printf '### alice 검수: **%s**\n\n' "$value"
+  if [ "$hold" -eq 1 ]; then printf '### alice 검수: **%s** · 사람 결정 필요(비가역)\n\n' "$value"; else printf '### alice 검수: **%s**\n\n' "$value"; fi
   jq -r '"- 끝 \(.head[0:12]) · 대상 \(.base[0:12]) · 병합 \(.gates.merge)\n- 검사 exit \(.gates.check.exit // "-") · 인수 \(.gates.accept.kind // "-") exit \(.gates.accept.exit // "-") · 게이트 \(if .gates_ok then "통과" else "실패" end)" + (if .error then "\n- 게이트 오류: \(.error)" else "" end) + (if (.needs_judgment | length) > 0 then "\n- 판단 항목: \(.needs_judgment | join("; "))" else "" end)' "$final"
   jq -r 'if .note then "\n\(.note)" else "" end' "$final"
   jq -r 'if (.findings | length) > 0 then "\n| id | 축 | 막음 | 지적 | 위치 |\n|---|---|---|---|---|\n" + ([.findings[] | "| \(.id) | \(.axis) | \(if .block then "예" else "" end) | \(.claim | gsub("\\|"; "\\\\|") | gsub("\n"; " ")) | \(.where // "" | gsub("\\|"; "\\\\|")) |"] | join("\n")) else "" end' "$final"
@@ -179,6 +194,12 @@ if [ "$dry" -eq 1 ] || [ -z "$pr" ]; then
   cat "$tmp/comment.md"
 else
   gh pr comment "$pr" --body-file "$tmp/comment.md" >&2 || say "PR 코멘트를 남기지 못했다"
+  if [ "$hold" -eq 1 ]; then
+    gh label create "alice:결정-필요" --color D93F0B --description "검수 통과, 비가역 변경: 사람이 병합을 정한다" --force >/dev/null 2>&1 || true
+    gh pr edit "$pr" --add-label "alice:결정-필요" >&2 || say "라벨을 붙이지 못했다"
+  else
+    gh pr edit "$pr" --remove-label "alice:결정-필요" >/dev/null 2>&1 || true
+  fi
   if [ "$value" = PASS ] && [ "$merge_on_pass" -eq 1 ]; then
     gh pr merge "$pr" --merge --match-head-commit "$head" >&2 || say "PASS지만 병합하지 못했다"
   fi

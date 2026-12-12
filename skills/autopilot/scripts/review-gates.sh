@@ -7,7 +7,7 @@
 #                   [--state-dir <행 상태 디렉터리>] [--no-prep]
 #   --dir: 끝과 대상을 합친 트리가 작업 트리(와 인덱스)로 있는 곳. 그 인덱스 트리가 preview_tree다. conflict면 게이트를 돌리지 않는다.
 #   --config-root: "미리보기 준비"·"검사"·"전체 검사"·"통합 필요"와 행의 인수는 여기(대상 쪽)에서 읽는다. 끝이 고친 검사로 돌지 않게 한다.
-#   --row가 없으면(행에 묶이지 않은 PR) 인수·변경 집합(영역·겹침·T1)을 건너뛰고 초안 row는 --target 이름 대신 "-"가 아닌 주어진 값을 쓴다.
+#   --row가 없으면(행에 묶이지 않은 PR) 인수와 영역·겹침 점검을 건너뛰고(T1 경로·의도 diff는 본다) 초안 row는 --target 이름 대신 "-"가 아닌 주어진 값을 쓴다.
 #   --no-prep: "미리보기 준비"를 건너뛴다(환경이 따로 준비했을 때: 예 Actions 단계).
 # 순서: 미리보기 준비 → 검사(통합 필요가 출력을 내면 전체 검사) → 인수 명령 → changeset.sh --head --base <병합 기준>(읽기 전용) → 초안.
 #   명령은 ap-run.sh "시간 한도"로 --dir에서 돈다. 출력은 마지막 줄에 초안 경로.
@@ -97,10 +97,10 @@ if [ "$merge" != conflict ] && [ -z "$error" ]; then
     accept=$(jq -n --arg k "$acc_kind" '{kind: (if $k == "" then null else $k end), cmd: null, exit: null, out: null}')
   fi
 fi
-# 5. 변경 집합(읽기 전용)
-if [ -n "$row" ]; then
+# 5. 변경 집합(읽기 전용). 행이 없으면 파일·T1(비가역 경로)만 본다
+if [ "$merge" != conflict ]; then
   [ -n "$state_dir" ] || { state_dir="$tmpd/rows"; mkdir -p "$state_dir"; }
-  csj=$("$here/changeset.sh" --root "$cfg_root" --state-dir "$state_dir" --base "$mb" --head "$tip" "$row" 2>"$tmpd/cs.err"); csrc=$?
+  csj=$("$here/changeset.sh" --root "$cfg_root" --state-dir "$state_dir" --base "$mb" --head "$tip" ${row:+"$row"} 2>"$tmpd/cs.err"); csrc=$?
   if [ "$csrc" -eq 0 ] || [ "$csrc" -eq 10 ]; then cs="$csj"
   else [ -n "$error" ] || error="changeset.sh exit $csrc: $(head -c 400 "$tmpd/cs.err")"
   fi
