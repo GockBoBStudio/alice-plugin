@@ -21,6 +21,7 @@ spec_rows() {
 실행자 시험	선택	실행자에게 허락할 시험 명령 앞말(;로 나열, 빈 명령 없이). 브리프의 시험 절(바꾼 패키지·파일에만)과 agy 허용 목록(앞말 뒤 인자)이 된다. 전체 검사는 넣지 않는다	go test; flutter test
 기준선 시험	선택	실행자가 끝내기 전에 바꾼 패키지와 무관하게 늘 돌리는 완전한 명령(;로 나열, 빈 명령 없이. 기준선 파일을 읽는 래칫 시험처럼 바꾼 패키지 밖의 시험). 브리프의 시험 절과 agy 허용 목록(그 명령 그대로)이 된다. 전체 검사는 넣지 않는다	go test ./internal/repocheck -count=1 -run '^TestRatchet$'
 통합 필요	선택	기준 커밋을 받아 작업 트리가 그 커밋에 비해 바꾼 통합 시험 경로를 내는 명령(빈 출력=일반 검사로 충분). row-check.sh가 --full 없이 불렸을 때 검사 전에 행 worktree에서 행의 기준 커밋으로 부르고, 출력이 있거나 실패하면 전체 검사를 돈다	scripts/verify-stamp.sh needs-full <기준 커밋>
+미리보기 준비	선택	검수(review-check.sh)가 병합 미리보기 임시 worktree에서 게이트(검사·인수) 전에 돌리는 준비 명령(gitignore된 의존성 설치 등, 임시 worktree에는 없다). 실패하면 판정 초안은 ERROR(작업 결함으로 세지 않는다)	pnpm -C client install --frozen-lockfile --prefer-offline
 사전 점검	선택	dispatch.sh가 실행자를 띄우기 전에 행 worktree(--start면 만들기 전이라 같은 트리인 본 worktree)에서 돌리는 명령(디스크·시계 등, 파일을 쓰지 않는다). 실패하면 띄우지 않는다(exit 2)	scripts/preflight.sh
 브랜치	필수	행 브랜치 이름 규칙({행}이 행 ID). dispatch.sh --start가 대상에서 이 이름으로 만든다	srd-{행}
 병합	선택	병합 방식 옵션(없으면 --no-ff)	--no-ff
@@ -31,7 +32,7 @@ spec_rows() {
 주의사항	선택	주의사항 원문 파일(루트 기준). 줄은 `- [유효|메인 전용|만료(<날짜>, <대체한 줄>)] 원문`, 절은 `## 공통`·`## <계획 파일 이름>`. brief.sh가 유효만 싣는다	docs/plans/cautions.md
 의도 diff	선택	기준 커밋을 받아 의도 검사·검증 장치의 변경을 내는 명령(빈 출력=변경 없음). 끝에 커밋을 하나 더 주면 작업 트리 대신 그 커밋을 본다(출력이 있으면 merge-row.sh exit 10)	scripts/intent-diff.sh <기준 커밋>
 T1 경로	선택	되돌리기 어려운 변경의 경로 glob(공백으로 나열, changeset.sh가 T1 후보로 낸다)	server/internal/store/migrations/ docs/design.md
-리뷰 강도	선택	변경 종류별 리뷰 패스(코드·시험·문서 셋 다). merge-row.sh가 바뀐 파일 가운데 가장 높은 요구를 행 상태 reviews와 비교한다. 없으면 코드=2 시험=1 문서=0	코드=2 시험=1 문서=0
+리뷰 강도	선택	변경 종류별 검수 요구(코드·시험·문서 셋 다, 0 이상의 정수). merge-row.sh가 바뀐 파일 가운데 가장 높은 요구가 0보다 크면 행 상태 verdict가 PASS 판정(verdict.sh)이고 그 트리가 병합할 끝과 같기를 요구한다. 0이면 판정 없이 병합한다(문서만 바꾼 행). 없으면 코드=2 시험=1 문서=0	코드=2 시험=1 문서=0
 시간 한도	필수	초 단위 양의 정수(실행자 한 번·검사 한 번, ap-run.sh)	7200
 병렬	선택	켬 또는 끔(없으면 켬). 끔이면 dispatch.sh가 다른 행이 진행·병합 대기일 때 새 위임을 미룬다(exit 31)	끔
 절전 방지	선택	절전 방지 명령(옵션만). ap-start.sh가 -w <Claude 세션 pid>를 덧붙인다. -t·-d·-w가 든 값은 무시한다. 없으면 caffeinate -ims	caffeinate -ims

@@ -7,6 +7,8 @@
 #       "주의사항" 키 파일의 유효 줄 전부(절마다 ### 제목으로), "계획 파일" 키의 행 줄과 그 아래 들여 쓴 하위 줄(왜·인계·결정)과
 #       그 행 ID 제목 절, 행이 가리키는 문서 경로, "실행자 시험"·"기준선 시험" 키(시험 절). 전체 검사("검사"·"전체 검사")는 메인 몫이라 싣지 않는다.
 #       고정 절 "일하는 법"(설계 순서·의도 검사·경계·영역·주석·보고)은 이 파일의 work_rules가 정본이다.
+#       "작업 절차" 절은 skills/work/executor.md(작업 스킬의 실행자 몫), "원칙" 절은 skills/work/principles.tsv에서 행의
+#       "종류:" 값(없으면 기본)과 "공통" 묶음의 원칙 파일 본문(머리 제외). 이 파일들도 출처다.
 # 머리: "<!-- brief.sh 행=<행> 계획=<계획 파일> -->"과 출처 파일마다 "<!-- 출처: <경로> sha256:<값> -->"(경로는 루트 기준, 루트 밖은 절대).
 #       brief.sh 자신도 출처다.
 # 보호 원칙 표의 make 타깃은 루트 Makefile에 있어야 한다(없으면 exit 2).
@@ -36,6 +38,21 @@ err() { errs="$errs$1
 "; }
 die_if_errs() { [ -z "$errs" ] && return 0; printf '%s' "$errs" >&2; exit 2; }
 cfg() { "$here/ap-config.sh" --root "$root" "$@"; }
+work_dir=$(cd "$here/../../work" 2>/dev/null && pwd -P) || work_dir="$here/../../work"
+executor_md="$work_dir/executor.md"; principles_tsv="$work_dir/principles.tsv"
+[ -f "$executor_md" ] || err "작업 절차 $executor_md 가 없다(플러그인 설치가 깨졌다)"
+[ -f "$principles_tsv" ] || err "원칙 표 $principles_tsv 가 없다(플러그인 설치가 깨졌다)"
+# bundle <종류>: 실을 원칙 이름을 줄마다(공통 먼저, 중복 없이). 표에 없는 종류는 기본
+bundle() {
+  awk -F '\t' -v k="$1" '
+    /^#/ || NF < 2 { next }
+    { m[$1] = $2 }
+    END {
+      if (!(k in m)) k = "기본"
+      n = split(m["공통"] "," m[k], a, ",")
+      for (i = 1; i <= n; i++) if (a[i] != "" && !seen[a[i]]++) print a[i]
+    }' "$principles_tsv"
+}
 
 # section <파일> <제목> [prefix]: "## 제목" 절 본문(앞뒤 빈 줄 제외)을 낸다. prefix면 "제목 …"도 받는다. 절이 없으면 1
 section() {
@@ -162,6 +179,10 @@ EOF
   done <<EOF
 $(work_rules)
 EOF
+  grep -qxF "## 작업 절차" "$arg" || miss="${miss}작업 절차 절
+"
+  grep -qE "^## 원칙" "$arg" || miss="${miss}원칙 절
+"
   [ -z "$miss" ] && exit 0
   echo "브리프 $arg 에 빠진 것:" >&2
   printf '%s' "$miss" | sed 's/^/- /' >&2
@@ -215,6 +236,20 @@ for t in $targets; do
     err "보호 원칙 표의 \`make $t\`: 루트 Makefile에 그 타깃이 없다"
   fi
 done
+# 원칙 묶음: 행 줄의 "종류: <값>"(없으면 기본)
+kind=$(awk -v n="$row_line" 'NR == n' "$root/$plan_file" 2>/dev/null | grep -o '종류: *[^ ,—|*]*' | head -1 | sed 's/^종류: *//')
+[ -n "$kind" ] || kind="기본"
+principle_files=""
+if [ -f "$principles_tsv" ]; then
+  while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    if [ -f "$work_dir/principles/$p.md" ]; then principle_files="$principle_files$work_dir/principles/$p.md
+"
+    else err "원칙 표의 $p: $work_dir/principles/$p.md 가 없다"; fi
+  done <<EOF
+$(bundle "$kind")
+EOF
+fi
 die_if_errs
 
 # 행 줄과 그 아래 들여 쓴 하위 줄(왜·인계·결정): 들여 쓰지 않은 줄이 나오면 끝
@@ -243,9 +278,14 @@ cmd_list() { printf '%s' "$1" | tr ';' '\n' | sed -e 's/^ *//' -e 's/ *$//' -e '
 
 printf '<!-- brief.sh 행=%s 계획=%s -->\n' "$row" "$plan_file"
 printf '<!-- 출처: %s sha256:%s -->\n' "$(rel "$here/brief.sh")" "$(sha "$here/brief.sh")"
-for f in "$md" ${cautions_file:+"$cautions_file"} "$root/$plan_file"; do
+for f in "$md" ${cautions_file:+"$cautions_file"} "$root/$plan_file" "$executor_md" "$principles_tsv"; do
   printf '<!-- 출처: %s sha256:%s -->\n' "$(rel "$f")" "$(sha "$f")"
 done
+while IFS= read -r f; do
+  [ -n "$f" ] && printf '<!-- 출처: %s sha256:%s -->\n' "$(rel "$f")" "$(sha "$f")"
+done <<EOF
+$principle_files
+EOF
 printf '# 작업 브리프: %s\n\n' "$row"
 printf '목표: `%s`의 행 %s. 커밋·푸시·병합 금지. 끝나면 보고한다.\n\n' "$plan_file" "$row"
 printf '## 행 (%s:%s)\n%s\n' "$plan_file" "$row_line" "$row_text"
@@ -263,6 +303,17 @@ fi
 printf -- '- 전체 검사는 돌리지 않는다: 메인이 한 번에 하나씩 돌린다.\n'
 printf '\n## 일하는 법\n'
 work_rules
+printf '\n## 작업 절차\n'
+cat "$executor_md"
+printf '\n## 원칙 (종류: %s)\n' "$kind"
+printf '원문(pstack, MIT)을 그대로 싣는다. 위 절과 어긋나면 위 절이 앞선다.\n'
+while IFS= read -r f; do
+  [ -n "$f" ] || continue
+  printf '\n'
+  awk 'NR == 1 && /^---$/ { fm = 1; next } fm && /^---$/ { fm = 0; next } fm { next } { sub(/^# /, "### ") } { print }' "$f" | sed '/./,$!d'
+done <<EOF
+$principle_files
+EOF
 if [ -n "$cautions_file" ]; then
   printf '\n## 주의사항 (%s, 표지 유효만)\n' "$(rel "$cautions_file")"
   printf '%s' "$cautions_ok" | awk -F '\t' '$2 != last { printf "\n### %s\n", $2; last = $2 } { print "- " substr($0, length($1) + length($2) + 3) }'

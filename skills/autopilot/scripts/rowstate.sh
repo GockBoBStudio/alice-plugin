@@ -38,8 +38,10 @@ spec() {
     pending  path   "dispatch.sh"              "Claude 차례(exit 20)에 만든 실행 디렉터리: 메인이 그 prompt.md를 보내기를 기다린다. dispatch.sh --sent가 지운다" \
     pending_sha str "dispatch.sh"              "pending prompt.md의 sha256(끝 줄바꿈 뺌). claude-hook.sh가 Agent·SendMessage 프롬프트와 대조한다" \
     started_at time "dispatch.sh"              "실행 시작 시각(UTC, YYYY-MM-DDTHH:MM:SSZ)" \
-    reviews  int    "메인(리뷰 패스를 끝낼 때)"  "끝낸 리뷰 패스 수. merge-row.sh가 설정 리뷰 강도의 요구와 대조해 모자라면 병합하지 않는다" \
-    reviewed_tree sha "rowstate(reviews를 쓸 때)" "reviews를 쓴 때 행 worktree의 트리(커밋 안 한 변경 포함). 직접 쓰지 않는다. merge-row.sh가 병합할 끝의 트리와 같아야 reviews를 센다" \
+    reviews  int    "메인(자기 리뷰 패스를 끝낼 때)" "작업 쪽 자기 리뷰 패스 수(기록용). 병합 관문은 이것이 아니라 verdict다" \
+    reviewed_tree sha "rowstate(reviews를 쓸 때)" "reviews를 쓴 때 행 worktree의 트리(커밋 안 한 변경 포함). 직접 쓰지 않는다(기록용)" \
+    verdict  path   "verdict.sh(판정을 확정할 때)" "확정한 검수 판정 파일(review/verdict.md 형식). merge-row.sh가 리뷰 강도가 0보다 큰 행에 PASS이고 트리가 병합할 끝과 같은 판정을 요구한다" \
+    review_fails int "verdict.sh"              "연속 검수 FAIL 횟수(PASS면 0, ERROR·ESCALATE는 세지 않음). 2가 되면 verdict.sh가 차단기 exit 12" \
     check_fails int "row-check.sh"             "연속 검사 실패 횟수(통과하면 0). 2가 되면 row-check.sh가 차단기 exit 12" \
     folded   list   "changeset.sh"             "실행자가 몰래 만든 커밋을 접은 기록(끝에만 더한다)"
 }

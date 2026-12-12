@@ -1,0 +1,135 @@
+#!/bin/bash
+# review-gates.sh: 검수의 기계 게이트 코어(환경에 묶이지 않는다). 이미 만들어진 병합 미리보기 트리 디렉터리에서 게이트를 돌리고
+#   판정 초안(skills/review/verdict.md 형식)을 쓴다. 행 상태·잠금·worktree를 다루지 않는다: 그것은 환경 어댑터 몫이다
+#   (로컬: review-check.sh, GitHub: skills/review/github/gh-review.sh).
+#   review-gates.sh --dir <미리보기 디렉터리> --config-root <설정·계획을 읽을 대상 쪽 worktree> --head <끝 커밋> --base <대상 커밋>
+#                   --out <초안 파일> --runs <실행 기록 디렉터리> [--row <행>] [--target <대상 이름>] [--merge ff|clean|conflict]
+#                   [--state-dir <행 상태 디렉터리>] [--no-prep]
+#   --dir: 끝과 대상을 합친 트리가 작업 트리(와 인덱스)로 있는 곳. 그 인덱스 트리가 preview_tree다. conflict면 게이트를 돌리지 않는다.
+#   --config-root: "미리보기 준비"·"검사"·"전체 검사"·"통합 필요"와 행의 인수는 여기(대상 쪽)에서 읽는다. 끝이 고친 검사로 돌지 않게 한다.
+#   --row가 없으면(행에 묶이지 않은 PR) 인수와 영역·겹침 점검을 건너뛰고(T1 경로·의도 diff는 본다) 초안 row는 --target 이름 대신 "-"가 아닌 주어진 값을 쓴다.
+#   --no-prep: "미리보기 준비"를 건너뛴다(환경이 따로 준비했을 때: 예 Actions 단계).
+# 순서: 미리보기 준비 → 검사(통합 필요가 출력을 내면 전체 검사) → 인수 명령 → changeset.sh --head --base <병합 기준>(읽기 전용) → 초안.
+#   명령은 ap-run.sh "시간 한도"로 --dir에서 돈다. 출력은 마지막 줄에 초안 경로.
+# exit 0 게이트 통과·판단 항목 없음  1 게이트 실패  10 판단 항목 있음  3 게이트를 돌리지 못함(초안 error)  2 쓰는 법 오류(초안 없음)
+main() {
+set -u
+shopt -u patsub_replacement 2>/dev/null || true
+here=$(cd "$(dirname "$0")" && pwd)
+die() { echo "review-gates: $*" >&2; exit 2; }
+say() { echo "review-gates: $*"; }
+command -v jq >/dev/null || die "jq가 필요하다"
+
+p=""; cfg_root=""; tip=""; target_sha=""; vf=""; runs=""; row=""; target=""; merge=clean; state_dir=""; no_prep=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --dir) p="${2:-}"; shift 2 ;;
+    --config-root) cfg_root="${2:-}"; shift 2 ;;
+    --head) tip="${2:-}"; shift 2 ;;
+    --base) target_sha="${2:-}"; shift 2 ;;
+    --out) vf="${2:-}"; shift 2 ;;
+    --runs) runs="${2:-}"; shift 2 ;;
+    --row) row="${2:-}"; shift 2 ;;
+    --target) target="${2:-}"; shift 2 ;;
+    --merge) merge="${2:-}"; shift 2 ;;
+    --state-dir) state_dir="${2:-}"; shift 2 ;;
+    --no-prep) no_prep=1; shift ;;
+    *) die "알 수 없는 인자 $1" ;;
+  esac
+done
+[ -n "$p" ] && [ -n "$cfg_root" ] && [ -n "$tip" ] && [ -n "$target_sha" ] && [ -n "$vf" ] && [ -n "$runs" ] ||
+  die "사용: review-gates.sh --dir <미리보기> --config-root <대상 쪽> --head <끝> --base <대상> --out <초안> --runs <기록> [--row <행>] [--target <이름>] [--merge ff|clean|conflict] [--state-dir <dir>] [--no-prep]"
+case "$merge" in ff|clean|conflict) ;; *) die "--merge는 ff·clean·conflict" ;; esac
+[ -d "$p" ] || die "미리보기 디렉터리 $p 가 없다"
+cfg_root=$(cd "$cfg_root" && pwd -P) || die "설정 쪽 $cfg_root 로 갈 수 없다"
+tip=$(git -C "$p" rev-parse -q --verify "$tip^{commit}") || die "끝 커밋 $tip 이 없다"
+target_sha=$(git -C "$p" rev-parse -q --verify "$target_sha^{commit}") || die "대상 커밋 $target_sha 가 없다"
+cfg() { "$here/ap-config.sh" --root "$cfg_root" "$@"; }
+acc_kind=""; acc_cmd=""
+if [ -n "$row" ]; then
+  acc_kind=$("$here/ap-status.sh" --root "$cfg_root" --accept-kind "$row") || die "행 $row 이 대상 계획 파일에 열린 행 줄로 없다"
+  [ "$acc_kind" != 명령 ] || acc_cmd=$("$here/ap-status.sh" --root "$cfg_root" --accept-cmd "$row") || die "행 $row 의 인수 명령을 읽지 못했다"
+fi
+prep_cmd=$(cfg --optional "미리보기 준비") || exit 2
+[ "$no_prep" -eq 0 ] || prep_cmd=""
+check_cmd=$(cfg "검사") || exit 2
+full_cmd=$(cfg --optional "전체 검사") || exit 2
+need_cmd=$(cfg --optional "통합 필요") || exit 2
+stamp=$(date -u +%Y%m%dT%H%M%SZ)
+mkdir -p "$(dirname "$vf")" "$runs" || die "초안·기록 디렉터리를 만들 수 없다"
+tmpd=$(mktemp -d "${TMPDIR:-/tmp}/ap-gates.XXXXXX") || die "임시 디렉터리를 만들 수 없다"
+trap 'rm -rf "$tmpd"' EXIT
+error=""
+preview_tree=""
+[ "$merge" = conflict ] || preview_tree=$(git -C "$p" write-tree) || error="미리보기 트리를 읽지 못했다"
+mb=$(git -C "$p" merge-base "$target_sha" "$tip")
+
+# run_gate <이름> <명령>: 미리보기에서 ap-run으로 돌리고 {cmd, exit, out(출력 디렉터리)} JSON을 낸다. 띄우지 못하면 exit null
+run_gate() {
+  local out_dir="$runs/$stamp-review-$1" rc
+  say "$1: $2" >&2
+  (cd "$p" && exec "$here/ap-run.sh" --root "$cfg_root" --out "$out_dir" "시간 한도" -- bash -c "$2") >&2
+  rc=$?
+  if [ -f "$out_dir/exit" ]; then
+    jq -n --arg cmd "$2" --argjson rc "$rc" --arg out "$out_dir" '{cmd: $cmd, exit: $rc, out: $out}'
+  else
+    jq -n --arg cmd "$2" --arg out "$out_dir" '{cmd: $cmd, exit: null, out: $out}'
+  fi
+}
+prep=null; check=null; accept=null; cs=null
+if [ "$merge" != conflict ] && [ -z "$error" ] && [ -n "$prep_cmd" ]; then
+  prep=$(run_gate prep "$prep_cmd")
+  [ "$(printf '%s' "$prep" | jq '.exit')" = 0 ] || error="미리보기 준비가 실패했다($(printf '%s' "$prep" | jq -r '.out'))"
+fi
+if [ "$merge" != conflict ] && [ -z "$error" ]; then
+  key_cmd="$check_cmd"
+  if [ -n "$need_cmd" ] && [ -n "$full_cmd" ]; then
+    if ! nout=$(cd "$p" && bash -c "${need_cmd//<기준 커밋>/$mb}" 2>&1) || [ -n "$nout" ]; then key_cmd="$full_cmd"; fi
+  fi
+  check=$(run_gate check "$key_cmd")
+  [ "$(printf '%s' "$check" | jq '.exit')" != null ] || error="검사를 띄우지 못했다($(printf '%s' "$check" | jq -r '.out'))"
+fi
+if [ "$merge" != conflict ] && [ -z "$error" ]; then
+  if [ -n "$acc_cmd" ]; then
+    accept=$(run_gate accept "$acc_cmd" | jq --arg k "$acc_kind" '. + {kind: $k}')
+    [ "$(printf '%s' "$accept" | jq '.exit')" != null ] || error="인수를 띄우지 못했다($(printf '%s' "$accept" | jq -r '.out'))"
+  else
+    accept=$(jq -n --arg k "$acc_kind" '{kind: (if $k == "" then null else $k end), cmd: null, exit: null, out: null}')
+  fi
+fi
+# 5. 변경 집합(읽기 전용). 행이 없으면 파일·T1(비가역 경로)만 본다
+if [ "$merge" != conflict ]; then
+  [ -n "$state_dir" ] || { state_dir="$tmpd/rows"; mkdir -p "$state_dir"; }
+  csj=$("$here/changeset.sh" --root "$cfg_root" --state-dir "$state_dir" --base "$mb" --head "$tip" ${row:+"$row"} 2>"$tmpd/cs.err"); csrc=$?
+  if [ "$csrc" -eq 0 ] || [ "$csrc" -eq 10 ]; then cs="$csj"
+  else [ -n "$error" ] || error="changeset.sh exit $csrc: $(head -c 400 "$tmpd/cs.err")"
+  fi
+fi
+
+# 6. 초안
+jq -n --arg row "${row:--}" --arg head "$tip" --arg tree "$(git -C "$p" rev-parse "$tip^{tree}")" --arg base "$target_sha" \
+  --arg target "$target" --arg preview_tree "$preview_tree" --arg merge_base "$mb" --arg merge "$merge" \
+  --argjson prep "$prep" --argjson check "$check" --argjson accept "$accept" --argjson cs "$cs" --arg error "$error" \
+  --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '
+  def ok(g): g == null or g.exit == 0;
+  {row: $row, final: false, value: null, created_at: $at,
+   head: $head, tree: $tree, base: $base, target: $target, merge_base: $merge_base,
+   preview_tree: (if $preview_tree == "" then null else $preview_tree end),
+   gates: {merge: $merge, prep: $prep, check: $check, accept: $accept, changeset: $cs},
+   error: (if $error == "" then null else $error end),
+   needs_judgment: (if $cs == null then [] else $cs.needs_judgment end),
+   t1: (if $cs == null then false else ($cs.t1_count > 0 or ($cs.intent_diff != null and ($cs.intent_diff.exit != 0 or $cs.intent_diff.output != ""))) end),
+   findings: []}
+  | .gates_ok = (.error == null and $merge != "conflict" and ($check != null and $check.exit == 0) and ok($prep)
+                 and ($accept == null or $accept.cmd == null or $accept.exit == 0))' > "$vf.tmp" && mv "$vf.tmp" "$vf" || die "초안 $vf 를 쓰지 못했다"
+summary=$(jq -r '"merge=\(.gates.merge) check=\(.gates.check.exit // "-") accept=\(.gates.accept.kind // "-"):\(.gates.accept.exit // "-") gates_ok=\(.gates_ok) t1=\(.t1) 판단=\(.needs_judgment | length)"' "$vf")
+say "행 ${row:--} 끝 ${tip:0:12} · 대상 ${target_sha:0:12} · $summary"
+[ -z "$error" ] || say "게이트를 돌리지 못했다: $error"
+echo "$vf"
+[ -z "$error" ] || exit 3
+[ "$(jq -r '.gates_ok' "$vf")" = true ] || exit 1
+[ "$(jq '.needs_judgment | length' "$vf")" -eq 0 ] || exit 10
+exit 0
+}
+
+main "$@"; exit

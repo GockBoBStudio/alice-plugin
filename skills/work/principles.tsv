@@ -1,0 +1,8 @@
+# 종류<TAB>원칙(쉼표로 나눔, principles/<이름>.md). 계획 행의 "종류:" 값으로 고른다. 없거나 표에 없는 값이면 "기본".
+# "공통"은 모든 브리프에 먼저 싣는다. 같은 원칙은 한 번만 싣는다.
+공통	laziness-protocol,sequence-verifiable-units,prove-it-works
+기본	foundational-thinking,test-behavior-not-implementation
+기능	foundational-thinking,model-the-domain,test-behavior-not-implementation
+버그	fix-root-causes,attack-the-premise,test-behavior-not-implementation
+리팩터	subtract-before-you-add,minimize-reader-load,migrate-callers-then-delete-legacy-apis
+운영	make-operations-idempotent,prove-it-works

@@ -1,0 +1,38 @@
+# 환경 2: GitHub PR 검수
+
+alice 서버 없이 GitHub PR만 쓰는 저장소에서 [검수 스킬](../SKILL.md)을 PR 이벤트로 자동 실행한다.
+
+## 흐름
+1. PR이 열리거나 새 커밋이 push된다 → `alice-review.yml` job이 self-hosted runner에서 돈다(병합 ref 체크아웃 = 병합 미리보기).
+2. `gh-review.sh`: 대상(base) 쪽 설정으로 게이트(`review-gates.sh`) → 검수자(`claude-reviewer.sh`, `claude -p` 읽기 도구만) → 판정 확정(`verdict.sh --sink none`) → PR 코멘트.
+3. job 결과가 check다: PASS면 성공, FAIL·ESCALATE·ERROR면 실패. 같은 PR의 이전 job은 취소된다(concurrency).
+4. 병합: `--merge-on-pass`(와 `contents: write`)를 붙이면 PASS일 때 job이 병합한다. PASS는 가역 변경일 때만 나온다.
+   비가역(설정 `T1 경로`에 걸린 파일·의도 diff, 또는 검수자가 `reversible: false`로 본 변경)이면 검수를 통과해도 ESCALATE로 두고
+   사유 코멘트와 라벨 `alice:결정-필요`를 남긴다. 작성자에게 알림이 가고, 병합은 사람이 정한다.
+   `--merge-on-pass` 없이 쓰면 모든 병합을 사람이 한다. 브랜치 보호(필수 check)를 쓸 수 없는 저장소(비공개·무료 요금제)는 PASS check를 보고 병합한다.
+
+## 행과 PR
+- head 브랜치가 설정 `브랜치` 꼴(예 `ap-{행}`)이거나 PR 본문에 `Row: <행>` 줄이 있으면 그 계획 행으로 검수한다: 인수 명령·영역·T1 검사까지.
+- 없으면 PR 제목·본문을 목표로 보고 검사만 돌린다.
+- PR 본문은 작업 쪽 제출 보고(바꾼 것·인수 결과·남긴 것)를 적는 자리다.
+
+## 준비
+1. runner: 라벨 `alice-review`가 붙은 self-hosted runner가 있어야 한다. 조직 저장소면 **조직 단위 runner 하나**를 두면 조직의 비공개 저장소가 모두 함께 쓴다
+   (무료 요금제도 기본 runner 그룹이 있고, 기본 설정으로 비공개 저장소만 쓸 수 있다). 개인 저장소면 저장소마다 등록한다.
+   runner 머신의 기본 위치 `~/.claude/skills/alice`에 이 플러그인(main)을 둔다. 다른 위치면 저장소 변수 `ALICE_PLUGIN_DIR`.
+2. claude 로그인: `claude setup-token`으로 만든 토큰을 **저장소마다** Secret으로 넣는다(`gh secret set CLAUDE_CODE_OAUTH_TOKEN -R <저장소>`).
+   무료 요금제 조직은 조직 Secret·변수를 비공개 저장소가 읽지 못한다(GitHub 문서). runner 서비스는 키체인을 못 읽거나 재부팅 뒤 잠긴 키체인 때문에
+   로그인을 잃기 쉬우므로 Secret을 권한다. Secret이 없으면 runner 머신의 로그인을 쓴다. 토큰을 바꿀 때는 붙인 저장소마다 같은 명령을 다시 한다.
+3. `alice-review.yml`을 `.github/workflows/`에 두고, `CLAUDE.md` `## autopilot`의 `T1 경로`에 병합 뒤 되돌리기 어려운 경로(CI 설정, DB 마이그레이션 등)를 적는다.
+4. 새 체크아웃에서 검사가 돌려면 의존성 설치가 필요할 수 있다: CLAUDE.md `## autopilot`에 `미리보기 준비`를 두거나 workflow에 설치 단계를 두고 `--no-prep`.
+
+## 안전
+- 포크 PR은 돌지 않는다(job 조건). self-hosted runner는 PR 코드를 그 머신에서 돌리기 때문이다.
+- 설정·계획은 PR이 아니라 대상 쪽에서 읽는다: PR이 검사를 약하게 고쳐 통과하지 못한다.
+
+## 로컬에서 흉내
+```sh
+git worktree add --detach /tmp/pv <base>
+git -C /tmp/pv merge --no-ff --no-edit <head>
+gh-review.sh --dir /tmp/pv --head <head> --base <base> --branch <head 브랜치> --dry-run --out /tmp/review-out
+```

@@ -1,0 +1,30 @@
+# alice-plugin 시험: PR마다 autopilot·init selftest를 돌린다(약 12분).
+# 맥미니 self-hosted runner(라벨 alice-plugin)에서 돈다: bash·jq·git만 쓴다. 비밀값은 쓰지 않는다(검수자는 가짜).
+name: selftest
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: selftest-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  selftest:
+    runs-on: [self-hosted, alice-plugin]
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: autopilot selftest
+        shell: bash
+        run: bash skills/autopilot/scripts/selftest.sh
+      - name: init selftest
+        shell: bash
+        run: bash skills/init/scripts/selftest.sh

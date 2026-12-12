@@ -12,11 +12,11 @@
 #      끝이 이미 대상에 들어 있으면: 이 행의 Row: 트레일러를 단 병합 커밋이 끝을 부모로 두면 지난 실행이 ④ 뒤 멈춘 것이라 ⑤부터.
 #      끝이 기준 커밋 그대로면(저장소 밖 작업처럼 행 브랜치에 커밋이 없다) 관문(리뷰·red)을 먼저 본 뒤 행 worktree에서 빈 커밋 하나를 얹어 같은 병합 길(관문·
 #      ②~④, 병합 커밋이 상태 기록을 담는다)로 들인다. 그 밖(merge-row 병합 없이 들어간 끝: hook 없는 fast-forward 등)은 거부한다.
-#      리뷰: 대상과 끝의 병합 기준에서 끝까지 바뀐 파일을 코드·시험·문서로 나눠 설정 "리뷰 강도"(없으면 코드=2 시험=1 문서=0)의 가장 높은 요구를
-#      행 상태 reviews와 비교하고, 모자라면 거부한다. 바뀐 파일이 없으면 가장 높은 요구. 바뀐 파일은 이름 바꾸기를 따로 보지 않는다
-#      (--no-renames: 옮긴 파일은 옛 이름과 새 이름 둘 다). 요구가 있으면 reviews와 함께 적힌 reviewed_tree(rowstate가 reviews를 쓸 때
-#      행 worktree의 트리)가 끝(대상 반영 커밋이면 그 첫 부모 쪽 행 끝)의 트리와 같아야 한다: 리뷰 뒤 바뀐 끝, 재위임 전 시도의 리뷰는
-#      세지 않는다. 코드 = 프로젝트 지침(CLAUDE.md·AGENTS.md·GEMINI.md)·
+#      검수: 대상과 끝의 병합 기준에서 끝까지 바뀐 파일을 코드·시험·문서로 나눠 설정 "리뷰 강도"(없으면 코드=2 시험=1 문서=0)의 가장
+#      높은 요구가 0보다 크면 행 상태 verdict가 이 행의 확정 PASS 판정(verdict.sh, 형식은 skills/review/verdict.md)이어야 한다. 0이면
+#      판정 없이 병합한다(문서만 바꾼 행). 바뀐 파일이 없으면 가장 높은 요구. 바뀐 파일은 이름 바꾸기를 따로 보지 않는다
+#      (--no-renames: 옮긴 파일은 옛 이름과 새 이름 둘 다). 판정의 tree(검수한 끝의 트리)가 끝(대상 반영 커밋이면 그 첫 부모 쪽 행 끝)의
+#      트리와 같아야 한다: 판정 뒤 바뀐 끝, 재위임 전 시도의 판정(begin이 지운다)은 세지 않는다. 코드 = 프로젝트 지침(CLAUDE.md·AGENTS.md·GEMINI.md)·
 #      .claude/ 아래·설정 "T1 경로" 아래, 그 밖에 시험 = test·tests·testdata·__tests__ 디렉터리 아래이거나 이름이
 #      *_test.*·*.test.*·*_spec.*·*.spec.*, 문서 = *.md·*.rst, 나머지(.txt 기준선 포함)는 코드.
 #      red: 행의 인수가 명령(사람:·비용:이 아님, 대상 계획 파일의 열린 행 줄을 ap-status.sh --accept-kind로 읽음)이면 행 상태 red가 있어야 한다.
@@ -30,7 +30,9 @@
 #      ②·③을 스스로 통과시킬 수 있다. 그래서 반영 검사를 돌리기 전에 멈춘다. 메인이 §1로 판정해 --t1-approved로 다시 부른다.
 #      설정이 없으면 건너뛴다고 출력한다.
 #   ② 대상 반영: 대상이 브랜치 끝의 조상이 아니면 행 worktree에서 git merge --no-ff --no-commit <대상> →
-#      설정 "검사"를 ap-run.sh "시간 한도"로 → 검사한 트리 그대로 반영 커밋. 병합 트리가 이미 "도장 확인"을 통과하면
+#      설정 "검사"를 ap-run.sh "시간 한도"로 → 검사한 트리 그대로 반영 커밋. 병합 트리가 검수 판정의 preview_tree와 같으면(판정 뒤
+#      대상이 그대로: 검수가 그 트리에서 검사·인수를 통과했다) 검사를 다시 돌리지 않는다. 다르면(판정 뒤 대상이 움직였다) 검사 뒤
+#      행 인수가 명령이면(대상 계획 파일) 그 명령도 반영한 트리에서 다시 돌린다. 병합 트리가 이미 "도장 확인"을 통과하면
 #      (대상 쪽 변경이 도장이 보지 않는 경로뿐이면) 검사를 다시 돌리지 않는다. "검사" 뒤에도 도장 확인이 더 높은 검사를
 #      요구하면(통합 시험 경로를 건드린 행) 설정 "전체 검사"를 돌린다. 충돌·검사 실패·신호(INT·TERM·HUP)면 병합을 되돌리고
 #      검사가 만든 untracked도 지운다(② 전에 행 worktree가 깨끗했으므로 그 파일은 검사가 만든 것이다).
@@ -66,7 +68,7 @@
 # 끝에 병합 해시를 낸다(상태 기록이 없으면 계획 파일에 적을 해시). 검사가 길 수 있으므로 메인은 백그라운드로 띄우고 종료 코드로 판정한다.
 # exit 0  병합·정리 끝
 #      1  반영 단계 검사 실패(병합을 되돌림, ap-run 출력 경로를 냄)
-#      2  거부(상태·기록·깨끗함·리뷰 패스 모자람·red 없음·행 브랜치 커밋의 Row 트레일러), 도장 없음, 쓰는 법·설정 오류, git hook run 없음,
+#      2  거부(상태·기록·깨끗함·검수 판정 없음·PASS 아님·판정한 트리와 다름·red 없음·행 브랜치 커밋의 Row 트레일러), 도장 없음, 쓰는 법·설정 오류, git hook run 없음,
 #         "병합 안 됨: 원인 확인"(⑤·⑦), 대상 병합 실패, ④를 되돌릴 수 없음(HEAD·MERGE_HEAD가 이 실행의 것이 아님: 수동 확인)
 #      3  반영 단계 충돌(병합을 되돌림): 한 번 풀어 볼지 보류-막힘으로 둘지는 메인이 정한다
 #      4  ④ 상태 기록·기준선 축소 실패(기록·축소 명령 실패·선언 밖 변경·트레일러 형식·계획 파일 밖 변경·새 untracked·병합 상태 바뀜·기록 뒤 도장 불일치·
@@ -185,9 +187,11 @@ if ! tip=$(mg rev-parse -q --verify "refs/heads/$branch"); then
   die "행 브랜치 $branch 가 없다"
 fi
 
-# gates <끝>: 병합 전 관문(리뷰 패스·red). 거부면 die. 끝의 변경을 만들기 전에(빈 행의 빈 커밋 포함) 부른다
+# gates <끝>: 병합 전 관문(검수 판정·red). 거부면 die. 끝의 변경을 만들기 전에(빈 행의 빈 커밋 포함) 부른다.
+#   요구가 있으면 verdict_f에 판정 파일을 남긴다(② 반영이 검수 미리보기 트리와 대조한다)
+verdict_f=""
 gates() {
-  # ① 리뷰 패스: 바뀐 파일 종류의 가장 높은 요구 ≤ 행 상태 reviews
+  # ① 검수 요구: 바뀐 파일 종류의 가장 높은 요구(리뷰 강도). 0보다 크면 확정 PASS 판정이 있어야 한다
   levels=$(opt "리뷰 강도") || exit 2
   [ -n "$levels" ] || levels="코드=2 시험=1 문서=0"
   t1_paths=$(opt "T1 경로") || exit 2
@@ -216,16 +220,20 @@ gates() {
     for t in $levels; do [ "${t#*=}" -le "$need" ] || need="${t#*=}"; done
     need_why="없음(저장소 변경 없는 행은 가장 높은 요구)"
   fi
-  got=$(st reviews); [ -n "$got" ] || got=0
-  [ "$got" -ge "$need" ] || die "리뷰 $need 패스가 필요한데 $got 패스다(바뀐 파일 $need_why, 리뷰 강도 '$levels'): 리뷰 패스를 마친 뒤 rowstate.sh set $row reviews=$need"
-  # 리뷰 패스 수는 그것을 적을 때의 행 worktree 트리에 묶인다: 병합할 끝의 트리와 다르면 리뷰하지 않은 변경이 있다
+  # 검수 판정(verdict.sh가 확정): 요구가 0보다 크면 행 상태 verdict가 이 행의 확정 PASS여야 한다. 0이면(문서만 바꾼 행) 판정 없이 병합한다
+  #   판정은 그것을 낸 끝의 트리에 묶인다: 병합할 끝의 트리와 다르면 검수하지 않은 변경이 있다.
   #   끝이 대상 반영 커밋(둘째 부모가 대상에 든 병합: ②가 만든 것)이면 그 첫 부모 쪽으로 내려가 행 자신의 끝과 대조한다
   if [ "$need" -gt 0 ]; then
-    local rt c="$1"
-    rt=$(st reviewed_tree)
+    local rt c="$1" vv
+    verdict_f=$(st verdict)
+    [ -n "$verdict_f" ] || die "검수 판정이 필요하다(바뀐 파일 $need_why, 리뷰 강도 '$levels'): review-check.sh $row 뒤 verdict.sh finalize <초안> PASS로 확정한다"
+    [ -f "$verdict_f" ] || die "행 $row 의 판정 파일 $verdict_f 가 없다: 다시 검수한다(review-check.sh → verdict.sh)"
+    vv=$(jq -r --arg r "$row" 'if .final == true and .row == $r then (.value // "없음") else "확정 판정 아님" end' "$verdict_f" 2>/dev/null) || vv="읽을 수 없음"
+    [ "$vv" = PASS ] || die "행 $row 의 검수 판정이 PASS가 아니다($vv, $verdict_f): 판정값대로 처리한다(FAIL은 재작업, ESCALATE는 보류-결정, ERROR는 검수 다시)"
+    rt=$(jq -r '.tree // ""' "$verdict_f")
     while [ -z "$rt" ] || [ "$rt" != "$(mg rev-parse "$c^{tree}")" ]; do
       if [ -n "$rt" ] && p2=$(mg rev-parse -q --verify "$c^2") && mg merge-base --is-ancestor "$p2" "$target_sha"; then c=$(mg rev-parse "$c^1"); continue; fi
-      die "리뷰한 트리(${rt:-기록 없음})가 병합할 끝 ${1:0:12} 의 트리와 다르다: reviews를 적은 뒤 바뀐 변경을 리뷰하고 rowstate.sh set $row reviews=<n>을 다시 적는다(그때의 트리가 함께 적힌다)"
+      die "판정한 트리(${rt:-기록 없음})가 병합할 끝 ${1:0:12} 의 트리와 다르다: 판정 뒤 바뀐 끝을 다시 검수한다(review-check.sh $row → verdict.sh finalize)"
     done
   fi
 
@@ -363,7 +371,13 @@ if [ "$status" = "병합 대기" ] && ! mg merge-base --is-ancestor "$tip" "$tar
         die "② 검사가 작업 트리를 바꿨다(검사한 트리와 커밋할 트리가 다르다): 병합을 되돌렸다"
       fi
     }
-    if [ -n "$stamp_cmd" ] && probe_ok >/dev/null 2>&1; then
+    # 검수가 같은 대상으로 만든 미리보기 트리와 같으면 검수가 거기서 검사·인수를 통과했다: 다시 돌리지 않는다
+    v_same=0
+    if [ -n "$verdict_f" ] && [ "$(git -C "$wt_c" write-tree)" = "$(jq -r '.preview_tree // ""' "$verdict_f")" ] &&
+       [ "$(jq -r '.gates.check.exit' "$verdict_f")" = 0 ]; then v_same=1; fi
+    if [ "$v_same" -eq 1 ]; then
+      say "② 반영한 트리가 검수 미리보기 트리와 같다(판정 뒤 대상 그대로): 검수가 그 트리에서 검사·인수를 통과했다. 다시 돌리지 않는다"
+    elif [ -n "$stamp_cmd" ] && probe_ok >/dev/null 2>&1; then
       say "② 반영한 트리가 이미 도장 확인을 통과한다(대상 쪽 변경이 도장이 보지 않는 경로뿐): 검사를 다시 돌리지 않는다"
     else
       check=$(cfg "검사") || { abort_reflect; exit 2; }
@@ -380,6 +394,11 @@ if [ "$status" = "병합 대기" ] && ! mg merge-base --is-ancestor "$tip" "$tar
           die "② 전체 검사 뒤에도 반영한 트리가 도장 확인을 통과하지 못한다: 병합을 되돌렸다"
         fi
       fi
+    fi
+    # 인수: 판정 뒤 대상이 움직였으면(반영 트리가 검수 미리보기와 다르면) 반영한 트리에서 행의 인수 명령을 다시 돌린다
+    #   (검사는 위에서 다시 돌았다. 검수자의 판단은 패치가 그대로이므로 다시 묻지 않는다). 인수가 명령이 아니거나 계획에 없는 행은 건너뛴다
+    if [ "$v_same" -eq 0 ] && [ -n "$verdict_f" ] && acc_cmd=$("$here/ap-status.sh" --root "$main_wt" --accept-cmd "$row" 2>/dev/null) && [ -n "$acc_cmd" ]; then
+      reflect_check "$acc_cmd" accept
     fi
     # 반영 커밋: head 기록을 먼저 쓰고, 브랜치가 그대로일 때만 올린다. 이 사이에는 신호로 멈추지 않는다
     trap '' INT TERM HUP
