@@ -17,9 +17,14 @@ alice 서버 없이 GitHub PR만 쓰는 저장소에서 [검수 스킬](../SKILL
 - PR 본문은 작업 쪽 제출 보고(바꾼 것·인수 결과·남긴 것)를 적는 자리다.
 
 ## 준비
-1. 저장소에 self-hosted runner를 등록하고 라벨 `alice-review`를 붙인다. `claude` 로그인은 `claude setup-token`으로 만든 토큰을 저장소 Secret `CLAUDE_CODE_OAUTH_TOKEN`에 넣는 방식을 권한다(`gh secret set CLAUDE_CODE_OAUTH_TOKEN -R <저장소>`). runner 서비스는 키체인을 못 읽거나 재부팅 뒤 잠긴 키체인 때문에 로그인을 잃기 쉽다. Secret이 없으면 runner 머신의 로그인을 쓴다.
-2. `alice-review.yml`을 `.github/workflows/`에 둔다. 플러그인이 기본 위치가 아니면 저장소 변수 `ALICE_PLUGIN_DIR`을 둔다.
-3. 새 체크아웃에서 검사가 돌려면 의존성 설치가 필요할 수 있다: CLAUDE.md `## autopilot`에 `미리보기 준비`를 두거나 workflow에 설치 단계를 두고 `--no-prep`.
+1. runner: 라벨 `alice-review`가 붙은 self-hosted runner가 있어야 한다. 조직 저장소면 **조직 단위 runner 하나**를 두면 조직의 비공개 저장소가 모두 함께 쓴다
+   (무료 요금제도 기본 runner 그룹이 있고, 기본 설정으로 비공개 저장소만 쓸 수 있다). 개인 저장소면 저장소마다 등록한다.
+   runner 머신의 기본 위치 `~/.claude/skills/alice`에 이 플러그인(main)을 둔다. 다른 위치면 저장소 변수 `ALICE_PLUGIN_DIR`.
+2. claude 로그인: `claude setup-token`으로 만든 토큰을 **저장소마다** Secret으로 넣는다(`gh secret set CLAUDE_CODE_OAUTH_TOKEN -R <저장소>`).
+   무료 요금제 조직은 조직 Secret·변수를 비공개 저장소가 읽지 못한다(GitHub 문서). runner 서비스는 키체인을 못 읽거나 재부팅 뒤 잠긴 키체인 때문에
+   로그인을 잃기 쉬우므로 Secret을 권한다. Secret이 없으면 runner 머신의 로그인을 쓴다. 토큰을 바꿀 때는 붙인 저장소마다 같은 명령을 다시 한다.
+3. `alice-review.yml`을 `.github/workflows/`에 두고, `CLAUDE.md` `## autopilot`의 `T1 경로`에 병합 뒤 되돌리기 어려운 경로(CI 설정, DB 마이그레이션 등)를 적는다.
+4. 새 체크아웃에서 검사가 돌려면 의존성 설치가 필요할 수 있다: CLAUDE.md `## autopilot`에 `미리보기 준비`를 두거나 workflow에 설치 단계를 두고 `--no-prep`.
 
 ## 안전
 - 포크 PR은 돌지 않는다(job 조건). self-hosted runner는 PR 코드를 그 머신에서 돌리기 때문이다.
