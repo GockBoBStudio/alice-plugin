@@ -991,7 +991,7 @@ t_dispatch() {
   expect "dry-run 출력은 brief.sh --check를 통과" 0 "" env HOME="$sandbox/home" "$here/brief.sh" --root "$d" --check "$out"
   expect "dry-run은 아무것도 쓰지 않는다" 1 "" ls "$st"
   # 고르기: 우선순위·잔량·--skip
-  expect "우선순위 첫째 codex(effort)" 0 "실행자: codex  모델: gpt-6.2-astra (medium)" dp --dry-run R5 --quota-json "$(quota agy grok codex claude)"
+  expect "우선순위 첫째 codex(effort)" 0 "실행자: codex  모델: gpt-6.3-astra (medium)" dp --dry-run R5 --quota-json "$(quota agy grok codex claude)"
   expect "codex 미달이면 grok" 0 "실행자: grok  모델: grok-4.7-xhigh" dp --dry-run R5 --quota-json "$(quota agy grok claude)"
   expect "--skip grok이면 Claude" 0 "실행자: claude  모델: opus" dp --dry-run R5 --skip grok --quota-json "$(quota agy grok claude)"
   expect "셋 다 미달이면 agy" 0 "실행자: agy  모델: Gemini 4 Neon (Medium)" dp --dry-run R5 --quota-json "$(quota agy)"
