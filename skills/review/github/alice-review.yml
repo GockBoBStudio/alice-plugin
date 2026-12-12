@@ -23,6 +23,8 @@ jobs:
     env:
       ALICE_PLUGIN_DIR: ${{ vars.ALICE_PLUGIN_DIR }}
       GH_TOKEN: ${{ github.token }}
+      # claude 로그인: claude setup-token으로 만든 토큰을 저장소 Secret에 넣는다(없으면 runner 머신의 로그인을 쓴다).
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -32,7 +34,8 @@ jobs:
         run: |
           d="${ALICE_PLUGIN_DIR:-$HOME/.claude/skills/alice}"
           test -x "$d/skills/review/github/gh-review.sh" || { echo "플러그인이 없다: $d"; exit 1; }
-          claude -p --setting-sources project --strict-mcp-config "ok라고만 답한다" </dev/null | grep -qi ok || { echo "claude -p가 답하지 않는다(로그인 확인)"; exit 1; }
+          out=$(claude -p --setting-sources project --strict-mcp-config "ok라고만 답한다" </dev/null 2>&1) || true
+          printf '%s\n' "$out" | grep -qi ok || { echo "claude -p가 답하지 않는다(로그인 확인: secrets.CLAUDE_CODE_OAUTH_TOKEN). 출력:"; printf '%s\n' "$out" | head -20; exit 1; }
       # 프로젝트 준비(의존성 설치 등)가 필요하면 여기에 단계로 두고 아래에 --no-prep을 붙인다. 없으면 설정 "미리보기 준비"를 쓴다.
       - name: alice 검수
         shell: bash

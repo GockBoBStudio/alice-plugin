@@ -14,7 +14,7 @@ alice 서버 없이 GitHub PR만 쓰는 저장소에서 [검수 스킬](../SKILL
 - PR 본문은 작업 쪽 제출 보고(바꾼 것·인수 결과·남긴 것)를 적는 자리다.
 
 ## 준비
-1. 저장소에 self-hosted runner를 등록하고 라벨 `alice-review`를 붙인다. runner를 돌리는 사용자로 `claude`가 로그인되어 있어야 한다.
+1. 저장소에 self-hosted runner를 등록하고 라벨 `alice-review`를 붙인다. `claude` 로그인은 `claude setup-token`으로 만든 토큰을 저장소 Secret `CLAUDE_CODE_OAUTH_TOKEN`에 넣는 방식을 권한다(`gh secret set CLAUDE_CODE_OAUTH_TOKEN -R <저장소>`). runner 서비스는 키체인을 못 읽거나 재부팅 뒤 잠긴 키체인 때문에 로그인을 잃기 쉽다. Secret이 없으면 runner 머신의 로그인을 쓴다.
 2. `alice-review.yml`을 `.github/workflows/`에 둔다. 플러그인이 기본 위치가 아니면 저장소 변수 `ALICE_PLUGIN_DIR`을 둔다.
 3. 새 체크아웃에서 검사가 돌려면 의존성 설치가 필요할 수 있다: CLAUDE.md `## autopilot`에 `미리보기 준비`를 두거나 workflow에 설치 단계를 두고 `--no-prep`.
 
