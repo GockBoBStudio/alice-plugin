@@ -23,14 +23,15 @@ jobs:
     env:
       ALICE_PLUGIN_DIR: ${{ vars.ALICE_PLUGIN_DIR }}
       GH_TOKEN: ${{ github.token }}
-      # claude 로그인: claude setup-token으로 만든 토큰을 저장소 Secret에 넣는다(없으면 runner 머신의 로그인을 쓴다).
-      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
       - name: 검수자 준비 확인
         shell: bash
+        env:
+          # claude 로그인 토큰은 claude를 부르는 단계에만 준다(PR 코드가 도는 다른 단계에 새지 않게).
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
         run: |
           d="${ALICE_PLUGIN_DIR:-$HOME/.claude/skills/alice}"
           test -x "$d/skills/review/github/gh-review.sh" || { echo "플러그인이 없다: $d"; exit 1; }
@@ -39,6 +40,9 @@ jobs:
       # 프로젝트 준비(의존성 설치 등)가 필요하면 여기에 단계로 두고 아래에 --no-prep을 붙인다. 없으면 설정 "미리보기 준비"를 쓴다.
       - name: alice 검수
         shell: bash
+        env:
+          # claude 로그인 토큰은 claude를 부르는 단계에만 준다(PR 코드가 도는 다른 단계에 새지 않게).
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
         run: |
           d="${ALICE_PLUGIN_DIR:-$HOME/.claude/skills/alice}"
           "$d/skills/review/github/gh-review.sh" --dir . --out "$RUNNER_TEMP/alice-review"
