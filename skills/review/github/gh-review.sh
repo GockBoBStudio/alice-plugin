@@ -96,7 +96,9 @@ draft="$out/verdicts/$label/$(date -u +%Y%m%dT%H%M%SZ)-$$.json"
 
 # 3. 게이트
 grc=0
-"$lib/review-gates.sh" --dir "$dir" --config-root "$cfg_root" --head "$head" --base "$base" --merge "$merge" \
+# 게이트는 PR 코드(검사·인수·준비)를 돌린다: 검수자 로그인 토큰·GitHub 토큰을 넘기지 않는다.
+env -u CLAUDE_CODE_OAUTH_TOKEN -u ANTHROPIC_API_KEY -u GH_TOKEN -u GITHUB_TOKEN \
+  "$lib/review-gates.sh" --dir "$dir" --config-root "$cfg_root" --head "$head" --base "$base" --merge "$merge" \
   ${row:+--row "$row"} --target "PR ${pr:-local}" --runs "$out/runs/$label" --out "$draft" $no_prep >&2 || grc=$?
 [ "$grc" -ne 2 ] || die "게이트 코어가 쓰는 법 오류로 끝났다"
 [ -f "$draft" ] || die "판정 초안이 없다"

@@ -17,5 +17,7 @@
 - ESCALATE: 사람이 정할 것(T1 후보·의도 diff, 계획과 어긋남). 질문을 note에.
 - ERROR: 자료가 모자라거나 도구가 실패해 판단하지 못했다. 사유를 note에.
 
+note·claim·evidence는 한국어로 쓴다(코드·명령·경로는 원문 그대로).
+
 답은 JSON 객체 하나다:
 {"value": "PASS|FAIL|ESCALATE|ERROR", "note": "근거·질문 한두 문장", "findings": [{"id": "S1", "axis": "spec|standards|gate", "block": true, "claim": "무엇이 틀렸나", "where": "파일:줄", "evidence": "명령·출력·줄"}]}

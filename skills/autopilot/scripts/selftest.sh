@@ -1772,13 +1772,13 @@ t_review() {
 t_gh-review() {
   local d="$sandbox/gh" pv="$sandbox/gh-pv" o="$sandbox/gh-out" g="$here/../../review/github/gh-review.sh" fk="$sandbox/fake-rev.sh" base head
   mr_box "$d" "$sandbox/ghst" || { echo "FAIL gh 준비"; fails=$((fails+1)); return; }
-  mkdir -p "$d/docs/plans" && printf '%s\n' '- [ ] G1 PR 행 — 인수: test -f G1.txt — 의존: 없음 — 영역: G1.txt' > "$d/docs/plans/plan_gh.md"
+  mkdir -p "$d/docs/plans" && printf '%s\n' '- [ ] G1 PR 행 — 인수: test -f G1.txt — 의존: 없음 — 영역: G1.txt' '- [ ] G2 비밀 행 — 인수: ! env | grep -q CLAUDE_CODE_OAUTH_TOKEN — 의존: 없음 — 영역: G1.txt' > "$d/docs/plans/plan_gh.md"
   (cd "$d" && ./check.sh >/dev/null) && git -C "$d" add -A && git -C "$d" commit -qm "계획 G" || { echo "FAIL gh 계획"; fails=$((fails+1)); return; }
   git -C "$d" checkout -q -b srd-G1 && echo g > "$d/G1.txt" && git -C "$d" add -A && git -C "$d" commit -q --no-verify -m G1 && git -C "$d" checkout -q main || { echo "FAIL gh 행 브랜치"; fails=$((fails+1)); return; }
   mr_main "$d" gm.txt "main 변경"
   base=$(git -C "$d" rev-parse main); head=$(git -C "$d" rev-parse srd-G1)
   rm -rf "$pv"; git -C "$d" worktree add -q --detach "$pv" "$base" && git -C "$pv" merge -q --no-ff --no-edit --no-verify "$head" >/dev/null || { echo "FAIL gh 병합 미리보기"; fails=$((fails+1)); return; }
-  printf '#!/bin/bash\ncat > "$(dirname "$0")/fake-prompt.md"\nprintf "%%s" "$FAKE_REPLY"\n' > "$fk"; chmod +x "$fk"
+  printf '#!/bin/bash\ncat > "$(dirname "$0")/fake-prompt.md"\necho "${CLAUDE_CODE_OAUTH_TOKEN:-없음}" > "$(dirname "$0")/fake-tok"\nprintf "%%s" "$FAKE_REPLY"\n' > "$fk"; chmod +x "$fk"
   gh() { env FAKE_REPLY="$1" "$g" --dir "$pv" --head "$head" --base "$base" --branch "${2:-srd-G1}" --dry-run --reviewer-cmd "$fk" --out "$o" ${3:+--body-file "$3"}; }
   expect "PASS: 게이트 통과·검수자 PASS" 0 "alice 검수: **PASS**" gh '{"value":"PASS","note":"좋다","findings":[]}'
   expect "브랜치 꼴로 행을 찾아 인수를 돌렸다" 0 "인수 명령 exit 0" sh -c 'cat "$1"/*.final.json | jq -r "\"인수 \(.gates.accept.kind) exit \(.gates.accept.exit)\""' _ "$o"
@@ -1790,6 +1790,9 @@ t_gh-review() {
   expect "검수자 답이 JSON이 아니면 ERROR" 3 "검수자 실행 실패" gh 'not json'
   printf 'Row: G1\n바꾼 것: G1.txt\n' > "$sandbox/gh-body.md"
   expect "PR 본문 Row: 줄로 행을 찾는다" 0 "인수 명령 exit 0" sh -c 'env FAKE_REPLY="{\"value\":\"PASS\",\"note\":\"\",\"findings\":[]}" "$1" --dir "$2" --head "$3" --base "$4" --branch feature/x --body-file "$5" --dry-run --reviewer-cmd "$6" --out "$7" >/dev/null && ls -t "$7"/*.final.json | head -1 | xargs jq -r "\"인수 \(.gates.accept.kind) exit \(.gates.accept.exit)\""' _ "$g" "$pv" "$head" "$base" "$sandbox/gh-body.md" "$fk" "$o"
+  printf 'Row: G2\n' > "$sandbox/gh-body2.md"
+  expect "게이트(PR 코드)에는 검수자 토큰이 가지 않는다" 0 "인수 명령 exit 0" sh -c 'env CLAUDE_CODE_OAUTH_TOKEN=비밀 FAKE_REPLY="{\"value\":\"PASS\",\"note\":\"\",\"findings\":[]}" "$1" --dir "$2" --head "$3" --base "$4" --branch feature/x --body-file "$5" --dry-run --reviewer-cmd "$6" --out "$7" >/dev/null && ls -t "$7"/*.final.json | head -1 | xargs jq -r "\"인수 \(.gates.accept.kind) exit \(.gates.accept.exit)\""' _ "$g" "$pv" "$head" "$base" "$sandbox/gh-body2.md" "$fk" "$o"
+  expect "검수자는 토큰을 받는다" 0 "비밀" cat "$sandbox/fake-tok"
   expect "행 없는 PR은 행 없이 검수" 0 "pr-local" sh -c 'env FAKE_REPLY="{\"value\":\"PASS\",\"note\":\"\",\"findings\":[]}" "$1" --dir "$2" --head "$3" --base "$4" --branch feature/x --dry-run --reviewer-cmd "$5" --out "$6" >/dev/null; ls "$6/verdicts"' _ "$g" "$pv" "$head" "$base" "$fk" "$o"
   echo x > "$pv/FAIL"; git -C "$pv" add FAIL && git -C "$pv" commit -q --no-verify -m "검사를 깨는 병합 결과"
   expect "게이트 실패면 검수자 PASS도 FAIL" 1 "검수자 권고 PASS 가 규칙에 막혔다" gh '{"value":"PASS","note":"","findings":[]}'
