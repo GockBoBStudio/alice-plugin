@@ -65,6 +65,10 @@ target=$(git -C "$main_wt" symbolic-ref --short -q HEAD) || die "본 worktree $m
 pattern=$(cfg "브랜치") || exit 2
 pglob=$(cfg "계획 파일") || exit 2
 gh_() { (cd "$main_wt" && gh "$@"); }
+review_wf() {
+  local f; f=$(grep -l 'gh-review\.sh' "$main_wt"/.github/workflows/*.yml "$main_wt"/.github/workflows/*.yaml 2>/dev/null | head -1)
+  basename "${f:-alice-review.yml}"
+}
 
 # plan_has <디렉터리> <행>: 그 트리의 계획 파일 가운데 행 블록이 있는 파일(루트 기준)을 낸다
 plan_has() {
@@ -263,7 +267,7 @@ case "$cmd" in
             echo "PR #$pr 이 대상과 충돌한다: pr-row.sh update $row 뒤 검사·submit"; exit 4
           fi
           # 판정 코멘트 없이 끝난 검수 job(runner 오류 등)
-          rj=$(gh_ run list --branch "$branch" --json databaseId,attempt,headSha,status,conclusion --limit 20 2>/dev/null) || rj=""
+          rj=$(gh_ run list --workflow "$(review_wf)" --branch "$branch" --json databaseId,attempt,headSha,status,conclusion --limit 20 2>/dev/null) || rj=""
           done_run=$(printf '%s' "$rj" | jq -r --arg h "$ph" '[.[]? | select(.headSha == $h and .status == "completed" and .conclusion != "success")] | first
             | if . == null then empty else "run-\(.databaseId)-\(.attempt // 1)\t\(.conclusion)" end' 2>/dev/null)
           if [ -n "$done_run" ] && [ "$(printf '%s' "$done_run" | cut -f1)" != "$handled" ]; then
@@ -313,7 +317,7 @@ case "$cmd" in
     row="${1:-}"; need_row "$row"
     [ "$(rs get "$row" status 2>/dev/null)" = "PR 대기" ] || die "행 $row 은 PR 대기가 아니다"
     ph=$(rs get "$row" pr_head) || die "pr_head 기록이 없다"; branch=$(rs get "$row" branch) || die "branch 기록이 없다"
-    id=$(gh_ run list --branch "$branch" --json databaseId,headSha --limit 20 | jq -r --arg h "$ph" '[.[] | select(.headSha == $h)] | first | .databaseId // empty') ||
+    id=$(gh_ run list --workflow "$(review_wf)" --branch "$branch" --json databaseId,headSha --limit 20 | jq -r --arg h "$ph" '[.[] | select(.headSha == $h)] | first | .databaseId // empty') ||
       die "검수 job 목록을 읽지 못했다"
     [ -n "$id" ] || die "끝 ${ph:0:12} 의 검수 job이 없다"
     gh_ run rerun "$id" >/dev/null || die "gh run rerun $id 실패"

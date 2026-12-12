@@ -2987,7 +2987,7 @@ case "$1 $2" in
   "pr create") body "$@"; echo "https://github.com/o/r/pull/$(cat "$F/next-pr")" ;;
   "pr edit") body "$@" ;;
   "pr view") cat "$F/pr-view-$3.json" 2>/dev/null || cat "$F/pr-view.json" ;;
-  "run list") cat "$F/run-list.json" 2>/dev/null || echo '[]' ;;
+  "run list") case "$*" in *"--workflow alice-review.yml"*) cat "$F/run-list.json" 2>/dev/null || echo '[]' ;; *) cat "$F/run-list-other.json" 2>/dev/null || echo '[]' ;; esac ;;
 esac
 SH
   chmod +x "$FAKE_GH/bin/gh"
@@ -3083,10 +3083,12 @@ SH
   pr_view OPEN "$tip" "[$(vc C5 ERROR "$tip" none 'usage limit'), $(vc C6 ERROR "$tip" none '게이트를 돌리지 못했다')]"
   expect "ERROR 1회는 rerun 안내(3)" 3 "rerun P4" "$p" --root "$d" --state-dir "$sd" wait P4 --interval 0
   printf '[{"databaseId": 55, "headSha": "%s", "status": "completed", "conclusion": "failure"}]' "$tip" > "$FAKE_GH/run-list.json"
+  printf '[{"databaseId": 77, "headSha": "%s", "status": "completed", "conclusion": "failure"}]' "$tip" > "$FAKE_GH/run-list-other.json"
   expect "rerun: 그 끝의 job을 다시" 0 "job 55" "$p" --root "$d" --state-dir "$sd" rerun P4
   expect "gh run rerun 호출" 0 "run rerun 55" cat "$FAKE_GH/calls"
   printf '[{"databaseId": 55, "attempt": 2, "headSha": "%s", "status": "in_progress", "conclusion": ""}]' "$tip" > "$FAKE_GH/run-list.json"
-  expect "처리한 판정은 다시 세지 않고 기다린다(시간 한도에서 ERROR)" 13 "판정·병합이 없다" "$p" --root "$d" --state-dir "$sd" wait P4 --interval 0 --timeout 0
+  expect "다른 workflow의 실패가 섞여도 처리한 판정은 다시 세지 않고 기다린다(시간 한도에서 ERROR)" 13 "판정·병합이 없다" "$p" --root "$d" --state-dir "$sd" wait P4 --interval 0 --timeout 0
+  rm -f "$FAKE_GH/run-list-other.json"
   expect "ERROR 연속 2회 뒤 보류-막힘" 0 "보류-막힘" $rsh get P4 status
 
   # 병렬: P5가 병합되면 P6의 PASS는 병합되지 않는다(held-base) → update(인접 행 줄 삭제 충돌을 풂) → 다시 submit
