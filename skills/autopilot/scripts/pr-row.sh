@@ -191,9 +191,9 @@ case "$cmd" in
       rs set "$row" pr_verdict=ERROR pr_comment="$1" review_errors="$n" || exit 2
       if [ "$n" -ge 2 ]; then
         rs set "$row" status=보류-막힘 || exit 2
-        echo "ERROR 연속 $n회: $2. 행을 보류-막힘(검수 환경)으로 둔다"; exit 13
+        echo "ERROR 연속 ${n}회: $2. 행을 보류-막힘(검수 환경)으로 둔다"; exit 13
       fi
-      echo "ERROR(연속 $n회): $2. 재작업 없이 pr-row.sh rerun $row 뒤 다시 wait"; exit 3
+      echo "ERROR(연속 ${n}회): $2. 재작업 없이 pr-row.sh rerun $row 뒤 다시 wait"; exit 3
     }
     while :; do
       j=$(gh_ pr view "$pr" --json state,headRefOid,mergeCommit,mergeable,comments 2>/dev/null) || j=""
@@ -224,7 +224,7 @@ case "$cmd" in
                 n=$(( $(num review_fails) + 1 ))
                 f=$(save fail "$body")
                 rs set "$row" pr_verdict=FAIL pr_comment="$cid" review_fails="$n" review_errors=0 status=진행 || exit 2
-                if [ "$n" -ge 2 ]; then echo "FAIL 연속 $n회: 차단기(SKILL §4). 지적 $f"; exit 12; fi
+                if [ "$n" -ge 2 ]; then echo "FAIL 연속 ${n}회: 차단기(SKILL §4). 지적 $f"; exit 12; fi
                 echo "FAIL: 지적을 dispatch.sh $row --fix $f 로 보낸다(같은 실행자 세션)"; exit 1 ;;
               ESCALATE)
                 f=$(save escalate "$body")
