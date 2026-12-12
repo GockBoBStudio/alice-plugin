@@ -37,7 +37,7 @@ description: 사용자가 자리를 비운 채 계획 파일의 남은 행을 �
 ## 3. 행 처리 고리 (메인은 지휘만)
 1. `ap-status.sh --next`가 낸 행을 골라 `dispatch.sh --start <worktree 디렉터리> <행>`으로 위임한다(§5).
 2. 완료 알림이 오면 검사는 `row-check.sh <행>`(통합 시험까지는 `--full`)을 백그라운드로 돌린다. exit 1이면 수정을 지시하고 다시, 12면 §4 차단기. 통과한 트리를 행 worktree에서 커밋한다. 인수가 먼저 실패함을 보인 커밋(예: 저장소 밖 작업이라 브랜치에 커밋이 없으면 기준 커밋)을 `rowstate.sh set <행> red=<커밋>`으로 적는다.
-3. 검수는 [검수 스킬](../review/SKILL.md)의 순서대로 한다: `review-check.sh <행>`(메인) → 새 문맥 검수자 서브에이전트 → 첫 전체 검수에서만 Codex 적대적 갈래와 `pstack:comment-sicko` → `verdict.sh finalize`. 검수자에게 작업 세션의 대화를 넘기지 않는다. 주의사항도 diff와 대조해, 어겼으면 지적으로 넣고 행에 적는다. 리뷰·검수 서브에이전트가 사본·작업 폴더를 쓰면 지시에 "`mktemp -d`로 새로 만든 디렉터리만 쓰고 지운다"를 넣는다(행 worktree·`.autopilot/`을 지우는 서브에이전트 명령은 `claude-hook.sh`가 거부한다. 이 가드는 Claude 서브에이전트의 Bash만 덮는다).
+3. 검수는 [검수 스킬](../review/SKILL.md)의 순서대로 한다: `review-check.sh <행>`(메인) → 새 문맥 검수자 서브에이전트 → 첫 전체 검수에서만 Codex 적대적 갈래와 `pstack:comment-sicko` → `verdict.sh finalize`(검수자 답의 가역성을 `--reversible true|false --reversible-why <근거>`로 넘긴다. 비가역이면 T1처럼 승인 없이는 PASS가 아니다). 검수자에게 작업 세션의 대화를 넘기지 않는다. 주의사항도 diff와 대조해, 어겼으면 지적으로 넣고 행에 적는다. 리뷰·검수 서브에이전트가 사본·작업 폴더를 쓰면 지시에 "`mktemp -d`로 새로 만든 디렉터리만 쓰고 지운다"를 넣는다(행 worktree·`.autopilot/`을 지우는 서브에이전트 명령은 `claude-hook.sh`가 거부한다. 이 가드는 Claude 서브에이전트의 Bash만 덮는다).
 4. 판정(`verdict.sh` 종료 코드):
    - 0 PASS → 5.
    - 1 FAIL → 지적 파일을 `dispatch.sh <행> --fix <파일>`로 같은 세션에 보내고(재작업은 최신 행·대상과 먼저 대조한다) 2부터 다시. 재검수는 앞 지적과 게이트만 본다.
