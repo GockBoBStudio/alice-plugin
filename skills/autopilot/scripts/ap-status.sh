@@ -82,7 +82,7 @@ plan_rows() {
   done
 }
 plan=$(plan_rows)
-field_of() { printf '%s\n' "$plan" | awk -F'\t' -v r="$1" -v k="$2" '$1 == r { print $k; found = 1; exit } END { exit found ? 0 : 1 }'; }
+field_of() { printf '%s\n' "$plan" | awk -F'\t' -v r="$1" -v k="$2" '$1 "" == r "" { print $k; found = 1; exit } END { exit found ? 0 : 1 }'; }
 # plan_of <행>: 열림, 보류-<종류>, 또는 없음
 plan_of() {
   local h
