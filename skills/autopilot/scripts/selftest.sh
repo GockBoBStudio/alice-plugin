@@ -1810,6 +1810,16 @@ t_gh-review() {
   expect "게이트 실패면 검수자 PASS도 FAIL" 1 "검수자 권고 PASS 가 규칙에 막혔다" gh '{"value":"PASS","note":"","findings":[]}'
   expect "미리보기가 head를 담지 않으면 거부" 2 "head" env FAKE_REPLY='{}' "$g" --dir "$d" --head "$head" --base "$base" --dry-run --reviewer-cmd "$fk"
   unset -f gh
+  # PR 모드(가짜 gh): ESCALATE면 검수자가 처음부터 낸 것도 라벨을 붙이고, PASS면 라벨을 뗀다
+  local fb="$sandbox/fakebin"; mkdir -p "$fb"
+  printf '#!/bin/bash\necho "$*" >> "%s/gh-calls"\ncase "$1 $2" in "pr view") echo "{\\"headRefOid\\":\\"%s\\",\\"baseRefOid\\":\\"%s\\",\\"headRefName\\":\\"srd-G1\\",\\"title\\":\\"t\\",\\"body\\":\\"\\"}" ;; esac\n' "$sandbox" "$head" "$base" > "$fb/gh"; chmod +x "$fb/gh"
+  git -C "$pv" reset -q --hard HEAD~1
+  rm -f "$sandbox/gh-calls"
+  expect "검수자 ESCALATE도 라벨" 1 "" env PATH="$fb:$PATH" FAKE_REPLY='{"value":"ESCALATE","note":"물을 것","reversible":true,"findings":[]}' "$g" --dir "$pv" --pr 9 --reviewer-cmd "$fk" --out "$o"
+  expect "라벨 호출" 0 "--add-label alice:결정-필요" cat "$sandbox/gh-calls"
+  rm -f "$sandbox/gh-calls"
+  expect "PASS면 라벨을 뗀다" 0 "" env PATH="$fb:$PATH" FAKE_REPLY='{"value":"PASS","note":"","reversible":true,"findings":[]}' "$g" --dir "$pv" --pr 9 --reviewer-cmd "$fk" --out "$o"
+  expect "라벨 떼기 호출" 0 "--remove-label alice:결정-필요" cat "$sandbox/gh-calls"
   git -C "$d" worktree remove --force "$pv"
 }
 

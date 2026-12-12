@@ -13,7 +13,7 @@
 #      {value, note, findings})에 준다. 기본은 같은 디렉터리의 claude-reviewer.sh(claude -p, 읽기 도구만).
 #   5. verdict.sh finalize --sink none. 검수자가 권한 값이 규칙에 막히면 게이트 실패 → FAIL, T1·판단 항목 → ESCALATE, 그 밖 → ERROR.
 #   5'. 가역성: 검수자가 PASS를 권해도 비가역(초안 t1: T1 경로·의도 diff, 또는 검수자 reversible false·답 없음)이면 ESCALATE로 바꾼다.
-#       병합은 사람이 정한다: PR에 사유를 코멘트로 남기고 라벨 alice:결정-필요를 붙인다(작성자에게 알림이 간다).
+#       병합은 사람이 정한다: PR에 사유를 코멘트로 남긴다. ESCALATE면(검수자가 처음부터 낸 것도) 라벨 alice:결정-필요를 붙인다.
 #   6. PR 코멘트(--dry-run이거나 PR 번호가 없으면 표준 출력). --merge-on-pass면 PASS(=가역)일 때 gh pr merge --match-head-commit <끝>.
 #   기록(초안·확정 판정·게이트 실행 기록·검수자 지시)은 --out(없으면 임시, 끝나면 지움) 아래에 남는다. Actions는 이것을 artifact로 올린다.
 # exit 0 PASS  1 FAIL·ESCALATE(check 실패)  3 ERROR  2 쓰는 법·환경 오류
@@ -194,8 +194,8 @@ if [ "$dry" -eq 1 ] || [ -z "$pr" ]; then
   cat "$tmp/comment.md"
 else
   gh pr comment "$pr" --body-file "$tmp/comment.md" >&2 || say "PR 코멘트를 남기지 못했다"
-  if [ "$hold" -eq 1 ]; then
-    gh label create "alice:결정-필요" --color D93F0B --description "검수 통과, 비가역 변경: 사람이 병합을 정한다" --force >/dev/null 2>&1 || true
+  if [ "$value" = ESCALATE ]; then
+    gh label create "alice:결정-필요" --color D93F0B --description "검수가 사람 결정을 요청했다(비가역·T1·계획과 어긋남)" --force >/dev/null 2>&1 || true
     gh pr edit "$pr" --add-label "alice:결정-필요" >&2 || say "라벨을 붙이지 못했다"
   else
     gh pr edit "$pr" --remove-label "alice:결정-필요" >/dev/null 2>&1 || true
