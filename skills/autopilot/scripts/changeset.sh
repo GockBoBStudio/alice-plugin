@@ -107,7 +107,7 @@ plan_area() {
     s = substr($0, 7)
     sub(/^보류-[^ (]+(\([^)]*\))? /, "", s)
     split(s, w, " ")
-    if (w[1] != id) next
+    if (w[1] "" != id "") next
     found = 1
     at = 0; k = 0
     while ((k = index(substr(s, at + 1), "영역: ")) > 0) at += k
