@@ -1,7 +1,7 @@
 # alice
 
 ```sh
-git clone https://github.com/gockbob/alice-plugin.git ~/.claude/skills/alice
+git clone https://github.com/GockBoBStudio/alice-plugin.git ~/.claude/skills/alice
 ```
 
 설치 뒤 프로젝트에서 새 Claude Code 세션을 연다. `/alice:init`으로 설계 의도·검사·계획 행을 설정하고, `/alice:autopilot`으로 남은 행을 진행한다. autopilot은 행마다 [작업 스킬](skills/work/SKILL.md)(실행자가 구현·제출 보고)과 [검수 스킬](skills/review/SKILL.md)(문맥을 나눈 판정, 형식은 [verdict.md](skills/review/verdict.md))을 차례로 돌린다. 두 스킬은 alice 카드 작업·PR 검수의 판단 절차로도 쓴다.
