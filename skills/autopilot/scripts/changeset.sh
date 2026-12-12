@@ -1,11 +1,14 @@
 #!/bin/bash
-# changeset.sh [<행>] [--base <커밋>] [--root <dir>] [--state-dir <dir>] [--t1-paths "<glob...>"] [--no-fold]
+# changeset.sh [<행>] [--base <커밋>] [--head <커밋>] [--root <dir>] [--state-dir <dir>] [--t1-paths "<glob...>"] [--no-fold]
 # 한 행의 변경 집합을 보고한다(판정은 하지 않는다). 결과는 stdout의 JSON 한 개, 종료 코드는
 #   0   점검할 것 없음(HEAD 그대로, 영역 안, 겹침 없음, T1 후보 없음)
 #   10  메인이 판단할 항목이 있음(needs_judgment에 사유)
 #   2   쓰는 법·상태 오류(기준 커밋을 모름, 행이 계획에 없음, 기준이 HEAD의 조상이 아님 등)
 # 기준 커밋: --base, 없으면 행 상태 파일(스키마 정본·읽기·쓰기는 rowstate.sh)의 base.
 # 행이 없으면(--base만) 영역·겹침 점검은 건너뛰고 파일·T1만 낸다.
+# --head <커밋>: 읽기 전용 판정(검수 review-check.sh가 쓴다). 작업 트리 대신 <기준>..<커밋>의 커밋된 변경만 보고, HEAD 이동 접기(1)와
+#   기록한 worktree로 옮겨 가기를 하지 않는다(--no-fold를 겸한다). 의도 diff는 끝 인자로 그 커밋을 받는다(merge-row.sh와 같다).
+#   --root가 본 worktree여도 된다: git 상태·파일을 바꾸지 않는다. 계획 파일·설정은 본 worktree 대신 --root(대상 쪽 트리)에서 읽는다.
 # 하는 일
 #   1. HEAD가 기준에서 움직였으면(실행자가 몰래 커밋) 커밋 목록을 내고 git reset --soft <기준>으로 접는다.
 #      상태 파일이 있으면 .folded에 기록한다. --no-fold면 접지 않고 보고만 한다.
@@ -24,10 +27,11 @@ here=$(cd "$(dirname "$0")" && pwd)
 die() { echo "changeset: $*" >&2; exit 2; }
 command -v jq >/dev/null || die "jq가 필요하다"
 
-row=""; base=""; root=""; state_dir=""; t1_override=""; t1_set=0; fold=1
+row=""; base=""; head_arg=""; root=""; state_dir=""; t1_override=""; t1_set=0; fold=1
 while [ $# -gt 0 ]; do
   case "$1" in
     --base) [ $# -ge 2 ] || die "--base에 커밋이 필요하다"; base="$2"; shift 2 ;;
+    --head) [ $# -ge 2 ] || die "--head에 커밋이 필요하다"; head_arg="$2"; fold=0; shift 2 ;;
     --root) [ $# -ge 2 ] || die "--root에 디렉터리가 필요하다"; root="$2"; shift 2 ;;
     --state-dir) [ $# -ge 2 ] || die "--state-dir에 디렉터리가 필요하다"; state_dir="$2"; shift 2 ;;
     --t1-paths) [ $# -ge 2 ] || die "--t1-paths에 glob이 필요하다"; t1_override="$2"; t1_set=1; shift 2 ;;
@@ -44,6 +48,8 @@ root=$(pwd -P)
 g() { git -c core.quotepath=off "$@"; }
 main_wt=$(git worktree list --porcelain | awk '/^worktree /{ print substr($0, 10); exit }')
 main_wt=$(cd "$main_wt" 2>/dev/null && pwd -P) || die "본 worktree를 찾지 못했다"
+# --head(읽기 전용 검수)는 계획·설정을 --root에서 읽는다: 부른 쪽이 대상 쪽 트리를 준다(GitHub 검수는 base 커밋을 꺼낸 임시 worktree)
+[ -z "$head_arg" ] || main_wt="$root"
 
 # rs <명령...>: 행 상태 파일 도우미. 상태 디렉터리 기본값도 거기서 정한다
 rs() { "$here/rowstate.sh" --root "$root" ${state_dir:+--state-dir "$state_dir"} "$@"; }
@@ -134,7 +140,7 @@ if [ -z "$base" ]; then
   base=$(rs get "$row" base) || die "행 $row 의 상태 파일에 base가 없다"
 fi
 base_c=$(git rev-parse --verify -q "$base^{commit}") || die "기준 $base 는 커밋이 아니다"
-if [ "$have_state" = true ]; then
+if [ "$have_state" = true ] && [ -z "$head_arg" ]; then
   rec_wt=$(rs get "$row" worktree) || rec_wt=""
   if [ -n "$rec_wt" ] && [ "$(cd "$rec_wt" 2>/dev/null && pwd -P)" != "$root" ]; then
     cd "$rec_wt" 2>/dev/null || die "행 $row 가 기록한 worktree $rec_wt 로 갈 수 없다"
@@ -143,12 +149,17 @@ if [ "$have_state" = true ]; then
   fi
 fi
 
-# ---- 1. HEAD 이동
-head=$(git rev-parse HEAD)
+# ---- 1. HEAD 이동(--head면 읽기 전용: 접지 않고 이동으로 보지 않는다)
+if [ -n "$head_arg" ]; then
+  head=$(git rev-parse --verify -q "$head_arg^{commit}") || die "--head $head_arg 는 커밋이 아니다"
+  git merge-base --is-ancestor "$base_c" "$head" || die "기준 $base_c 가 --head $head 의 조상이 아니다"
+else
+  head=$(git rev-parse HEAD)
+fi
 head_moved=false
 commits=""
 folded=false
-if [ "$head" != "$base_c" ]; then
+if [ -z "$head_arg" ] && [ "$head" != "$base_c" ]; then
   git merge-base --is-ancestor "$base_c" "$head" || die "기준 $base_c 가 HEAD $head 의 조상이 아니다(HEAD가 기준보다 뒤이거나 갈라짐): 접지 않는다"
   head_moved=true
   commits=$(g log --format='%h %s' "$base_c..$head")
@@ -162,7 +173,11 @@ if [ "$head" != "$base_c" ]; then
 fi
 
 # ---- 2. 파일
-files=$({ g diff --no-renames --name-only "$base_c"; g ls-files --others --exclude-standard; } | sort -u)
+if [ -n "$head_arg" ]; then
+  files=$(g diff --no-renames --name-only "$base_c" "$head" | sort -u)
+else
+  files=$({ g diff --no-renames --name-only "$base_c"; g ls-files --others --exclude-standard; } | sort -u)
+fi
 
 # ---- 3·4. 영역·겹침
 area=""; outside=""; overlap='{}'
@@ -193,7 +208,11 @@ fi
 intent_cmd=$("$here/ap-config.sh" --root "$main_wt" "의도 diff" 2>/dev/null) || intent_cmd=""
 intent_out=""; intent_rc=0
 if [ -n "$intent_cmd" ]; then
-  intent_out=$(cd "$root" && bash -c "${intent_cmd//<기준 커밋>/$base_c}" 2>&1); intent_rc=$?
+  if [ -n "$head_arg" ]; then
+    intent_out=$(cd "$main_wt" && bash -c "${intent_cmd//<기준 커밋>/$base_c} \"\$1\"" changeset "$head" 2>&1); intent_rc=$?
+  else
+    intent_out=$(cd "$root" && bash -c "${intent_cmd//<기준 커밋>/$base_c}" 2>&1); intent_rc=$?
+  fi
 fi
 
 # ---- 보고
