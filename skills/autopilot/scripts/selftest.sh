@@ -2913,6 +2913,11 @@ t_plan-row() {
   expect "approval: 승인 줄" 0 "승인: 사용자" "$pr" approval A2 < "$f"
   expect "approval: 승인 줄 없음 exit 1" 1 "" "$pr" approval A1 < "$f"
   expect "approval: 없는 행 exit 3" 3 "" "$pr" approval A9 < "$f"
+  printf '%s\n' '- [ ] 보류-결정(물음) D 목표 — 의존: a, b, c — 영역: d' '- [ ] E 목표 — 의존: ab, b, ba — 영역: e' > "$f"
+  expect "dropdep: 가운데 ID만 뺀다" 0 "의존: a, c — 영역: d" "$pr" dropdep b < "$f"
+  expect "dropdep: 일부만 일치하는 ID는 남긴다" 0 "의존: ab, ba — 영역: e" "$pr" dropdep b < "$f"
+  printf '## 행\n```\n- [ ] D 목표 — 의존: b — 영역: d\n```\n## 기타\n- [ ] E 목표 — 의존: b — 영역: e' > "$f"
+  expect "dropdep: 펜스 안과 절 밖은 그대로" 0 "" sh -c '"$1" dropdep b < "$2" | cmp -s - "$2"' _ "$pr" "$f"
 }
 
 # pr_box <본> <원격>: PR 모드 설정의 시험 저장소와 bare 원격(origin)
@@ -2942,6 +2947,11 @@ MD
 - [ ] P4 사람 인수 — 인수: 사람: 화면을 본다 — 의존: 없음 — 영역: P4.txt
 - [ ] P5 다섯 — 인수: true — 의존: 없음 — 영역: P5.txt
 - [ ] P6 여섯 — 인수: true — 의존: 없음 — 영역: P6.txt
+MD
+  cat > "$d/docs/plans/plan_q.md" <<'MD'
+## 행
+- [ ] Q1 다음 — 인수: true — 의존: P1 — 영역: Q1.txt
+- [ ] Q2 다음 — 인수: true — 의존: P5, P6 — 영역: Q2.txt
 MD
   printf '.autopilot/\n' > "$d/.gitignore"
   git init -q -b main "$d" && git -C "$d" add -A && git -C "$d" commit -q -m base &&
@@ -2995,6 +3005,11 @@ SH
   expect "PR 모드에서 merge-row.sh는 거부" 2 "github-pr" "$here/merge-row.sh" --root "$d" --state-dir "$sd" P1
   expect "제출 보고 없이는 거부" 2 "제출 보고" "$p" --root "$d" --state-dir "$sd" submit P1
   echo 7 > "$FAKE_GH/next-pr"
+  printf '#!/bin/bash\nexit 1\n' > "$d/.git/hooks/pre-commit"
+  chmod +x "$d/.git/hooks/pre-commit"
+  expect "submit: 완료 기록 커밋이 거부된다" 2 "완료 기록 커밋을 만들지 못했다" "$p" --root "$d" --state-dir "$sd" submit P1 --report "$rep"
+  rm -f "$d/.git/hooks/pre-commit"
+  expect "submit: 거부 뒤 두 계획과 인덱스가 깨끗하다" 0 "" git -C "$d-P1" diff --quiet HEAD --
   expect "submit: PR을 연다" 0 "PR #7 를 열었다" "$p" --root "$d" --state-dir "$sd" submit P1 --report "$rep"
   tip=$(git -C "$d-P1" rev-parse HEAD)
   expect "원격에 행 브랜치가 끝 그대로 있다" 0 "$tip" git -C "$o" rev-parse ap-P1
@@ -3002,6 +3017,8 @@ SH
   expect "끝은 완료 기록 커밋(Row: 트레일러)" 0 "P1" git -C "$d" log -1 --format='%(trailers:key=Row,valueonly)' ap-P1
   expect "행 브랜치 계획에서 P1 블록이 빠졌다" 0 "" sh -c '! git -C "$1" show ap-P1:docs/plans/plan_p.md | grep -qE "P1 첫|왜: 시험"' _ "$d"
   expect "행 브랜치 계획에 다른 행은 남았다" 0 "P2 둘째" git -C "$d" show ap-P1:docs/plans/plan_p.md
+  expect "submit: 다른 계획의 마지막 의존도 빠진다" 0 "의존: 없음 — 영역: Q1.txt" git -C "$d" show ap-P1:docs/plans/plan_q.md
+  expect "changeset: 의존만 지운 계획도 영역 밖이 아니다" 0 "docs/plans/plan_q.md" "$here/changeset.sh" P1 --root "$d" --base "$om" --head "$tip"
   expect "본 worktree 계획에는 P1이 남았다(대상은 PR 병합 때 바뀐다)" 0 "P1 첫" cat "$d/docs/plans/plan_p.md"
   expect "PR 생성 호출(대상 main, 행 브랜치)" 0 "pr create --base main --head ap-P1" cat "$FAKE_GH/calls"
   expect "PR 본문: Row·Accept-Red·제출 보고" 0 "Accept-Red: $(git -C "$d" rev-parse main)" cat "$FAKE_GH/body"
@@ -3086,6 +3103,7 @@ SH
   expect "PASS인데 대상이 움직여 병합 안 됨: 갱신 필요(4)" 4 "update P6" "$p" --root "$d" --state-dir "$sd" wait P6 --interval 0
   expect "update: 인접한 완료 기록 충돌을 풀고 반영" 0 "반영했다" "$p" --root "$d" --state-dir "$sd" update P6
   expect "update 뒤 계획 = 대상 계획에서 P6 블록만 뺀 글" 0 "" sh -c 'git -C "$1" show origin/main:docs/plans/plan_p.md | "$2" strip P6 | cmp -s - "$1-P6/docs/plans/plan_p.md"' _ "$d" "$here/plan-row.sh"
+  expect "update: 대상과 행 브랜치가 각각 지운 의존을 모두 뺀다" 0 "의존: 없음 — 영역: Q2.txt" cat "$d-P6/docs/plans/plan_q.md"
   expect "update는 merge 커밋(rebase 없음): 이전 끝이 조상" 0 "" git -C "$d-P6" merge-base --is-ancestor "$tip" HEAD
   expect "update 뒤 행 상태 진행" 0 "진행" $rsh get P6 status
   expect "다시 submit은 fast-forward push" 0 "PR #12 에 끝" "$p" --root "$d" --state-dir "$sd" submit P6 --report "$rep"

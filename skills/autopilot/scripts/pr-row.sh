@@ -5,10 +5,10 @@
 #     submit <행> --report <파일>   검사(row-check.sh)를 통과해 커밋한 행을 낸다:
 #        ① 행 상태가 진행(또는 같은 끝을 낸 PR 대기)이고, 행 worktree가 깨끗하고 행 브랜치("브랜치" 규칙, 대상 아님)에 서 있다.
 #           인수가 명령인 행은 행 상태 red가 끝의 조상이어야 한다(merge-row.sh와 같은 요구).
-#        ② 완료 기록: 행 브랜치의 계획 파일에 그 행 블록(행 줄과 하위 줄)이 남아 있으면 그 블록만 지운 커밋
-#           "완료 기록: <행>"(트레일러 Row: <행>)을 행 worktree에 더한다. 실행자는 계획 파일을 고치지 않는다(이 커밋은 메인만 만든다).
+#        ② 완료 기록: 행 브랜치의 계획 파일에 그 행 블록(행 줄과 하위 줄)이 남아 있으면 블록을 지우고 모든 계획의 의존 목록에서 그 ID를 뺀다.
+#           커밋 "완료 기록: <행>"(트레일러 Row: <행>)을 행 worktree에 더한다. 실행자는 계획 파일을 고치지 않는다(이 커밋은 메인만 만든다).
 #           PR이 병합되면 이 커밋이 대상에서 행 줄을 지우고 Row: 트레일러가 ap-status.sh의 완료 판정이 된다. 검수(changeset.sh)는
-#           계획 파일 변경이 꼭 이 블록 삭제뿐일 때만 영역 밖으로 세지 않는다.
+#           계획 파일 변경이 꼭 이 블록과 의존 삭제뿐일 때만 영역 밖으로 세지 않는다.
 #        ③ git push origin refs/heads/<브랜치>:refs/heads/<브랜치>(force 없음, 대상 브랜치에는 push하지 않는다).
 #        ④ 열린 PR이 없으면 gh pr create --base <대상> --head <브랜치>, 있으면 gh pr edit로 본문을 새로 쓴다.
 #           본문: "Row: <행>", (red가 있으면) "Accept-Red: <커밋>", 빈 줄, 제출 보고 파일(바꾼 것·인수 결과·남긴 것).
@@ -17,7 +17,7 @@
 #        판정은 gh-review.sh 코멘트의 표지 "<!-- alice-verdict value=… head=<pr_head> … merge=… -->"에서 읽고, 처리한 코멘트 id를
 #        pr_comment에 적어 두 번 세지 않는다(압축·재시작 뒤 다시 불러도 같은 판정을 다시 세지 않는다).
 #     update <행>     대상 반영(병렬 행): origin/<대상>을 받아 행 worktree에서 git merge --no-ff(rebase·force push 없음).
-#        계획 파일은 대상 쪽 글에서 이 행 블록만 지운 글로 맞춘다(다른 행 PR의 완료 기록과 겹쳐도 풀린다). 그 밖의 충돌이면 되돌리고 exit 3.
+#        계획 파일은 대상 쪽 글에서 이 행 블록과 이 행에 대한 의존만 지운 글로 맞춘다(다른 행 PR의 완료 기록과 겹쳐도 풀린다). 그 밖의 충돌이면 되돌리고 exit 3.
 #        반영 커밋 뒤 행 상태는 진행: 메인이 row-check.sh 뒤 submit을 다시 한다(push가 PR 검수를 다시 부른다).
 #     rerun <행>      판정 ERROR 뒤 재작업 없이 그 끝의 검수 job을 다시 돌린다(gh run rerun).
 #     sync            본 worktree의 대상 브랜치를 origin/<대상>으로 fast-forward하고, PR이 있는 행(PR 대기·보류-*) 가운데 GitHub에서
@@ -74,6 +74,26 @@ plan_has() {
   done
   return 1
 }
+# 깨끗한 행 worktree에서 바뀐 계획만 함께 커밋한다. 실패하면 인덱스와 파일을 모두 복원한다.
+commit_record() (
+  cd "$wt" || exit 1
+  local f tmp
+  local -a changed
+  changed=()
+  tmp=$(mktemp .pr-row.XXXXXX) || exit 1
+  trap 'rm -f "$tmp"; if [ "${#changed[@]}" -gt 0 ]; then git checkout -q HEAD -- "${changed[@]}"; fi' EXIT
+  for f in $pglob; do
+    [ -f "$f" ] || continue
+    "$here/plan-row.sh" record "$row" < "$f" > "$tmp" || exit 1
+    cmp -s "$tmp" "$f" && continue
+    changed+=("$f")
+    cat "$tmp" > "$f" || exit 1
+  done
+  [ "${#changed[@]}" -gt 0 ] || exit 1
+  rm -f "$tmp"
+  git commit -q -m "완료 기록: $row" -m "Row: $row" -- "${changed[@]}" || exit 1
+  trap - EXIT
+)
 is_plan_path() { local g; for g in $pglob; do case "$1" in $g) return 0 ;; esac; done; return 1; }
 need_row() {
   [ -n "${1:-}" ] || die "행이 필요하다"
@@ -134,11 +154,9 @@ case "$cmd" in
     esac
     # ② 완료 기록
     if pf=$(plan_has "$wt" "$row"); then
-      "$here/plan-row.sh" strip "$row" < "$wt/$pf" > "$wt/$pf.pr-row.tmp" && mv "$wt/$pf.pr-row.tmp" "$wt/$pf" || die "완료 기록을 쓰지 못했다"
-      git -C "$wt" add -- "$pf" && git -C "$wt" commit -q -m "완료 기록: $row" -m "Row: $row" -- "$pf" ||
-        { git -C "$wt" checkout -q -- "$pf" 2>/dev/null; die "완료 기록 커밋을 만들지 못했다(hook 거부 등, 위 출력)"; }
+      commit_record || die "완료 기록 커밋을 만들지 못했다(hook 거부 등, 위 출력)"
       tip=$(git -C "$wt" rev-parse HEAD)
-      say "완료 기록 커밋 ${tip:0:12}: $pf 에서 행 $row 블록을 지웠다"
+      say "완료 기록 커밋 ${tip:0:12}: $pf 에서 행 $row 블록을 지우고 계획의 의존 목록에서 뺐다"
     else
       [ -n "$(git -C "$wt" log --format='%(trailers:key=Row,valueonly)' "$base..HEAD" | grep -Fx -- "$row")" ] ||
         die "행 브랜치의 계획 파일에 행 $row 이 없는데 완료 기록 커밋(Row: $row)도 없다: 행 브랜치가 계획 파일을 고쳤다"
@@ -268,15 +286,16 @@ case "$cmd" in
     if git -C "$wt" merge-base --is-ancestor "$ot" HEAD; then say "행 $row 은 이미 origin/$target 을 담고 있다"; exit 0; fi
     git -C "$wt" merge -q --no-ff --no-commit "$ot" >/dev/null 2>&1 || true
     git -C "$wt" rev-parse -q --verify MERGE_HEAD >/dev/null || die "origin/$target 병합을 시작하지 못했다"
-    # 계획 파일: 대상 쪽 글에서 이 행 블록만 지운 글
+    # 계획 파일: 대상 쪽 글에서 이 행 블록과 이 행에 대한 의존만 지운 글
     for f in $( { git -C "$wt" ls-tree -r --name-only "$ot"; git -C "$wt" diff --name-only --diff-filter=U; } | sort -u); do
       is_plan_path "$f" || continue
       if git -C "$wt" cat-file -e "$ot:$f" 2>/dev/null; then
-        git -C "$wt" show "$ot:$f" > "$wt/$f.pr-row.tmp" || die "대상 쪽 $f 를 읽지 못했다"
-        if "$here/plan-row.sh" strip "$row" < "$wt/$f.pr-row.tmp" > "$wt/$f.pr-row.new" 2>/dev/null; then mv "$wt/$f.pr-row.new" "$wt/$f"
-        else rm -f "$wt/$f.pr-row.new"; mv "$wt/$f.pr-row.tmp" "$wt/$f"; fi
-        rm -f "$wt/$f.pr-row.tmp"
-        git -C "$wt" add -- "$f"
+        if ! (set -o pipefail; git -C "$wt" show "$ot:$f" | "$here/plan-row.sh" record "$row" > "$wt/$f.pr-row.tmp" &&
+              mv "$wt/$f.pr-row.tmp" "$wt/$f" && git -C "$wt" add -- "$f"); then
+          rm -f "$wt/$f.pr-row.tmp"
+          git -C "$wt" merge --abort
+          die "대상 쪽 $f 에 완료 기록을 반영하지 못했다"
+        fi
       fi
     done
     left=$(git -C "$wt" diff --name-only --diff-filter=U)
