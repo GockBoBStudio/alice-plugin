@@ -3333,7 +3333,7 @@ MD
   왜: 시험
 - [ ] P2 둘째 행 — 인수: test -f P2.txt — 의존: 없음 — 영역: P2.txt
 - [ ] P3 P2 뒤 — 인수: true — 의존: P2 — 영역: P3.txt
-- [ ] P4 사람 인수 — 인수: 사람: 화면을 본다 — 의존: 없음 — 영역: P4.txt
+- [ ] P4 사람 인수 긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표 — 인수: 사람: 화면을 본다 — 의존: 없음 — 영역: P4.txt
 - [ ] P5 다섯 — 인수: true — 의존: 없음 — 영역: P5.txt
 - [ ] P6 여섯 — 인수: true — 의존: 없음 — 영역: P6.txt
 MD
@@ -3371,7 +3371,7 @@ t_pr-row() {
   cat > "$FAKE_GH/bin/gh" <<'SH'
 #!/bin/bash
 F="$FAKE_GH"; echo "$*" >> "$F/calls"
-body() { while [ $# -gt 0 ]; do [ "$1" != --body-file ] || cp "$2" "$F/body"; shift; done; }
+body() { while [ $# -gt 0 ]; do [ "$1" != --body-file ] || cp "$2" "$F/body"; [ "$1" != --title ] || printf '%s' "$2" > "$F/title"; shift; done; }
 case "$1 $2" in
   "pr list") cat "$F/pr-list" 2>/dev/null ;;
   "pr create") body "$@"; echo "https://github.com/o/r/pull/$(cat "$F/next-pr")" ;;
@@ -3416,6 +3416,7 @@ SH
   expect "PR 생성 호출(대상 main, 행 브랜치)" 0 "pr create --base main --head ap-P1" cat "$FAKE_GH/calls"
   expect "PR 본문: Row·Accept-Red·제출 보고" 0 "Accept-Red: $(git -C "$d" rev-parse main)" cat "$FAKE_GH/body"
   expect "PR 본문 첫 줄 Row:" 0 "Row: P1" head -1 "$FAKE_GH/body"
+  expect "PR 제목 = 행 목표" 0 "" sh -c '[ "$(cat "$1/title")" = "P1 첫 행" ]' _ "$FAKE_GH"
   expect "행 상태 PR 대기·pr 7" 0 "PR 대기 7 $tip" sh -c "$rsh get P1 status | tr '\n' ' '; $rsh get P1 pr | tr '\n' ' '; $rsh get P1 pr_head"
   expect "같은 끝을 다시 내면 할 일 없음" 0 "이미 끝" "$p" --root "$d" --state-dir "$sd" submit P1 --report "$rep"
   expect "PR 대기 행은 --next에서 빠진다" 0 "" sh -c '! "$1" --root "$2" --state-dir "$3" --next | grep -qx P1' _ "$here/ap-status.sh" "$d" "$sd"
@@ -3486,6 +3487,7 @@ SH
   pr_row "$d" "$sd" P4 || { echo "FAIL P4 준비"; fails=$((fails+1)); return; }
   echo 9 > "$FAKE_GH/next-pr"
   expect "사람 인수 행은 red 없이 낸다" 0 "PR #9" sh -c "$rsh unset P4 red && \"\$1\" --root \"\$2\" --state-dir \"\$3\" submit P4 --report \"\$4\"" _ "$p" "$d" "$sd" "$rep"
+  expect "긴 행 목표는 PR 제목을 200자로 자른다(GitHub 256자 제한)" 0 "200 …" python3 -c 'import sys; t = open(sys.argv[1]).read(); print(len(t), t[-1])' "$FAKE_GH/title"
   tip=$(git -C "$d-P4" rev-parse HEAD)
   pr_view OPEN "$tip" "[$(vc C5 ERROR "$tip" none '검수자 실행 실패: Claude usage limit reached')]"
   expect "사용량 한도 ERROR는 세지 않는다(30)" 30 "세지 않는다" "$p" --root "$d" --state-dir "$sd" wait P4 --interval 0
@@ -3525,7 +3527,7 @@ SH
   tip=$(git -C "$d-P6" rev-parse HEAD)
   pr_view OPEN "$tip" "[$(vc C8 PASS "$tip" held-base)]"
   expect "PASS인데 대상이 움직여 병합 안 됨: 갱신 필요(4)" 4 "update P6" "$p" --root "$d" --state-dir "$sd" wait P6 --interval 0
-  expect "update: 인접한 완료 기록 충돌을 풀고 반영" 0 "반영했다" "$p" --root "$d" --state-dir "$sd" update P6
+  expect "update: 인접한 완료 기록 충돌을 풀고 반영(다른 계획 파일이 있는 디렉터리에서 실행)" 0 "반영했다" sh -c 'mkdir -p "$4/docs/plans" && touch "$4/docs/plans/plan_other.md" && cd "$4" && "$1" --root "$2" --state-dir "$3" update P6' _ "$p" "$d" "$sd" "$sandbox/cwd-plan"
   expect "update 뒤 계획 = 대상 계획에서 P6 블록만 뺀 글" 0 "" sh -c 'git -C "$1" show origin/main:docs/plans/plan_p.md | "$2" strip P6 | cmp -s - "$1-P6/docs/plans/plan_p.md"' _ "$d" "$here/plan-row.sh"
   expect "update: 대상과 행 브랜치가 각각 지운 의존을 모두 뺀다" 0 "의존: 없음 — 영역: Q2.txt" cat "$d-P6/docs/plans/plan_q.md"
   expect "update는 merge 커밋(rebase 없음): 이전 끝이 조상" 0 "" git -C "$d-P6" merge-base --is-ancestor "$tip" HEAD
