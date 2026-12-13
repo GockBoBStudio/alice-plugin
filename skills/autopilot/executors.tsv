@@ -4,17 +4,28 @@
 #   "-"이면 셸 명령이 아니다(Claude: 메인이 Agent 도구로 띄우고 SendMessage로 이어 간다). 명령은 행 worktree에서 돈다.
 # 세션: 실행이 끝난 뒤 세션 ID를 읽는 법. json:<jq 경로>(stdout), log:<앞말>(stdout·stderr에서 앞말 뒤 첫 낱말).
 # 결과: 끝난 뒤 보여 줄 것. json:<jq 필터>(stdout), file:<이 실행의 출력 디렉터리 안 파일>.
-# {allow_tests}는 설정 "실행자 시험"(앞말 뒤 인자 허용)과 "기준선 시험"(그 명령 그대로)에서 만든다. JSON 문자열 안이라 " 나 \ 가 든 명령은 dispatch.sh가 거부한다. 전체 검사(설정 "검사")는 실행자에게 허락하지 않는다.
+# {allow_tests}는 설정 "실행자 시험"(앞말 뒤 인자 허용)과 "기준선 시험"(그 명령 그대로)에서 만든다(나누기는 scripts/exec-tests.sh list, codex 규칙 파일과 같은 출처). JSON 문자열 안이라 " 나 \ 가 든 명령은 dispatch.sh가 거부한다. 전체 검사(설정 "검사")는 실행자에게 허락하지 않는다.
 # 칸은 정확히 7개이고 빈 칸이 없어야 한다(없는 값은 -). 어기면 dispatch.sh가 줄 번호와 함께 거부한다.
 # 모델 이름 오류가 나면 agy models, ~/.codex/models_cache.json으로 확인해 사용자에게 알리고, 이 표는 사용자 승인 뒤에 고친다.
 # 명령 틀의 판단(틀을 고칠 때 지킨다):
 #   agy: --mode를 주지 않고 허용 규칙은 --settings로 이번 호출에만 건다. 허용 목록에 git commit·push·rm을 넣지 않는다.
+#     허용은 언어와 무관한 읽기·탐색 명령(ls·cat·rg·grep·git status·git diff·git log 등)만 둔다. find·sed·sort·uniq는 -exec·-i·-o로 쓰기·실행이 되어 앞말 deny로 막을 수 없어 넣지 않는다. 빌드·시험 명령은
+#     {allow_tests}가 프로젝트 설정에서 넣는다. deny(git commit·push·reset·checkout·rebase, rm -rf, sudo)는 allow보다 앞선다.
+#     계기: headless에서 ls 같은 일반 명령도 물을 수 없어 거부되어 실행이 막혔다(다른 프로젝트, 2026-12).
+#     ~/.config/alice/executors.tsv에 agy 줄을 둔 사용자는 그 줄이 통째로 덮으므로 이 목록을 받지 않는다.
+#     --sandbox는 쓰지 않는다(2026-12-14 실측, agy 1.5.30): 기본(--mode auto)에서는 실행자가 샌드박스 밖 실행을 요청하면 허용 목록에
+#     없는 명령도 묻지 않고 승인되어 홈 폴더에 써졌고, --mode accept-edits는 허용 목록 밖 명령을 모두 거부해 결과 없이 끝났다.
+#     unsandboxed(...) 규칙은 개인 계정에서 무시된다. 쓰기 범위를 가둘 수 없으니 허용 목록 방식을 유지한다.
 #     headless(-p)는 물을 수 없는 권한을 거부하고 exit 0으로 끝난다(denied_actions). dispatch.sh가 이것을 exit 1로 바꾼다.
 #     2026-12-13 실측: 이 틀로 작업 디렉터리 안·밖 파일 읽기(/tmp, ~/.claude/skills, ~/go/pkg/mod)와 작업 디렉터리 쓰기는 허용 규칙 없이 된다.
 #     read_file(*)처럼 넓은 읽기 허용은 넣지 않는다(.env 같은 비밀 파일까지 열린다). 거부가 나면 그 경로만 read_file(<경로>)로 더한다.
+#   codex: -s workspace-write는 포트 열기(EPERM)·브라우저(Playwright Chromium)·worktree 밖 쓰기를 막고, exec는 샌드박스 밖 실행을
+#     사람에게 물을 수 없어 거절된다(2026-12-14 실측, codex-cli 0.177.4). dispatch.sh가 띄우기 직전에 설정 "실행자 시험"·"기준선 시험"으로
+#     ${CODEX_HOME:-~/.codex}/rules/alice-<저장소>-<해시>.rules(prefix_rule allow)를 다시 써서 그 명령만 샌드박스 밖에서 돌게 한다
+#     (scripts/exec-tests.sh). 다른 명령의 밖 쓰기는 그대로 막힌다. 확인: codex execpolicy check --pretty --rules <파일> <명령...>
 #   grok(cursor-agent): 쓰기 권한이 -f(--yolo)라 격리된 행 worktree(--workspace {wt})에서만 띄운다. 커밋·푸시는 실행자 git hook과 push URL 차단이 막는다.
 실행자	상	중	시작	재개	세션	결과
 codex	gpt-6.3-astra@medium	gpt-6.2-sol@medium	codex exec -C {wt} -m {model} -c model_reasoning_effort={effort} -s workspace-write -o {out}/last.txt {prompt}	codex exec resume -m {model} -c model_reasoning_effort={effort} -c sandbox_mode=workspace-write -o {out}/last.txt {session} {prompt}	log:session id:	file:last.txt
 grok	grok-4.7-xhigh	grok-4.7-high	cursor-agent -p --trust -f --workspace {wt} --model {model} --output-format json {prompt}	cursor-agent -p --trust -f --workspace {wt} --model {model} --output-format json --resume {session} {prompt}	json:.session_id	json:{is_error,result,session_id}
 claude	opus	sonnet	-	-	-	-
-agy	Gemini 4 Neon (Medium)	Gemini 4 Carbon (Medium)	agy --model {model} --settings '{"permissions":{"allow":["command(git status*)","command(git diff*)"{allow_tests}]}}' --print-timeout 30m --output-format json -p {prompt}	agy --model {model} --settings '{"permissions":{"allow":["command(git status*)","command(git diff*)"{allow_tests}]}}' --print-timeout 30m --output-format json --conversation {session} -p {prompt}	json:.conversation_id	json:{status,response,denied_actions,conversation_id}
+agy	Gemini 4 Neon (Medium)	Gemini 4 Carbon (Medium)	agy --model {model} --settings '{"permissions":{"allow":["command(ls*)","command(cat*)","command(head*)","command(tail*)","command(wc*)","command(rg*)","command(grep*)","command(diff*)","command(pwd*)","command(which*)","command(git log*)","command(git show*)","command(git ls-files*)","command(git grep*)","command(git status*)","command(git diff*)"{allow_tests}],"deny":["command(git commit*)","command(git push*)","command(git reset*)","command(git checkout*)","command(git rebase*)","command(rm -rf*)","command(sudo*)"]}}' --print-timeout 30m --output-format json -p {prompt}	agy --model {model} --settings '{"permissions":{"allow":["command(ls*)","command(cat*)","command(head*)","command(tail*)","command(wc*)","command(rg*)","command(grep*)","command(diff*)","command(pwd*)","command(which*)","command(git log*)","command(git show*)","command(git ls-files*)","command(git grep*)","command(git status*)","command(git diff*)"{allow_tests}],"deny":["command(git commit*)","command(git push*)","command(git reset*)","command(git checkout*)","command(git rebase*)","command(rm -rf*)","command(sudo*)"]}}' --print-timeout 30m --output-format json --conversation {session} -p {prompt}	json:.conversation_id	json:{status,response,denied_actions,conversation_id}

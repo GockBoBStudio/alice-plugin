@@ -45,6 +45,7 @@
 #   dispatch.sh가 TERM·INT·HUP을 받으면 ap-run.sh(와 그 프로세스 그룹)를 멈추고, 행 상태에 interrupted(신호·시각)와 그때까지 출력에서
 #   읽은 세션을 적은 뒤 끝난다. 끊긴 행은 ap-status.sh가 "끊김"으로 보이고, dispatch.sh <행> --fix <지시 파일>로 같은 세션을 잇는다.
 #   실행자 환경에는 AUTOPILOT_EXECUTOR·AUTOPILOT_ROW도 넣는다(프로젝트의 검사 스크립트가 실행자 안에서 도는 것을 거부할 수 있게).
+#   띄울 명령이 codex면 직전에 exec-tests.sh codex-rules로 설정 시험 명령의 codex 허용 규칙 파일을 다시 쓴다(실패해도 띄운다).
 # 행 상태 파일(rowstate.sh)에 status·branch·worktree·base·executor·started_at, 도는 동안 pid, 끝나면 session을 쓴다.
 #   새 위임(인계·--start 포함)은 새 시도라 rowstate.sh begin으로 쓴다: 지난 시도의 head·red·reviews·check_fails·session·pending은 남지 않는다.
 #   base는 처음 한 번만 정하고 바꾸지 않는다(changeset.sh가 몰래 커밋을 잡는 기준).
@@ -432,18 +433,24 @@ secs=$(cfg "시간 한도") || exit 2
 # {allow_tests}: 시험 설정을 허용 규칙 JSON 조각 ,"command(…)"… 으로. "실행자 시험"은 명령 앞말이라 "command(<앞말> *)",
 # "기준선 시험"은 완전한 명령이라 "command(<명령>*)".
 # 전체 검사(설정 "검사")는 실행자에게 주지 않는다: 실행자는 바꾼 패키지 시험과 기준선 시험만 돌리고 전체 검사는 메인이 한 번에 하나씩 돈다.
-# allow_rules <키> <명령 뒤 꼬리>: 설정 키(;로 나눈 명령)의 허용 규칙 조각. JSON 문자열 안이라 " 나 \ 가 든 값은 거부한다
+# allow_rules <키> <명령 뒤 꼬리>: 설정 키(;로 나눈 명령)의 허용 규칙 조각. 명령 나누기는 exec-tests.sh list 하나가 한다
+#   (codex 규칙 파일과 같은 출처·같은 파싱). JSON 문자열 안이라 " 나 \ 가 든 값은 그쪽이 거부한다(exit 2)
 allow_rules() {
-  local key="$1" tail="$2" v c out="" old_ifs
-  v=$(cfg --optional "$key") || exit 2
-  case "$v" in *'"'*|*\\*) die "설정 \"$key\"에 \" 나 \\ 가 있어 허용 규칙(JSON 문자열)에 넣을 수 없다: $v" ;; esac
-  old_ifs=$IFS; IFS=';'
-  for c in $v; do
-    c=$(printf '%s' "$c" | sed -e 's/^ *//' -e 's/ *$//')
-    [ -n "$c" ] && out="$out,\"command($c$tail)\""
-  done
-  IFS=$old_ifs
+  local key="$1" tail="$2" cmds c out=""
+  cmds=$("$here/exec-tests.sh" --root "$main_wt" list "$key") || exit 2
+  while IFS= read -r c; do
+    [ -z "$c" ] || out="$out,\"command($c$tail)\""
+  done <<EOF
+$cmds
+EOF
   printf '%s' "$out"
+}
+# codex_rules [--dry-run]: 띄울 명령이 codex면 시험 명령 허용 규칙 파일(${CODEX_HOME:-~/.codex}/rules/alice-*.rules)을 다시 쓴다.
+#   codex exec는 샌드박스 밖 실행을 사람에게 물을 수 없어 포트·브라우저 시험이 막힌다: 설정된 시험 명령만 밖에서 돌게 한다.
+#   실패해도 실행자는 띄운다(그 시험만 샌드박스 안에서 돈다). 출력은 stderr 한 줄(과 경고)
+codex_rules() {
+  case "$(basename "${argv[0]}")" in codex) ;; *) return 0 ;; esac
+  "$here/exec-tests.sh" --root "$main_wt" codex-rules "$@" || echo "dispatch: codex 시험 허용 규칙을 갱신하지 못했다(실행자는 그대로 띄운다)" >&2
 }
 allow_tests=$(allow_rules "실행자 시험" " *") || exit 2
 allow_tests="$allow_tests$(allow_rules "기준선 시험" "*")" || exit 2
@@ -496,6 +503,7 @@ if [ "$dry" -eq 1 ]; then
     printf '명령(worktree %s):' "$root"
     for a in "${argv[@]}"; do case "$a" in *$'\n'*) printf ' <프롬프트 %s바이트>' "$(printf '%s' "$a" | wc -c | tr -d ' ')" ;; *) printf ' %q' "$a" ;; esac; done
     echo
+    codex_rules --dry-run 2>&1
   fi
   echo "== 프롬프트"
   cat "$prompt"
@@ -561,6 +569,7 @@ if [ "$tpl" = "-" ]; then
 fi
 
 build_argv "$tpl" "$out"
+codex_rules
 # read_session: 이 실행의 출력에서 세션 ID(executors.tsv 세션 칸). 끊긴 실행의 앞부분 출력에서도 읽는다
 read_session() {
   case "$s_spec" in
