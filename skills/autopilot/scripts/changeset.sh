@@ -1,5 +1,6 @@
 #!/bin/bash
 # changeset.sh [<행>] [--base <커밋>] [--head <커밋>] [--root <dir>] [--state-dir <dir>] [--t1-paths "<glob...>"] [--no-fold]
+# --staged-new <행>: 현재 --root 인덱스의 HEAD 대비 새 경로 중 영역 밖만 줄마다 출력(접기·의도 diff 없이 exit 0).
 # 한 행의 변경 집합을 보고한다(판정은 하지 않는다). 결과는 stdout의 JSON 한 개, 종료 코드는
 #   0   점검할 것 없음(HEAD 그대로, 영역 안, 겹침 없음, T1 후보 없음)
 #   10  메인이 판단할 항목이 있음(needs_judgment에 사유)
@@ -29,7 +30,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 die() { echo "changeset: $*" >&2; exit 2; }
 command -v jq >/dev/null || die "jq가 필요하다"
 
-row=""; base=""; head_arg=""; root=""; state_dir=""; t1_override=""; t1_set=0; fold=1
+row=""; base=""; head_arg=""; root=""; state_dir=""; t1_override=""; t1_set=0; fold=1; staged_new=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --base) [ $# -ge 2 ] || die "--base에 커밋이 필요하다"; base="$2"; shift 2 ;;
@@ -37,6 +38,7 @@ while [ $# -gt 0 ]; do
     --root) [ $# -ge 2 ] || die "--root에 디렉터리가 필요하다"; root="$2"; shift 2 ;;
     --state-dir) [ $# -ge 2 ] || die "--state-dir에 디렉터리가 필요하다"; state_dir="$2"; shift 2 ;;
     --t1-paths) [ $# -ge 2 ] || die "--t1-paths에 glob이 필요하다"; t1_override="$2"; t1_set=1; shift 2 ;;
+    --staged-new) staged_new=1; shift ;;
     --no-fold) fold=0; shift ;;
     -*) die "알 수 없는 옵션 $1" ;;
     *) [ -z "$row" ] || die "행은 하나만 받는다"; row="$1"; shift ;;
@@ -106,10 +108,14 @@ gfilter() {
 
 # plan_area <행>: 계획 파일에서 행의 영역 glob을 줄마다 하나씩. 행이 없으면 exit 3
 plan_area() {
-  local glob files
+  local glob
+  local -a files
   glob=$("$here/ap-config.sh" --root "$main_wt" "계획 파일") || return 2
-  files=$(ls $main_wt/$glob 2>/dev/null)
-  [ -n "$files" ] || return 3
+  local IFS=
+  shopt -s nullglob
+  files=("$main_wt"/$glob)
+  shopt -u nullglob
+  [ "${#files[@]}" -gt 0 ] || return 3
   awk -v id="$1" '
   /^- \[ \] / {
     s = substr($0, 7)
@@ -132,8 +138,16 @@ plan_area() {
     }
     gsub(/^ +| +$/, "", cur); if (cur != "") print cur
   }
-  END { exit found ? 0 : 3 }' $files
+  END { exit found ? 0 : 3 }' "${files[@]}"
 }
+
+if [ "$staged_new" -eq 1 ]; then
+  [ -n "$row" ] && [ -z "$head_arg" ] || die "--staged-new에는 행만 준다"
+  area=$(plan_area "$row") || die "행 $row 의 영역을 읽지 못했다"
+  set -o pipefail
+  g diff --cached --no-renames --diff-filter=A --name-only HEAD -- | gfilter nomatch "$area" || exit 2
+  exit 0
+fi
 
 # ---- 기준 커밋
 if [ -z "$base" ]; then

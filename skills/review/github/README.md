@@ -15,6 +15,11 @@ alice 서버 없이 GitHub PR만 쓰는 저장소에서 [검수 스킬](../SKILL
    job은 PASS일 때만 `gh pr merge`를 부르고(`--merge-on-pass`), ESCALATE면 PR에 켜져 있던 GitHub 자동 병합(auto-merge)을 끈다(`gh pr merge --disable-auto`).
    남는 길은 사람이 직접 병합 버튼을 누르는 것뿐이다. ESCALATE 뒤 새 커밋을 push하면 다시 검수한다. 라벨 `alice:결정-필요`가 붙은 PR에 자동 병합을 다시 켜지 않는다.
 
+## 게이트 판정
+- 대상 쪽 설정의 `환경 준비` → `환경 진단` → 검사 → 인수 순으로 병합 체크아웃에서 실행한다. 준비·진단은 각각 선택이고 `--no-prep`은 둘 다 생략한다. 옛 키 `미리보기 준비`는 `환경 준비`가 없을 때만 쓴다.
+- 준비·진단 실패는 환경 ERROR다. 출력 끝을 판정 코멘트에 남기고 ERROR 연속 횟수에만 센다. 검사·인수 출력의 `alice: 전제 없음: <이유>` 줄은 그 줄을 사유로 ESCALATE한다. 두 경우 모두 검수자를 호출하거나 재작업을 보내지 않는다. 표지 없는 검사·인수 실패는 exit 77을 포함해 FAIL이다.
+- `pr-row.sh rerun`은 해당 끝의 마지막 판정 코멘트와 현재 대상의 base가 다르면 exit 4로 거부한다. `update` 뒤 `row-check.sh`를 통과하면 다시 제출한다.
+
 ## autopilot PR 모드
 프로젝트 CLAUDE.md `## autopilot`에 ``- `검수 환경`: `github-pr` ``이면 autopilot은 로컬 검수·병합 대신 행마다 `pr-row.sh submit`으로 행 브랜치(`ap-{행}`)를 push하고 PR을 연다
 (본문 `Row: <행>`과 제출 보고). 이 job의 판정 코멘트 첫 줄 표지 `<!-- alice-verdict value=… head=… base=… merge=… -->`를 `pr-row.sh wait`가 읽는다.
@@ -35,7 +40,7 @@ alice 서버 없이 GitHub PR만 쓰는 저장소에서 [검수 스킬](../SKILL
    무료 요금제 조직은 조직 Secret·변수를 비공개 저장소가 읽지 못한다(GitHub 문서). runner 서비스는 키체인을 못 읽거나 재부팅 뒤 잠긴 키체인 때문에
    로그인을 잃기 쉬우므로 Secret을 권한다. Secret이 없으면 runner 머신의 로그인을 쓴다. 토큰을 바꿀 때는 붙인 저장소마다 같은 명령을 다시 한다.
 3. `alice-review.yml`을 `.github/workflows/`에 두고, `CLAUDE.md` `## autopilot`의 `T1 경로`에 병합 뒤 되돌리기 어려운 경로(CI 설정, DB 마이그레이션 등)를 적는다.
-4. 새 체크아웃에서 검사가 돌려면 의존성 설치가 필요할 수 있다: CLAUDE.md `## autopilot`에 `미리보기 준비`를 두거나 workflow에 설치 단계를 두고 `--no-prep`.
+4. 새 체크아웃과 갱신된 트리의 의존성은 CLAUDE.md의 `환경 준비`로 맞춘다. workflow 틀에는 스택별 설치를 넣지 않는다. init이 프로젝트에 필요한 도구 설치 단계를 diff로 제안한다.
 
 ## 안전
 - 포크 PR은 돌지 않는다(job 조건). self-hosted runner는 PR 코드를 그 머신에서 돌리기 때문이다.

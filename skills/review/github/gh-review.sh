@@ -8,7 +8,7 @@
 # 순서
 #   1. 대상(base) 커밋을 임시 worktree로 꺼내 설정·계획을 거기서 읽는다(PR이 고친 검사·계획으로 돌지 않게).
 #   2. 행: head 브랜치가 설정 "브랜치" 꼴(예 ap-{행})이면 그 행, 아니면 PR 본문의 "Row: <행>" 줄. 없으면 행 없이(인수·영역 검사 없음).
-#   3. review-gates.sh로 게이트 → 판정 초안. 게이트를 돌리지 못했으면(exit 3) 검수자 없이 ERROR.
+#   3. review-gates.sh로 게이트 → 판정 초안. 게이트를 돌리지 못했으면(exit 3) 검수자 없이 ERROR. 전제 없음 표지는 검수자 없이 ESCALATE. --no-prep이면 준비·진단 모두 생략.
 #   4. 검수자: skills/review/reviewer.md 원문 + 검수 자료를 --reviewer-cmd(표준 입력으로 지시, 표준 출력으로 JSON
 #      {value, note, findings})에 준다. 기본은 같은 디렉터리의 claude-reviewer.sh(claude -p, 읽기 도구만).
 #   5. verdict.sh finalize --sink none. 검수자가 권한 값이 규칙에 막히면 게이트 실패 → FAIL, T1·판단 항목 → ESCALATE, 그 밖 → ERROR.
@@ -123,7 +123,9 @@ if [ -z "$row" ]; then jq --arg l "$label" '.row = $l' "$draft" > "$draft.t" && 
 # 4. 검수자
 value=""; note=""; rev=false; rev_why=""; hold=0; echo '[]' > "$tmp/findings.json"
 if [ "$grc" -eq 3 ]; then
-  value=ERROR; note="게이트를 돌리지 못했다: $(jq -r '.error' "$draft")"
+  value=ERROR; note=$(jq -r '.error' "$draft")
+elif jq -e '.prerequisite' "$draft" >/dev/null; then
+  value=ESCALATE; note=$(jq -r '.prerequisite' "$draft")
 else
   mbase=$(jq -r '.merge_base' "$draft")
   {
@@ -137,8 +139,8 @@ else
     jq '{gates_ok, error, t1, needs_judgment, merge: .gates.merge, check: .gates.check, accept: .gates.accept, prep: .gates.prep}' "$draft"
     for g in check accept; do
       o=$(jq -r --arg g "$g" '.gates[$g].out // empty' "$draft")
-      if [ -n "$o" ] && [ -f "$o/out" ] && [ "$(jq -r --arg g "$g" '.gates[$g].exit' "$draft")" != 0 ]; then
-        printf '\n### %s 출력(끝 60줄)\n' "$g"; tail -60 "$o/out"
+      if [ -n "$o" ] && [ -f "$o/output" ] && [ "$(jq -r --arg g "$g" '.gates[$g].exit' "$draft")" != 0 ]; then
+        printf '\n### %s 출력(끝 60줄)\n' "$g"; tail -60 "$o/output"
       fi
     done
     if [ -n "$row" ]; then
@@ -231,7 +233,7 @@ fi
   else printf '### alice 검수: **%s**\n\n' "$value"; fi
   [ -z "$mnote" ] || printf -- '- 병합: %s\n' "$mnote"
   jq -r '"- 끝 \(.head[0:12]) · 대상 \(.base[0:12]) · 병합 \(.gates.merge)\n- 검사 exit \(.gates.check.exit // "-") · 인수 \(.gates.accept.kind // "-") exit \(.gates.accept.exit // "-") · 게이트 \(if .gates_ok then "통과" else "실패" end)" + (if .error then "\n- 게이트 오류: \(.error)" else "" end) + (if (.needs_judgment | length) > 0 then "\n- 판단 항목: \(.needs_judgment | join("; "))" else "" end)' "$final"
-  jq -r 'if .note then "\n\(.note)" else "" end' "$final"
+  jq -r 'if .note and .note != .error then "\n\(.note)" else "" end' "$final"
   jq -r 'if (.findings | length) > 0 then "\n| id | 축 | 막음 | 지적 | 위치 |\n|---|---|---|---|---|\n" + ([.findings[] | "| \(.id) | \(.axis) | \(if .block then "예" else "" end) | \(.claim | gsub("\\|"; "\\\\|") | gsub("\n"; " ")) | \(.where // "" | gsub("\\|"; "\\\\|")) |"] | join("\n")) else "" end' "$final"
   printf '\n<sub>판정은 head %s 에 묶인다. 새 커밋을 push하면 다시 검수한다.</sub>\n' "${head:0:12}"
 } > "$tmp/comment.md"

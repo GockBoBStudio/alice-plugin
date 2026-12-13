@@ -30,7 +30,7 @@
 #      ②·③을 스스로 통과시킬 수 있다. 그래서 반영 검사를 돌리기 전에 멈춘다. 메인이 §1로 판정해 --t1-approved로 다시 부른다.
 #      설정이 없으면 건너뛴다고 출력한다.
 #   ② 대상 반영: 대상이 브랜치 끝의 조상이 아니면 행 worktree에서 git merge --no-ff --no-commit <대상> →
-#      설정 "검사"를 ap-run.sh "시간 한도"로 → 검사한 트리 그대로 반영 커밋. 병합 트리가 검수 판정의 preview_tree와 같으면(판정 뒤
+#      환경 준비 → 환경 진단(각각 있으면) → 설정 "검사"를 ap-run.sh "시간 한도"로 → 검사한 트리 그대로 반영 커밋. 병합 트리가 검수 판정의 preview_tree와 같으면(판정 뒤
 #      대상이 그대로: 검수가 그 트리에서 검사·인수를 통과했다) 검사를 다시 돌리지 않는다. 다르면(판정 뒤 대상이 움직였다) 검사 뒤
 #      행 인수가 명령이면(대상 계획 파일) 그 명령도 반영한 트리에서 다시 돌린다. 병합 트리가 이미 "도장 확인"을 통과하면
 #      (대상 쪽 변경이 도장이 보지 않는 경로뿐이면) 검사를 다시 돌리지 않는다. "검사" 뒤에도 도장 확인이 더 높은 검사를
@@ -75,8 +75,10 @@
 #         pre-merge-commit·병합 커밋 hook 거부): 병합을 되돌림(계획 파일 밖 변경은 남기고 보고), 대상 그대로,
 #         행은 병합 대기. 출력이 "④ 사용자 승인 필요"면 행을 보류-결정으로 두고 사용자에게 묻는다(승인 줄은 사용자가 쓴다).
 #         그 밖에 인수가 통과하지 않으면 행 worktree로 돌려 고친다. 설정·기록 명령 탓이면 고친 뒤 다시 부른다
+#      5  ERROR 반영 뒤 환경 준비·진단 실패(병합을 되돌림)
 #     10  의도 diff가 비어 있지 않다(행은 병합 대기 그대로). SKILL §1로 판정: 계획 행이 명시한 변경이면 --t1-approved,
 #         아니면 T1(보류-결정), 사용자가 승인하면 --t1-approved
+#     11  ESCALATE 반영 검사·인수에 전제 없음 표지(병합을 되돌림)
 #   128+n 신호로 멈춤(② 도중이면 병합을 되돌린 뒤)
 main() {
 set -u
@@ -354,16 +356,27 @@ if [ "$status" = "병합 대기" ] && ! mg merge-base --is-ancestor "$tip" "$tar
       probe=$(git -C "$wt_c" commit-tree "$(git -C "$wt_c" write-tree)" -p "$tip" -p "$target_sha" -m "merge-row 판정용") || return 1
       stamp_ok "$probe"
     }
-    # reflect_check <명령> <이름>: 행 worktree에서 ap-run으로 검사하고, 실패하거나 트리를 바꾸면 병합을 되돌리고 끝낸다.
+    . "$here/gate-lib.bash"
+    # reflect_check <명령> <이름> [환경 단계]: 행 worktree에서 ap-run으로 검사하고, 실패하거나 트리를 바꾸면 병합을 되돌리고 끝낸다.
     #   신호가 검사 도중에도 바로 닿도록 ap-run을 뒤에 띄우고 wait한다
     reflect_check() {
-      local out_dir rc
+      local out_dir rc marker
       out_dir="$(dirname "$state_dir")/runs/$row/$(date -u +%Y%m%dT%H%M%SZ)-merge-$2"
       say "② 반영한 트리를 검사한다: $1"
       (cd "$wt_c" && exec "$here/ap-run.sh" --root "$main_wt" --out "$out_dir" "시간 한도" -- bash -c "$1") &
       ar_pid=$!
       wait "$ar_pid"; rc=$?; ar_pid=""
-      if [ "$rc" -ne 0 ]; then
+      if [ -n "${3:-}" ]; then
+        if [ "$rc" -ne 0 ]; then
+          abort_reflect
+          gate_environment_error "$3" "$out_dir" >&2
+          exit 5
+        fi
+      elif [ -f "$out_dir/output" ] && marker=$(gate_marker "$out_dir/output") && [ -n "$marker" ]; then
+        abort_reflect
+        printf 'merge-row: ESCALATE\n%s\n' "$marker" >&2
+        exit 11
+      elif [ "$rc" -ne 0 ]; then
         abort_reflect
         echo "merge-row: ② 반영한 트리의 검사가 exit $rc: 병합을 되돌렸다(출력 $out_dir)" >&2
         exit 1
@@ -377,6 +390,13 @@ if [ "$status" = "병합 대기" ] && ! mg merge-base --is-ancestor "$tip" "$tar
     v_same=0
     if [ -n "$verdict_f" ] && [ "$(git -C "$wt_c" write-tree)" = "$(jq -r '.preview_tree // ""' "$verdict_f")" ] &&
        [ "$(jq -r '.gates.check.exit' "$verdict_f")" = 0 ]; then v_same=1; fi
+    # 같은 트리면 검사·인수 모두 생략한다. 그 밖에는 도장이 있어도 인수를 다시 돌릴 수 있다.
+    if [ "$v_same" -eq 0 ]; then
+      for phase in "환경 준비" "환경 진단"; do
+        env_cmd=$(cfg --optional "$phase") || { abort_reflect; exit 2; }
+        [ -z "$env_cmd" ] || reflect_check "$env_cmd" "$phase" "$phase"
+      done
+    fi
     if [ "$v_same" -eq 1 ]; then
       say "② 반영한 트리가 검수 미리보기 트리와 같다(판정 뒤 대상 그대로): 검수가 그 트리에서 검사·인수를 통과했다. 다시 돌리지 않는다"
     elif [ -n "$stamp_cmd" ] && probe_ok >/dev/null 2>&1; then

@@ -13,9 +13,10 @@
 | `base`, `target` | 검수할 때의 대상 브랜치 끝 커밋, 대상 브랜치 이름 |
 | `merge_base` | 대상과 끝의 병합 기준(changeset이 비교한 기준) |
 | `preview_tree` | 끝과 대상을 합친 병합 미리보기 트리. 병합할 때 반영 트리가 이와 같으면(대상이 그대로) 검사·인수를 다시 돌리지 않는다 |
-| `gates` | `merge`(clean·ff·conflict), `prep`·`check`·`accept`(각 `{cmd, exit, out}`, accept는 `kind` 포함), `changeset`(changeset.sh 출력) |
+| `gates` | `merge`(clean·ff·conflict), `prep`·`doctor`·`check`·`accept`(각 `{cmd, exit, out}`, accept는 `kind` 포함), `changeset`(changeset.sh 출력) |
 | `gates_ok` | 게이트가 모두 통과했나 |
-| `error` | 게이트를 돌리지 못한 사유(있으면 ERROR) |
+| `error` | 게이트를 돌리지 못한 사유. 환경 준비·진단 실패는 출력 끝을 포함한다. 있으면 ERROR로만 확정한다 |
+| `prerequisite` | 검사·인수 출력의 첫 `alice: 전제 없음: <이유>` 줄. 있으면 이 줄을 note로 ESCALATE만 허용한다 |
 | `needs_judgment`, `t1` | changeset의 판단 항목(T1 후보·의도 diff·영역 밖·겹침)과 그 가운데 T1이 있나 |
 | `findings` | 지적 목록: `{id, axis, block, claim, where?, evidence?}`. axis는 `spec`·`standards`·`gate`·`adversarial` |
 | `note` | 판단 근거·질문·사유 |

@@ -57,6 +57,17 @@ fixture rust Cargo.toml '[package]' Rust 'cargo test'
 grep -Fq -- '+- `검수 환경`: `github-pr`' "$scratch/review-env"
 ! (cd "$scratch/go" && "$here/init.sh" --review-env pr "${opts[@]}") >/dev/null 2>&1
 echo "ok review-env"
+(
+  cd "$scratch/go"
+  "$here/init.sh" --env-prep 'make setup' --env-doctor 'make doctor' "${opts[@]}" > "$scratch/env-preview"
+  test -z "$("$ap/ap-config.sh" --optional 환경 준비)"
+  "$here/init.sh" --apply --env-prep 'make setup' --env-doctor 'make doctor' "${opts[@]}" > "$scratch/env-applied"
+  cmp "$scratch/env-preview" "$scratch/env-applied"
+  test "$("$ap/ap-config.sh" 환경 준비)" = 'make setup'
+  test "$("$ap/ap-config.sh" 환경 진단)" = 'make doctor'
+  git add CLAUDE.md
+)
+echo "ok 환경 준비·진단 diff 적용"
 
 git -C "$scratch/go" -c user.name=5GockBoB -c user.email=noreply@local -c commit.gpgSign=false commit -qm setup
 mkdir -p "$scratch/cache/alice"
