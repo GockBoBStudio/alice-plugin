@@ -314,7 +314,7 @@ work_rules
 printf '\n## 작업 절차\n'
 cat "$executor_md"
 printf '\n## 원칙 (종류: %s)\n' "$kind"
-printf '원문(pstack, MIT)을 그대로 싣는다. 위 절과 어긋나면 위 절이 앞선다.\n'
+printf '위 절과 어긋나면 위 절이 앞선다.\n'
 while IFS= read -r f; do
   [ -n "$f" ] || continue
   printf '\n'

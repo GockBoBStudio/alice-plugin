@@ -1,14 +1,13 @@
 ---
-name: principle-fix-root-causes
-description: "Apply when debugging. Trace each symptom back to the first place the system went wrong and fix it there. A guard is a fix only when the state it handles is legitimate."
-disable-model-invocation: true
+name: fix-root-causes
+description: 버그를 고칠 때, 증상이 나타난 곳과 잘못이 시작된 곳이 다를 수 있을 때
 ---
 
-# Fix Root Causes
+# 근본 원인을 고치기
 
-Fix the fault, not the place where it surfaced. The root cause is the first place the system did something it should not do, or failed to handle a state it should handle.
-
-- Reproduce first. Ask "why" until the answer is a wrong decision in the code. When stuck, instrument and read the actual state.
-- Ask whether the state that triggered the symptom is legitimate. If it is, handle it where the code broke. If it should never exist, a check there hides the bug, so find what produced it. Guards, retries, swallowed errors, clamped values, and discarded state are the usual ways to hide a bug.
-- Fix the pattern, not the instance. Find every place with the same fault.
-- If the deciding fact took a deep dig, propose the cheap, always-on signal that would have shown it at first look.
+- 증상이 드러난 곳이 아니라 잘못이 처음 생긴 곳을 고친다. 근본 원인은 시스템이 하지 말아야 할 일을 처음 한 곳, 또는 다뤄야 할 상태를 처음 못 다룬 곳이다.
+- 먼저 재현한다. 가능하면 재현을 실패하는 시험으로 만들고(red), 그 시험이 고친 뒤 통과하는지로 끝을 정한다.
+- 답이 코드의 잘못된 판단 하나가 될 때까지 "왜"를 묻는다. 막히면 짐작하지 말고 로그를 넣거나 실제 상태를 읽는다.
+- 증상을 일으킨 상태가 정당한지 따진다. 정당하면 코드가 깨진 그 자리에서 다룬다. 있어서는 안 될 상태면 그 자리의 검사는 버그를 숨길 뿐이니, 그 상태를 만든 곳을 찾는다. 가드, 재시도, 삼킨 오류, 값 잘라내기, 상태 버리기가 흔한 숨김 방법이다.
+- 한 건이 아니라 같은 잘못이 있는 모든 곳을 찾아 고친다. 영역 밖이면 제출 보고에 위치를 적는다.
+- 원인을 찾는 데 깊이 파야 했다면, 다음에는 처음 보자마자 드러나게 해 줄 값싼 신호(오류 문구, 로그, 검사)를 제출 보고에 제안한다.

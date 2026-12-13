@@ -1,13 +1,11 @@
 ---
-name: principle-foundational-thinking
-description: "Apply before writing logic: choosing core types and data structures, sequencing scaffold-vs-feature work, asking what concurrent actors share. Get the data structures right so downstream code becomes obvious."
-disable-model-invocation: true
+name: foundational-thinking
+description: 로직을 쓰기 전에 핵심 타입·자료 구조·작업 순서를 정할 때
 ---
 
-# Foundational Thinking
+# 바탕부터 생각하기
 
-Get the data shape right before writing logic. Define core types early, trace every access pattern, and choose structures that match the dominant paths. DRY the structure, not every line.
-
-Before sharing state between actors, ask what happens if another actor modifies it concurrently. If the answer is not "nothing", isolate.
-
-Scaffold first. Whatever helps every later phase (CI, tests, shared types) goes first, after removing dead code. Keep commits small and single-purpose.
+- 로직보다 데이터 모양을 먼저 정한다. 핵심 타입을 일찍 정의하고, 그 데이터를 누가 어떻게 읽고 쓰는지 경로를 모두 따라가 본 뒤 가장 많이 쓰는 경로에 맞는 구조를 고른다.
+- 중복을 줄일 대상은 구조다. 비슷해 보이는 줄마다 공통 함수를 만들지 않는다.
+- 여러 주체(고루틴, 프로세스, runner와 서버)가 같은 상태를 나눠 쓰면, 다른 쪽이 동시에 바꿀 때 무슨 일이 생기는지 먼저 묻는다. 답이 "아무 일도 없다"가 아니면 상태를 떼어 놓는다.
+- 행 안에서도 뒤 단계를 돕는 바탕(공유 타입, 시험 도우미)을 먼저 놓고 기능을 그 위에 쌓는다. 바탕을 놓기 전에 죽은 코드를 먼저 치운다.

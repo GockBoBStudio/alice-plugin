@@ -1,15 +1,13 @@
 ---
-name: principle-make-operations-idempotent
-description: "Apply when designing commands, lifecycle steps, or processing loops that run amid crashes, restarts, and retries. Converge to the same end state regardless of partial prior runs."
-disable-model-invocation: true
+name: make-operations-idempotent
+description: 중단·재시작·재시도가 끼는 명령, 수명 주기 단계, 처리 반복을 설계할 때
 ---
 
-# Make Operations Idempotent
+# 작업을 멱등하게
 
-Design every state-changing operation to converge to the correct state however many times it runs and wherever the previous run stopped.
-
-Derive each step from the state that exists, not from what the previous run meant to do. Read the current state, compare it to the goal, and apply only the difference.
-
-Anything a run leaves behind (a lock, a temporary file, a half-written record, a claimed job) must be recognizable as stale by the next run, by evidence that holds wherever the previous run could have stopped. Write to a temporary path and rename it into place.
-
-The test: what happens if this runs twice? What if the previous run crashed at every possible point? If the answer depends on what was left behind, add a reconciliation step.
+- 상태를 바꾸는 작업은 몇 번 돌든, 앞선 실행이 어디서 멈췄든 같은 올바른 상태로 수렴하게 만든다.
+- 각 단계는 앞 실행이 하려던 일이 아니라 지금 있는 상태에서 끌어낸다: 현재 상태를 읽고, 목표와 비교하고, 차이만 적용한다.
+- 실행이 남기는 것(잠금, 임시 파일, 반쯤 쓴 기록, 점유한 작업)은 다음 실행이 낡은 것으로 알아볼 수 있어야 한다. 그 근거는 앞 실행이 어느 지점에서 멈췄어도 성립해야 한다.
+- 파일은 임시 경로에 쓰고 제자리로 이름을 바꿔 옮긴다.
+- 같은 명령·이벤트를 두 번 받아도 결과는 한 건이어야 한다.
+- 시험으로 확인한다: 두 번 돌리면? 앞 실행이 가능한 모든 지점에서 죽었다면? 답이 남은 흔적에 달려 있으면 맞추기 단계를 더한다.

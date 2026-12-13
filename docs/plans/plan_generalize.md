@@ -15,7 +15,7 @@
 - [ ] 5 `skills/consult`(tri-advisor 이전·일반화)와 `scripts/ask.sh`(자문 틀로 한 번 묻기)
 - [ ] 6 검수: 적대적 갈래를 ask.sh + `review/adversarial.md`로 일반화, `review/comment-audit.md`(주석 점검 지시), adversarial-fix-loop 언급 삭제
 - [ ] 7 문서: autopilot SKILL(T2 규칙·모델 예시), executors.md, SETUP.md, README
-- [ ] 8 원칙 문서 13개를 alice 맥락의 한국어로 새로 쓰기, principles README·라이선스 파일·brief.sh 출처 문구 정리(외부 이름 없음)
+- [x] 8 원칙 문서 13개를 alice 맥락의 한국어로 새로 쓰기, principles README·라이선스 파일·brief.sh 출처 문구 정리(외부 이름 없음)
 - [ ] 9 selftest 갱신과 전체 통과
 - [ ] 10 이 기계 `~/.config/alice/models.tsv`를 지금 구성대로 작성, 맥미니 안내
 - [ ] 11 init: 기계에 models.tsv가 없으면 설치된 CLI를 감지해 줄을 제안하고 확인받아 쓴다(있으면 보여 주고 넘어간다)

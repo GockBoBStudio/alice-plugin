@@ -25,8 +25,7 @@ Codex·OpenCode 같은 실행자는 스킬을 부를 수 없으므로, 실행자
 ## 원칙 묶음
 
 [principles.tsv](principles.tsv)가 행의 `종류:`(기능·버그·리팩터·운영, 없으면 기본)마다 어느 원칙을 실을지 정한다.
-"공통"(laziness-protocol, sequence-verifiable-units, prove-it-works)은 늘 싣는다. 원문은 [principles/](principles/README.md)
-(pstack 사본, MIT)이고 고치지 않는다.
+"공통"(laziness-protocol, sequence-verifiable-units, prove-it-works)은 늘 싣는다. 본문은 [principles/](principles/README.md)에 있다.
 
 ## 자기 리뷰와 검수의 경계
 
