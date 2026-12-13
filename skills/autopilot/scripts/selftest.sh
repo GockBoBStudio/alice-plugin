@@ -7,9 +7,9 @@ set -u
 unset GITHUB_EVENT_PATH GITHUB_EVENT_NAME
 # 모래상자 시험은 메인·실행자 환경을 스스로 만든다(xgit·ygit·dispatch.sh). 실행자 안에서 돌 때 물려받은 실행자 환경
 # (dispatch.sh가 넣는 것)이 "메인" 쪽 시험에 섞이지 않게 지우고 시작한다.
-unset GIT_CONFIG_PARAMETERS AUTOPILOT_GIT_COMMON_DIR AUTOPILOT_EXECUTOR AUTOPILOT_ROW XDG_CONFIG_HOME CLAUDE_PROJECT_DIR
+unset GIT_CONFIG_PARAMETERS AUTOPILOT_GIT_COMMON_DIR AUTOPILOT_EXECUTOR AUTOPILOT_ROW XDG_CONFIG_HOME CLAUDE_PROJECT_DIR CODEX_HOME
 here=$(cd "$(dirname "$0")" && pwd)
-NAMES=(report environment row-commit ap-config changeset rowstate status start brief brief-cautions brief-sources brief-check skill-text ap-run executor-hooks dispatch claude-hook review verdict verdict-sink gh-review gh-review-pr plan-row pr-row merge merge-record merge-shrink row-check abort script-form script-live)
+NAMES=(report environment row-commit ap-config changeset rowstate status start brief brief-cautions brief-sources brief-check skill-text ap-run executor-hooks exec-tests dispatch claude-hook review verdict verdict-sink gh-review gh-review-pr plan-row pr-row merge merge-record merge-shrink row-check abort script-form script-live)
 fails=0
 sandbox=""
 cleanup() { [ -n "$sandbox" ] && rm -rf "$sandbox"; }
@@ -1093,6 +1093,96 @@ dpr() {
 lastlog() { ls -t "$sandbox/fakelog/$1".* 2>/dev/null | grep -v '\.prompt$' | head -1; }
 dpreset() { git -C "$sandbox/dp" reset -q --hard; git -C "$sandbox/dp" clean -fdq; }
 
+# exec-tests.sh: 설정 "실행자 시험"·"기준선 시험" 나누기(agy·codex 공통)와 codex 허용 규칙 파일. 명령은 가짜(어느 언어에도 묶이지 않는다)
+t_exec-tests() {
+  local et="$here/exec-tests.sh" b="$sandbox/et" tb fb nb f f2 real_codex c
+  real_codex=$(command -v codex 2>/dev/null || true)
+  rm -rf "$b"; mkdir -p "$b/tb" "$b/fb" "$b/x/app" "$b/y/app" "$b/home"
+  tb="$b/tb"; fb="$b/fb"
+  ln -s "$(command -v git)" "$tb/git"
+  printf '#!/bin/sh\nexit 0\n' > "$fb/codex"; chmod +x "$fb/codex"
+  nb="$tb:/usr/bin:/bin"            # codex 없음
+  et_md() { # <디렉터리> <실행자 시험> <기준선 시험>: 빈 값은 그 줄을 쓰지 않는다
+    { printf '# 가짜 프로젝트\n\n## autopilot\n- `검사`: `fake-check all`\n'
+      [ -z "$2" ] || printf -- '- `실행자 시험`: `%s`\n' "$2"
+      [ -z "$3" ] || printf -- '- `기준선 시험`: `%s`\n' "$3"; } > "$1/CLAUDE.md"
+  }
+  ets() { local r="$1"; shift; env -u CODEX_HOME PATH="$fb:$nb" HOME="$b/home" "$et" --root "$r" "$@"; }
+  etc() { local r="$1" h="$2"; shift 2; env PATH="$fb:$nb" HOME="$b/home" CODEX_HOME="$h" "$et" --root "$r" "$@"; }
+  for f in x y; do git init -q "$b/$f/app" && git -C "$b/$f/app" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init; done
+  et_md "$b/x/app" "fake-unit run ;  ./tools/quick.sh --fast ; " "fake-unit run ./ratchet -only '^A\$|^B\$'; cd sub && fake-unit; fake-e2e > out.log; fake-lint | tee l; fake-int \$(pwd); other-tool lint"
+  # list: ;로 나누고 앞뒤 공백·빈 명령을 지운다
+  expect "list: 여러 명령을 한 줄에 하나씩" 0 "fake-unit run
+./tools/quick.sh --fast" ets "$b/x/app" list "실행자 시험"
+  et_md "$b/y/app" "" ""
+  expect "list: 없는 키는 빈 출력" 0 "" ets "$b/y/app" list "실행자 시험"
+  # codex 규칙
+  rm -rf "$b/ch1"
+  expect "codex 규칙: 쓴다(CODEX_HOME 존중)" 0 "$b/ch1/rules/alice-app-" etc "$b/x/app" "$b/ch1" codex-rules
+  f=$(ls "$b/ch1/rules/"alice-app-*.rules 2>/dev/null | head -1)
+  expect "codex 규칙: 파일 이름은 alice-<저장소>-<해시 8자>.rules" 0 "" sh -c 'basename "$1" | grep -qE "^alice-app-[0-9a-f]{8}\.rules$"' _ "$f"
+  expect "codex 규칙: 머리 주석에 출처 경로" 0 "출처 프로젝트: $(cd "$b/x/app" && pwd -P)" cat "$f"
+  expect "codex 규칙: 손으로 고치지 않는다" 0 "손으로 고치지 않는다" cat "$f"
+  expect "codex 규칙: 앞말 토큰" 0 'prefix_rule(pattern=["fake-unit", "run"], decision="allow", justification="alice 실행자 시험: app")' cat "$f"
+  expect "codex 규칙: 여러 명령 분리(둘째 명령)" 0 'pattern=["./tools/quick.sh", "--fast"]' cat "$f"
+  expect "codex 규칙: 작은따옴표 안 메타문자는 토큰 하나" 0 'pattern=["fake-unit", "run", "./ratchet", "-only", "^A$|^B$"]' cat "$f"
+  expect "codex 규칙: 메타문자 없는 기준선 명령" 0 'pattern=["other-tool", "lint"]' cat "$f"
+  for c in cd fake-e2e fake-lint fake-int; do
+    expect "codex 규칙: 메타문자가 남는 명령은 넣지 않는다($c)" 1 "" grep -qF "\"$c\"" "$f"
+  done
+  expect "codex 규칙: 메타문자 명령은 경고" 0 "셸 메타문자가 있어 규칙으로 만들지 않는다(설정 값을 명령 하나로 나눈다): cd sub && fake-unit" etc "$b/x/app" "$b/ch1" codex-rules
+  expect "codex 규칙: 전체 검사는 넣지 않는다" 1 "" grep -qF 'fake-check' "$f"
+  expect "codex 규칙: 임시 파일이 남지 않는다" 0 "1" sh -c 'ls -A "$1" | wc -l | tr -d " "' _ "$b/ch1/rules"
+  # 덮어쓰기: 설정을 바꾸면 옛 규칙은 사라진다
+  et_md "$b/x/app" "fake-new go" ""
+  etc "$b/x/app" "$b/ch1" codex-rules >/dev/null 2>&1
+  expect "덮어쓰기: 새 규칙" 0 'pattern=["fake-new", "go"]' cat "$f"
+  expect "덮어쓰기: 옛 규칙은 없다" 1 "" grep -qF 'fake-unit' "$f"
+  # 두 프로젝트(같은 저장소 이름, 다른 경로)는 파일이 따로다
+  et_md "$b/y/app" "" "fake-other check"
+  etc "$b/y/app" "$b/ch1" codex-rules >/dev/null 2>&1
+  expect "두 프로젝트 파일 공존" 0 "2" sh -c 'ls "$1"/alice-app-*.rules | wc -l | tr -d " "' _ "$b/ch1/rules"
+  expect "다른 프로젝트 파일은 그대로" 0 'pattern=["fake-new", "go"]' cat "$f"
+  # 행 worktree에서 불러도 본 저장소 기준 같은 파일
+  git -C "$b/x/app" worktree add -q --detach "$b/x/wt" HEAD
+  expect "worktree에서 불러도 본 저장소의 파일" 0 "$f" etc "$b/x/wt" "$b/ch1" codex-rules
+  expect "worktree에서 불러도 파일은 둘" 0 "2" sh -c 'ls "$1"/alice-app-*.rules | wc -l | tr -d " "' _ "$b/ch1/rules"
+  # --dry-run은 쓰지 않는다
+  et_md "$b/x/app" "fake-dry x" ""
+  expect "--dry-run: 내용을 보인다" 0 'pattern=["fake-dry", "x"]' etc "$b/x/app" "$b/ch1" codex-rules --dry-run
+  expect "--dry-run: 파일은 그대로" 1 "" grep -qF 'fake-dry' "$f"
+  # 시험 명령이 없으면 그 프로젝트 파일만 지운다
+  et_md "$b/x/app" "" ""
+  expect "빈 설정이면 파일을 지운다" 0 "지웠다" etc "$b/x/app" "$b/ch1" codex-rules
+  [ ! -e "$f" ] && echo "ok   빈 설정 뒤 파일 없음" || { echo "FAIL 빈 설정인데 $f 가 남음"; fails=$((fails+1)); }
+  expect "다른 프로젝트 파일은 남는다" 0 "1" sh -c 'ls "$1"/alice-app-*.rules | wc -l | tr -d " "' _ "$b/ch1/rules"
+  # CODEX_HOME이 없으면 ~/.codex
+  et_md "$b/x/app" "fake-unit run" ""
+  expect "CODEX_HOME 없으면 ~/.codex/rules" 0 "$b/home/.codex/rules/alice-app-" ets "$b/x/app" codex-rules
+  # codex가 없으면 건너뛴다(파일을 만들지 않는다)
+  if PATH="$nb" command -v codex >/dev/null 2>&1; then
+    echo "skip codex 없음 시험: $nb 에 codex가 있다"
+  else
+    expect "codex 없으면 건너뜀 한 줄" 0 "건너뜀(codex가 PATH에 없다)" env PATH="$nb" HOME="$b/home" CODEX_HOME="$b/ch2" "$et" --root "$b/x/app" codex-rules
+    [ ! -e "$b/ch2" ] && echo "ok   codex 없으면 아무것도 만들지 않는다" || { echo "FAIL codex 없는데 $b/ch2 가 생김"; fails=$((fails+1)); }
+  fi
+  # 설정 오류(따옴표)는 exit 2
+  et_md "$b/x/app" 'fake-unit "q"' ""
+  expect "따옴표 든 설정은 거부" 2 "JSON 문자열" etc "$b/x/app" "$b/ch1" codex-rules
+  # 진짜 codex가 있으면 execpolicy로 allow를 확인한다
+  if [ -n "$real_codex" ] && "$real_codex" execpolicy check --help >/dev/null 2>&1; then
+    et_md "$b/x/app" "fake-unit run" "fake-unit run ./ratchet -only '^A\$|^B\$'; cd sub && fake-unit"
+    etc "$b/x/app" "$b/ch3" codex-rules >/dev/null 2>&1
+    f2=$(ls "$b/ch3/rules/"alice-app-*.rules | head -1)
+    expect "execpolicy: 앞말 뒤 인자도 allow" 0 '"decision":"allow"' "$real_codex" execpolicy check --rules "$f2" fake-unit run ./pkg -v
+    expect "execpolicy: 따옴표 토큰 명령 allow" 0 '"decision":"allow"' "$real_codex" execpolicy check --rules "$f2" fake-unit run ./ratchet -only '^A$|^B$'
+    expect "execpolicy: 다른 명령은 맞지 않는다" 0 '"matchedRules":[]' "$real_codex" execpolicy check --rules "$f2" fake-unit
+  else
+    echo "skip execpolicy 확인: codex가 PATH에 없다"
+  fi
+  git -C "$b/x/app" worktree remove --force "$b/x/wt"
+}
+
 t_dispatch() {
   local d="$sandbox/dp" st="$sandbox/dpst" out="$sandbox/dry.txt" fx="$sandbox/fix.md" base l bg
   dp_box || { echo "FAIL 모래상자 저장소를 못 만듦"; fails=$((fails+1)); return; }
@@ -1173,6 +1263,7 @@ t_dispatch() {
   expect "allow 설정에 실행자 시험 명령" 0 'command(git diff*)","command(go test *)","command(dart format *)"' cat "$l"
   expect "allow 설정에 기준선 시험 명령(완전한 명령 뒤에 *)" 0 "\"command(dart format *)\",\"command(go test ./x -count=1 -run '^TestR$|^TestS$'*)\",\"command(go -C server test ./y -count=1*)\"]" cat "$l"
   expect "allow 설정에 전체 검사는 없다" 1 "" grep -qF 'make verify' "$l"
+  expect "agy --settings는 올바른 JSON(읽기 허용·deny)" 0 "true" sh -c 'sed -n "/^arg=--settings$/{n;s/^arg=//;p;q;}" "$1" | jq -e "(.permissions.allow | index(\"command(ls*)\") != null) and (.permissions.deny | index(\"command(git commit*)\") != null)"' _ "$l"
   expect "push --no-verify(원격 이름)는 막힌다" 0 "push-no-verify rc=1" cat "$l"
   expect "push --no-verify(경로)도 막힌다" 0 "push-path rc=1" cat "$l"
   expect "막힌 까닭이 보인다" 0 "autopilot-executor-no-push" cat "$l"
@@ -1213,6 +1304,10 @@ t_dispatch() {
   expect "codex 결과 파일" 0 "가짜 codex 마지막 메시지" dp R5 --resume 0199-fake-codex --quota-json "$(quota codex)"
   expect "codex 환경에서도 커밋 거부" 0 "실행자는 커밋·푸시하지 않는다" cat "$(lastlog codex)"
   expect "codex 재개 명령" 0 "arg=resume" cat "$(lastlog codex)"
+  expect "codex 발송 전 시험 허용 규칙 파일(모래상자 HOME)" 0 'decision="allow"' sh -c 'cat "$1"/.codex/rules/alice-dp-*.rules' _ "$sandbox/home"
+  expect "codex 미리보기는 규칙 파일 내용만 보인다" 0 "codex 규칙(미리보기, 쓰지 않음)" dp --dry-run R5 --quota-json "$(quota codex)"
+  dp --dry-run R5 --quota-json "$(quota agy)" > "$sandbox/agy-dry.txt" 2>&1
+  expect "agy 미리보기에는 codex 규칙이 없다" 1 "" grep -qF "codex 규칙" "$sandbox/agy-dry.txt"
   # 실패와 시간 한도
   dpreset
   FAKE_EXIT=7 expect "실행자 실패는 exit 1" 1 "exit 7" dp R5 --skip codex --skip grok --quota-json "$(quota agy)"

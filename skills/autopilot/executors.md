@@ -10,3 +10,5 @@
 - 검수가 dispatch.sh 밖에서 실행자를 부르는 동안(검수의 Codex 적대적 갈래) 다른 행을 띄우면 그 실행자를 `--skip`으로 뺀다.
 - Claude 실행자(exit 20)에게는 Agent의 `isolation: "worktree"`를 쓰지 않는다(다른 worktree를 새로 만든다). 작업 디렉터리는 dispatch.sh가 프롬프트에 싣는다.
 - 새 실행자 CLI는 dispatch.sh가 넣는 환경(커밋 차단)을 자기 셸에 넘기는지 실측한다(가짜 실행 파일 시험으로는 알 수 없다).
+- 시험 명령 권한은 프로젝트 설정 `실행자 시험`·`기준선 시험` 하나에서 나온다(`scripts/exec-tests.sh`): agy는 `{allow_tests}` 허용 목록, codex는 띄우기 직전에 다시 쓰는 `${CODEX_HOME:-~/.codex}/rules/alice-<저장소>-<해시>.rules`(그 명령만 샌드박스 밖이라 포트·브라우저 시험이 된다). 셸 메타문자가 남는 명령은 codex 규칙에서 빠지고 경고가 난다. 실행자가 포트 EPERM·브라우저 실행 실패로 막히면 그 시험 명령을 설정에 넣을지 사용자에게 묻는다.
+- agy는 `--sandbox`를 쓰지 않는다: 샌드박스 밖 요청이 허용 목록 밖 명령까지 승인되어 쓰기 범위를 가둘 수 없다(executors.tsv 주석의 실측). 기본 허용은 언어와 무관한 읽기·탐색 명령, deny는 커밋·푸시·되돌리기·`rm -rf`·`sudo`다. `~/.config/alice/executors.tsv`에 agy 줄을 둔 사용자는 그 줄이 기본 줄을 통째로 덮는다.
