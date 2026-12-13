@@ -7,11 +7,12 @@
 # claude-hook 등록: 프로젝트 .claude/settings.json·settings.local.json, ~/.claude/settings.json·켜진 플러그인 hooks/hooks.json의 hooks.PreToolUse 가운데
 #   명령이 claude-hook.sh인 항목의 matcher가 Bash·Agent·SendMessage를 모두 받아야 하고(정규식 전체 일치, 빈 값·*는 모두), 이 세션에서
 #   hook이 돌았어야 한다: claude-hook.sh가 남긴 ${XDG_CACHE_HOME:-~/.cache}/alice/hook-seen이 60초 안(Bash로 부른 ap-start 직전에 돈다).#   exit 3  절전 방지를 걸 Claude 세션을 못 찾음(--session-pid <pid> 또는 --no-sleep-guard)
-#   exit 2  설정·쓰는 법 오류
+#   exit 2  설정·쓰는 법 오류(모델 표 포함)
 # 절전 방지(B3): caffeinate -ims -w <Claude 세션 pid>. 세션이 끝나면 같이 끝나고 만료가 없다. 시간(-t)·-d는 쓰지 않는다.
 #   설정 "절전 방지"의 명령이 있으면 그 명령에 -w <세션 pid>를 덧붙여 건다(-t·-d·-w가 든 설정은 무시하고 기본 명령).
 #   같은 세션에 이미 걸려 있으면 다시 걸지 않는다.
-# 잔량: python3 -I scripts/agent-quota.py 의 JSON을 executor 4행 표로. --quota-json은 그 JSON 대신 읽을 파일(시험용).
+# 모델 표: models.sh table로 보이고 models.sh check가 실패하면(형식, 켠 도구의 명령이 PATH에 없음 등) exit 2.
+# 잔량: python3 -I scripts/agent-quota.py 의 JSON을 모델 표의 실행자(상·중) 행 표로. --quota-json은 그 JSON 대신 읽을 파일(시험용).
 main() {
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
@@ -49,19 +50,24 @@ else
   exit 2
 fi
 
+echo "== 모델 표"
+"$here/models.sh" table
+"$here/models.sh" check || { echo "모델 표·실행자 표를 고친다(위 줄). 도구를 빼려면 모델 표에서 그 줄을 지운다" >&2; exit 2; }
+
 echo "== 실행자 잔량"
 if [ -n "$quota_json" ]; then q=$(cat "$quota_json" 2>&1); qrc=$?; else q=$(python3 -I "$here/agent-quota.py" 2>&1); qrc=$?; fi
 {
   printf '실행자\t판정\t사용\t사유\n'
-  for name in agy grok codex claude; do
+  for name in $("$here/models.sh" list --role 상); do
     printf '%s' "$q" | jq -r --arg n "$name" '
       def pct: if . == null then "?" else tostring + "%" end;
       (.[$n] // null) as $e
       | if $e == null or ($e | type) != "object" or ($e.eligible == null) then
           [$n, "조회 실패", "-", ($e.error // $e.reason // "응답에 없음")]
         else
-          [$n, (if $e.eligible then "가능" else "불가" end),
-           (if $n == "grok" then "주기 " + ($e.cycle_used_pct | pct) + "/허용 " + ($e.cycle_allowed_used_pct | pct)
+          [$n, (if $e.eligible then (if $e.unmetered then "가능(조회 없음)" else "가능" end) else "불가" end),
+           (if $e.unmetered then "-"
+            elif $n == "grok" then "주기 " + ($e.cycle_used_pct | pct) + "/허용 " + ($e.cycle_allowed_used_pct | pct)
             elif $n == "claude" or $n == "codex" then "5h " + ($e.five_hour_used_pct | pct) + " 주간 " + ($e.weekly_used_pct | pct) + "/허용 " + ($e.weekly_allowed_used_pct | pct)
             else "5h 잔량 " + ($e.five_hour_remaining_pct | pct) + " 주간 " + ($e.weekly_used_pct | pct) + "/허용 " + ($e.weekly_allowed_used_pct | pct) end),
            ($e.reason // "-")]

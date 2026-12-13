@@ -837,15 +837,31 @@ t_start() {
   cs_repo || { echo "FAIL 모래상자 저장소를 못 만듦"; fails=$((fails+1)); return; }
   rm -rf "$sd"
   seen_now
+  # 모델 표는 모래상자(XDG_CONFIG_HOME)에, 켠 도구의 명령은 가짜(true)로 PATH 앞에 둔다
+  export XDG_CONFIG_HOME="$sandbox/xdg-start"; mkdir -p "$XDG_CONFIG_HOME/alice" "$sandbox/startbin"
+  models_fixture > "$XDG_CONFIG_HOME/alice/models.tsv"
+  for i in agy cursor-agent codex; do ln -sf "$(command -v true)" "$sandbox/startbin/$i"; done
+  local oldpath="$PATH"; PATH="$sandbox/startbin:$PATH"
   cat > "$q" <<'JSON'
 {"codex":{"eligible":false,"reason":"주간 사용 89% > 허용 85.7%","five_hour_used_pct":0,"weekly_used_pct":89,"weekly_allowed_used_pct":85.7},
  "agy":{"eligible":true,"reason":"통과","five_hour_remaining_pct":98,"weekly_used_pct":10,"weekly_allowed_used_pct":42.9},
  "claude":{"eligible":true,"reason":"통과","five_hour_used_pct":5,"weekly_used_pct":47,"weekly_allowed_used_pct":57.1}}
 JSON
   out=$("$as" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd" 2>&1)
-  [ "$(printf '%s\n' "$out" | grep -cE '^(agy|grok|codex|claude) ')" = 4 ] && echo "ok   잔량 표는 실행자 4행" || { echo "FAIL 잔량 표 행 수: $out"; fails=$((fails+1)); }
+  [ "$(printf '%s\n' "$out" | awk '/^== 실행자 잔량/ { on = 1; next } /^==/ { on = 0 } on' | grep -cE '^(agy|grok|codex|claude) ')" = 4 ] && echo "ok   잔량 표는 실행자 4행" || { echo "FAIL 잔량 표 행 수: $out"; fails=$((fails+1)); }
   case "$out" in *"grok"*"조회 실패"*) echo "ok   응답에 없는 실행자는 조회 실패 행" ;; *) echo "FAIL grok 조회 실패 행 없음: $out"; fails=$((fails+1)) ;; esac
   expect "잔량 판정 불가" 0 "불가" "$as" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd"
+  expect "모델 표를 보인다" 0 "gpt-6.3-astra@medium" "$as" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd"
+  # 켠 도구의 명령이 없으면 기다리지 않고 exit 2
+  rm -f "$sandbox/startbin/agy"
+  PATH="$sandbox/startbin:/usr/bin:/bin:$(dirname "$(command -v jq)")" expect "켠 도구의 명령이 없으면 exit 2" 2 "명령 agy 이 PATH에 없다" "$as" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd"
+  ln -sf "$(command -v true)" "$sandbox/startbin/agy"
+  # 모델 표가 없으면 claude만
+  mv "$XDG_CONFIG_HOME/alice/models.tsv" "$XDG_CONFIG_HOME/alice/models.off"
+  out=$("$as" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd" 2>&1)
+  [ "$(printf '%s\n' "$out" | awk '/^== 실행자 잔량/ { on = 1; next } /^==/ { on = 0 } on' | grep -cE '^(agy|grok|codex|claude) ')" = 1 ] && case "$out" in *"models.default.tsv"*) true ;; *) false ;; esac \
+    && echo "ok   모델 표가 없으면 기본 표(claude만)" || { echo "FAIL 기본 표: $out"; fails=$((fails+1)); }
+  mv "$XDG_CONFIG_HOME/alice/models.off" "$XDG_CONFIG_HOME/alice/models.tsv"
 
   # 도장 hook
   mkdir -p "$d/scripts/git-hooks"
@@ -860,7 +876,7 @@ JSON
   seen_now
   expect "claude-hook 등록됨 → exit 0" 0 "등록됨(Bash·Agent·SendMessage)" env HOME="$sandbox/nohome" "$as" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd"
   local pc="$sandbox/plug" pas="$sandbox/plug/skills/autopilot/scripts/ap-start.sh"
-  rm -rf "$pc"; mkdir -p "$pc/skills/autopilot" && cp -R "$here" "$pc/skills/autopilot/scripts"
+  rm -rf "$pc"; mkdir -p "$pc/skills/autopilot" && cp -R "$here" "$pc/skills/autopilot/scripts" && cp "$here/../executors.tsv" "$here/../models.default.tsv" "$pc/skills/autopilot/"
   sed -i.bak -e 's/Bash|Agent|SendMessage/Bash/' "$d/.claude/settings.json" && rm -f "$d/.claude/settings.json.bak"
   expect "matcher가 Bash뿐(플러그인 밖) → exit 10과 고칠 줄" 10 "받지 않는 도구: Agent SendMessage" env HOME="$sandbox/nohome" "$pas" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd"
   rm -f "$d/.claude/settings.json"
@@ -915,6 +931,7 @@ JSON
   sleep 60 & sleeper=$!
   expect "설정의 절전 방지 명령을 따른다" 0 "걸었다: caffeinate -ims -w $sleeper" "$as" --root "$d" --quota-json "$q" --session-pid "$sleeper" --state-dir "$sd"
   kill "$sleeper" 2>/dev/null; wait "$sleeper" 2>/dev/null
+  PATH="$oldpath"; unset XDG_CONFIG_HOME
 }
 
 t_ap-run() {
@@ -1072,6 +1089,15 @@ exit "${FAKE_EXIT:-0}"
 SH
   chmod +x "$fb/fake-executor"
   for n in agy cursor-agent codex; do ln -s fake-executor "$fb/$n"; done
+  mkdir -p "$sandbox/home/.config/alice" && models_fixture > "$sandbox/home/.config/alice/models.tsv"
+}
+# models_fixture: 시험용 모델 표(도구 넷, 지금까지의 우선순위). 실행자 시험은 이 표를 전제로 한다
+models_fixture() {
+  printf '도구\t상\t중\t자문\n'
+  printf 'codex\tgpt-6.3-astra@medium\tgpt-6.2-sol@medium\tgpt-6.3-astra@low\n'
+  printf 'grok\tgrok-4.7-xhigh\tgrok-4.7-high\t-\n'
+  printf 'claude\topus@medium\tsonnet@medium\topus@high\n'
+  printf 'agy\tGemini 4 Neon (Medium)\tGemini 4 Carbon (Medium)\tGemini 4 Neon (Low)\n'
 }
 # quota <eligible 실행자...>: 그 실행자만 eligible인 잔량 JSON 파일 경로를 낸다
 quota() {
@@ -1331,11 +1357,16 @@ t_dispatch() {
   expect "한도 뒤 pid는 지운다" 1 "" "$here/rowstate.sh" --state-dir "$st" get R5 pid
   # 점유와 중복
   dpreset
-  ( FAKE_SLEEP=3 dp R5 --skip codex --quota-json "$(quota grok)" >/dev/null 2>&1 ) & bg=$!
+  # 가짜 실행자는 시간 한도(4초) 안에서만 돈다: 점유가 필요한 시험을 pid가 잡힌 직후에 몰아 둔다
+  ( FAKE_SLEEP=3.5 dp R5 --skip codex --quota-json "$(quota grok)" >/dev/null 2>&1 ) & bg=$!
   for l in 1 2 3 4 5 6 7 8 9 10; do "$here/rowstate.sh" --state-dir "$st" get R5 pid >/dev/null 2>&1 && break; sleep 0.2; done
-  expect "같은 행을 두 번 띄우지 않는다" 2 "이미 실행 중" dp R5 --fix "$fx" --quota-json "$(quota grok)"
-  expect "다른 행은 점유된 실행자를 건너뛴다" 0 "grok: 행 R5 이 점유" dp --dry-run R6 --grade 중 --quota-json "$(quota grok claude)"
   expect "통과한 실행자가 모두 점유면 exit 31" 31 "점유" dp R6 --grade 중 --quota-json "$(quota grok)"
+  expect "같은 행을 두 번 띄우지 않는다" 2 "이미 실행 중" dp R5 --fix "$fx" --quota-json "$(quota grok)"
+  wait "$bg"
+  dpreset
+  ( FAKE_SLEEP=3.5 dp R5 --skip codex --quota-json "$(quota grok)" >/dev/null 2>&1 ) & bg=$!
+  for l in 1 2 3 4 5 6 7 8 9 10; do "$here/rowstate.sh" --state-dir "$st" get R5 pid >/dev/null 2>&1 && break; sleep 0.2; done
+  expect "다른 행은 점유된 실행자를 건너뛴다" 0 "grok: 행 R5 이 점유" dp --dry-run R6 --grade 중 --quota-json "$(quota grok claude)"
   wait "$bg"
   expect "끝난 진행 행(검사·검수·FAIL 수정 대기)은 실행자를 놓는다" 0 "실행자: grok" dp --dry-run R6 --grade 중 --quota-json "$(quota grok claude)"
   expect "통과한 실행자가 없으면 exit 30과 recheck_at" 30 "claude.recheck_at 1796725200" dp R6 --grade 중 --quota-json "$(quota)"
@@ -1384,7 +1415,7 @@ t_dispatch() {
   # Claude 차례: 메인이 Agent로
   "$here/rowstate.sh" --state-dir "$st" set R5 status=완료
   git -C "$d" checkout -q -b srd-R6 "$base"; dpreset
-  expect "Claude가 고르면 exit 20과 프롬프트 경로·모델" 20 "Agent 도구(model: sonnet)" dp R6 --grade 중 --quota-json "$(quota claude)"
+  expect "Claude가 고르면 exit 20과 프롬프트 경로·모델" 20 "Agent 도구(model: sonnet, effort: medium)" dp R6 --grade 중 --quota-json "$(quota claude)"
   expect "Claude 발송도 상태를 쓴다" 0 "claude" "$here/rowstate.sh" --state-dir "$st" get R6 executor
   expect "Claude 프롬프트 파일" 0 "" sh -c 'ls "$1"/*-claude/prompt.md' _ "$sandbox/runs/R6"
   expect "Claude 새 위임 프롬프트에 행 worktree 절대 경로" 0 "행 worktree: $(cd "$d" && pwd -P)" cat "$(ls -d "$sandbox/runs/R6"/*-claude | tail -1)/prompt.md"
@@ -1416,20 +1447,49 @@ t_dispatch() {
   expect "tsv의 빈 칸은 줄 번호와 함께 거부" 2 "3번째 칸이 비었다" env PATH="$sandbox/fakebin:$sandbox/toolbin:/usr/bin:/bin" HOME="$sandbox/home" \
     "$sandbox/skillcopy/scripts/dispatch.sh" --root "$d" --state-dir "$st" --dry-run R5 --quota-json "$(quota grok)"
   mkdir -p "$sandbox/home/.config/alice"
-  awk -F'\t' -v OFS='\t' '$1 == "grok" { $2 = "grok-user-override"; $3 = "grok-user-override"; print }' "$here/../executors.tsv" > "$sandbox/home/.config/alice/executors.tsv"
-  expect "~/.config/alice/executors.tsv의 줄이 같은 이름 기본 줄을 덮어쓴다" 0 "grok-user-override" dp R5 --dry-run --quota-json "$(quota grok)"
-  expect "덮어쓰지 않은 실행자는 기본 표 그대로" 0 "$(awk -F'\t' '$1 == "agy" { print $2 }' "$here/../executors.tsv")" dp R5 --dry-run --quota-json "$(quota agy)"
-  printf 'newx\ta\tb\techo {prompt}\techo {session}\tjson:.s\tjson:.\n' >> "$sandbox/home/.config/alice/executors.tsv"
+  local mt="$sandbox/home/.config/alice/models.tsv"
+  # 모델은 모델 표에서 읽는다
+  awk -F'\t' -v OFS='\t' '$1 == "grok" { $2 = "grok-user-model" } { print }' "$mt" > "$mt.new" && mv "$mt.new" "$mt"
+  expect "실행자 모델은 모델 표의 칸" 0 "--model grok-user-model" dp R5 --dry-run --quota-json "$(quota grok)"
+  models_fixture > "$mt"
+  # 사용자 실행자 표는 명령 틀만 덮어쓴다
+  awk -F'\t' -v OFS='\t' '$1 == "grok" { sub(/--trust/, "--trust --user-override", $2); print }' "$here/../executors.tsv" > "$sandbox/home/.config/alice/executors.tsv"
+  expect "~/.config/alice/executors.tsv의 줄이 같은 이름 기본 줄을 덮어쓴다" 0 "--user-override" dp R5 --dry-run --quota-json "$(quota grok)"
+  expect "덮어쓰지 않은 실행자는 기본 표 그대로" 0 "모델: Gemini 4 Neon (Medium)" dp R5 --dry-run --quota-json "$(quota agy)"
+  # 새 도구는 실행자 표에 정의하고 모델 표에 켠다. 모델 표에 없는 도구는 쓰지 않는다
+  printf 'newx\techo {prompt}\techo {session}\tjson:.s\tjson:.\t-\t-\n' >> "$sandbox/home/.config/alice/executors.tsv"
   printf '{"agy":{"eligible":false,"reason":"r"},"grok":{"eligible":false,"reason":"r"},"codex":{"eligible":false,"reason":"r"},"claude":{"eligible":false,"reason":"r"},"newx":{"eligible":true,"reason":"r"}}\n' > "$sandbox/q-newx.json"
-  expect "새 실행자는 기본 표 뒤(기본 실행자를 모두 건너뛴 뒤)" 0 "- agy: 잔량 미달(r)
+  expect "모델 표에 없는 도구는 쓰지 않는다" 30 "잔량 게이트를 통과한 실행자가 없다" dp R5 --quota-json "$sandbox/q-newx.json"
+  printf 'newx\ta\tb\t-\n' >> "$mt"
+  expect "모델 표에 켠 새 도구는 그 순서대로(기본 실행자를 모두 건너뛴 뒤)" 0 "- agy: 잔량 미달(r)
 실행자: newx" dp R5 --dry-run --quota-json "$sandbox/q-newx.json"
+  printf 'nox\techo {prompt}\t-\t-\t-\t-\t-\n' >> "$sandbox/home/.config/alice/executors.tsv"
+  printf 'nox\ta\tb\t-\n' >> "$mt"
+  sed -i.bak 's/^nox\techo /nox\tno-such-cli-x /' "$sandbox/home/.config/alice/executors.tsv" && rm -f "$sandbox/home/.config/alice/executors.tsv.bak"
+  expect "켠 도구의 명령이 PATH에 없으면 거부" 2 "명령 no-such-cli-x 이 PATH에 없다" dp R5 --dry-run --quota-json "$sandbox/q-newx.json"
+  printf 'ghost\ta\tb\t-\n' >> "$mt"
+  expect "실행자 표에 정의가 없는 도구를 켜면 거부" 2 "ghost: 실행자 표에 정의가 없다" dp R5 --dry-run --quota-json "$sandbox/q-newx.json"
+  models_fixture > "$mt"
   printf 'bad\tonly\n' >> "$sandbox/home/.config/alice/executors.tsv"
   expect "사용자 표 형식 오류는 그 파일 이름과 함께 거부" 2 ".config/alice/executors.tsv 형식 오류" dp R5 --dry-run --quota-json "$(quota grok)"
   rm -f "$sandbox/home/.config/alice/executors.tsv"
-  expect "덮어쓰기가 없으면 플러그인 기본값" 0 "$(awk -F'\t' '$1 == "grok" { print $2 }' "$here/../executors.tsv")" dp R5 --dry-run --quota-json "$(quota grok)"
+  # 옛 형식(상·중 칸이 있는 7칸) 사용자 표는 크게 거부한다
+  printf 'grok\tgrok-4.7-xhigh\tgrok-4.7-high\tcursor-agent -p {prompt}\t-\tjson:.s\tjson:.\n' > "$sandbox/home/.config/alice/executors.tsv"
+  expect "옛 형식 사용자 실행자 표는 거부" 2 "시작 칸에 {prompt}가 없다" dp R5 --dry-run --quota-json "$(quota grok)"
+  rm -f "$sandbox/home/.config/alice/executors.tsv"
+  expect "덮어쓰기가 없으면 플러그인 기본 틀" 0 "--workspace $(cd "$d" && pwd -P) --model grok-4.7-xhigh" dp R5 --dry-run --quota-json "$(quota grok)"
+  # 모델 표가 없으면 claude만
+  mv "$mt" "$mt.off"
+  expect "모델 표가 없으면 claude만 고른다" 0 "실행자: claude  모델: opus" dp R5 --dry-run --quota-json "$(quota agy grok codex claude)"
+  mv "$mt.off" "$mt"
   printf '{"min_5h": 75}\n' > "$sandbox/home/.config/alice/quota.json"
   expect "~/.config/alice/quota.json의 min_5h가 잔량 기준 기본값" 0 "75.0" env HOME="$sandbox/home" python3 -I -B -c 'import importlib.util, sys; s = importlib.util.spec_from_file_location("q", sys.argv[1]); m = importlib.util.module_from_spec(s); s.loader.exec_module(m); print(m.user_min_5h())' "$here/agent-quota.py"
   rm -f "$sandbox/home/.config/alice/quota.json"
+  # 잔량 조회: 켠 도구만 보고, 명령이 없는 도구는 그 도구만 불가, 상태줄 캐시가 없는 claude는 막지 않는다
+  env PATH="$sandbox/toolbin:/usr/bin:/bin" HOME="$sandbox/home" python3 -I "$here/agent-quota.py" > "$sandbox/aq.json" 2>&1
+  expect "잔량: 명령이 없는 도구는 그 도구만 불가" 0 "true" jq -e '.codex.eligible == false and (.codex.reason | test("PATH에 없다")) and .agy.eligible == false' "$sandbox/aq.json"
+  expect "잔량: 상태줄 캐시가 없는 claude는 조회 없이 가능" 0 "true" jq -e '.claude.eligible == true and .claude.unmetered == true' "$sandbox/aq.json"
+  expect "잔량: 모델 표에 있는 도구만 본다" 0 "true" jq -e '(keys - ["checked_at"] | sort) == (["agy","claude","codex","grok"])' "$sandbox/aq.json"
   expect "잔량 기준 덮어쓰기가 없으면 90" 0 "90" env HOME="$sandbox/home" python3 -I -B -c 'import importlib.util, sys; s = importlib.util.spec_from_file_location("q", sys.argv[1]); m = importlib.util.module_from_spec(s); s.loader.exec_module(m); print(m.user_min_5h())' "$here/agent-quota.py"
   # --start: 대상 브랜치 끝에서 행 브랜치·worktree를 만들고 거기서 위임한다
   dpreset; git -C "$d" checkout -q main

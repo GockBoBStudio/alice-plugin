@@ -29,7 +29,7 @@
 # 설정 "사전 점검"이 있으면 실행자를 띄우기 전에(미리보기 제외) 행 worktree(--start면 본 worktree)에서 돌리고 실패하면 거부한다(exit 2).
 # 프롬프트: 브리프 전문. 재개면 앞에 "다시 읽어라" 머리를, 뒤에 지난 발송 뒤 생긴 유효 주의사항을 붙이고, --fix면 그 지시를 붙인다.
 #   보내기 전 brief.sh --check를 통과해야 한다.
-# 실행자 고르기(새 위임): executors.tsv의 줄 순서(우선순위)대로, 잔량 eligible이고 다른 행이 점유하지 않은 첫 실행자.
+# 실행자 고르기(새 위임): 모델 표(models.sh)에서 상·중이 있는 도구를 줄 순서(우선순위)대로 보고, 잔량 eligible이고 다른 행이 점유하지 않은 첫 실행자.
 #   점유: 실행자가 실제로 일하는 동안만이다. 다른 행 상태 파일의 실행자 가운데 그 행의 pid가 살아 있는 dispatch.sh·ap-run.sh이거나
 #   (셸 실행자), 상태 진행이고 pending(발송 대기)·agent_at(보낸 뒤 row-check.sh 전)이 있는 것(Claude 실행자, 보낸 지 "시간 한도"가 지나면
 #   서브에이전트가 끊긴 것으로 보고 놓는다). 상태 "진행"만으로는 점유하지 않는다:
@@ -102,9 +102,6 @@ state_dir=$(rs dir) || exit 2
 main_wt=$(git -C "$root" worktree list --porcelain | awk '/^worktree /{ print substr($0, 10); exit }')
 [ -n "$main_wt" ] || die "본 worktree를 찾지 못했다"
 runs="$(dirname "$state_dir")/runs/$row"
-tsv="$skill/executors.tsv"
-user_tsv="${XDG_CONFIG_HOME:-$HOME/.config}/alice/executors.tsv"
-[ -f "$user_tsv" ] || user_tsv=""
 hooks="$skill/executor-githooks"
 lock="$(dirname "$state_dir")/dispatch.lock"
 
@@ -123,7 +120,6 @@ if [ -n "$sent" ]; then
   exit 0
 fi
 
-[ -f "$tsv" ] || die "$tsv 가 없다"
 [ -x "$hooks/pre-commit" ] && [ -x "$hooks/reference-transaction" ] || die "$hooks 의 hook이 없다"
 case "$hooks" in *"'"*) die "hook 경로에 작은따옴표가 있으면 GIT_CONFIG_PARAMETERS에 넣을 수 없다: $hooks" ;; esac
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/dispatch.XXXXXX") || die "임시 디렉터리를 만들 수 없다"
@@ -300,13 +296,10 @@ if [ "$dry" -eq 0 ]; then
   fi
 fi
 
-# 4. 실행자 표: 주석이 아닌 줄은 탭 7칸, 빈 칸 없음. 사용자 표의 줄은 기본 표의 같은 이름 줄을 그 자리에서 바꾸고 새 이름은 끝에 붙는다
-for f in "$tsv" ${user_tsv:+"$user_tsv"}; do
-  tsv_bad=$(grep -v '^#' "$f" | awk -F'\t' 'NF == 0 || $1 == "실행자" { next } { if (NF != 7) { print NR ": 칸 " NF "개"; next } for (i = 1; i <= 7; i++) if ($i == "") { print NR ": " i "번째 칸이 비었다"; next } }')
-  [ -z "$tsv_bad" ] || die "$f 형식 오류(주석을 뺀 줄 번호, 칸은 탭 7개 · 빈 칸 없음, 없는 값은 -): $tsv_bad"
-done
-tsv_rows() { grep -hv '^#' "$tsv" ${user_tsv:+"$user_tsv"} | awk -F'\t' 'NF != 7 || $1 == "실행자" { next } !($1 in o) { ord[++n] = $1 } { o[$1] = $0 } END { for (i = 1; i <= n; i++) print o[ord[i]] }'; }
-tsv_names() { tsv_rows | cut -f1; }
+# 4. 모델 표·실행자 표(models.sh가 해석한다): 형식, 켜진 도구의 정의·명령 존재. 실행자 후보는 모델 표에서 상·중이 -가 아닌 도구(줄 순서가 우선순위)
+models() { "$here/models.sh" "$@"; }
+models check >&2 || die "모델 표·실행자 표 문제(위 줄). 모델 표: $(models file)"
+tsv_names() { models list --role 상; }
 # claude_stale <행>: 그 행의 Claude 발송(agent_at, 없으면 started_at)이 시간 한도보다 오래됐으면 0
 claude_stale() {
   local t lim
@@ -373,7 +366,7 @@ if [ "$mode" = new ]; then
     exit 30
   fi
 else
-  tsv_names | grep -qxF "$executor" || die "기록된 실행자 $executor 가 executors.tsv에 없다"
+  tsv_names | grep -qxF "$executor" || die "기록된 실행자 $executor 가 모델 표($(models file))의 실행자(상·중)에 없다"
   case "$skips" in *" $executor "*) die "기록된 실행자 $executor 를 --skip했다" ;; esac
   if b=$(busy_by "$executor"); then
     echo "dispatch: 실행자 $executor 는 행 $b 이 점유하고 있다. 비면 다시 부른다(가로채지 않는다)"; exit 31
@@ -384,10 +377,10 @@ fi
 # 5. 모델과 명령 틀(칸은 cut으로 읽는다: 빈 칸이 뒤 칸을 밀지 않게)
 model=""; effort=""; t_start="-"; t_resume="-"; s_spec="-"; r_spec="-"
 if [ -n "$executor" ]; then
-  line=$(tsv_rows | awk -F'\t' -v n="$executor" '$1 == n' | head -1)
+  line=$(models def "$executor") || die "실행자 $executor 의 정의가 실행자 표에 없다"
   col() { printf '%s\n' "$line" | cut -f"$1"; }
-  m_hi=$(col 2); m_mid=$(col 3); t_start=$(col 4); t_resume=$(col 5); s_spec=$(col 6); r_spec=$(col 7)
-  if [ "$grade" = 상 ]; then cell="$m_hi"; else cell="$m_mid"; fi
+  t_start=$(col 2); t_resume=$(col 3); s_spec=$(col 4); r_spec=$(col 5)
+  cell=$(models get "$executor" "$grade") || die "실행자 $executor 가 모델 표에 없다"
   model="${cell%@*}"; case "$cell" in *@*) effort="${cell#*@}" ;; esac
 fi
 
@@ -559,11 +552,11 @@ fi
 if [ "$tpl" = "-" ]; then
   rs set "$row" pending="$out" pending_sha="$(printf '%s' "$(cat "$out/prompt.md")" | shasum -a 256 | cut -c1-64)" || exit 2
   release_lock
-  echo "Claude 차례(모델 $model): 프롬프트 $out/prompt.md"
+  echo "Claude 차례(모델 $model${effort:+, effort $effort}): 프롬프트 $out/prompt.md"
   if [ "$mode" = resume ]; then
     echo "메인이 SendMessage(to: $session)로 이 파일 전문을 보낸 뒤 dispatch.sh $row --sent $out 을 부른다."
   else
-    echo "메인이 Agent 도구(model: $model)로 이 파일 전문을 보낸 뒤 dispatch.sh $row --sent $out --session <agent id>를 부른다."
+    echo "메인이 Agent 도구(model: $model${effort:+, effort: $effort})로 이 파일 전문을 보낸 뒤 dispatch.sh $row --sent $out --session <agent id>를 부른다."
   fi
   exit 20
 fi
