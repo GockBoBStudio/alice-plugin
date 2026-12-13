@@ -1,5 +1,5 @@
 #!/bin/sh
-# init.sh [--root DIR] [--apply] [--name NAME] [--check-cmd CMD] [--executor-tests PREFIXES] [--review-env 로컬|github-pr]
+# init.sh [--root DIR] [--apply] [--name NAME] [--check-cmd CMD] [--env-prep CMD] [--env-doctor CMD] [--executor-tests PREFIXES] [--review-env 로컬|github-pr]
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 stage=$(mktemp -d)
@@ -20,6 +20,8 @@ parser.add_argument("--apply", action="store_true")
 parser.add_argument("--name", default="setup")
 parser.add_argument("--plan-file")
 parser.add_argument("--check-cmd")
+parser.add_argument("--env-prep")
+parser.add_argument("--env-doctor")
 parser.add_argument("--executor-tests")
 parser.add_argument("--branch", default="ap-{행}")
 parser.add_argument("--merge", default="--no-ff")
@@ -74,6 +76,7 @@ original = read(md)
 check = args.check_cmd if args.check_cmd is not None else config["check_cmd"]
 prefixes = args.executor_tests if args.executor_tests is not None else config["executor_tests"]
 settings = {"계획 파일": "docs/plans/plan_*.md", "검사": check, "실행자 시험": prefixes,
+            "환경 준비": args.env_prep, "환경 진단": args.env_doctor,
             "브랜치": args.branch, "병합": args.merge, "시간 한도": args.timeout,
             "보호 원칙": args.guard_title, "주의사항": args.cautions, "검수 환경": args.review_env}
 
@@ -83,7 +86,7 @@ def missing(body):
     for key, value in settings.items():
         if re.search(r"^- `" + key + r"`", body, re.M):
             continue
-        if key in ("실행자 시험", "검수 환경") and not value:
+        if key in ("실행자 시험", "검수 환경", "환경 준비", "환경 진단") and not value:
             continue
         if not value or any(c in value for c in "\r\n`"):
             parser.error(f"{key}: 한 줄 값을 지정하세요 (--check-cmd 등)")

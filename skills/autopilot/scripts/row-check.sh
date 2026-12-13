@@ -9,8 +9,11 @@
 #   실행자가 끝났다는 뜻이라 Claude 실행자의 점유 표지(agent_at)를 지운다.
 #   통과하면 행 상태 check_fails=0, 실패하면(시간 한도 142 포함) 하나 올린다. 검사를 띄우지 못했으면(ap-run이 명령을 돌리기 전에
 #   멈춤: 출력 디렉터리에 exit 파일이 없다) 세지 않고 exit 2. 실행 기록은 <상태 디렉터리 옆>/runs/<행>/<시각>-check-<pid>/.
+#   변경을 확인한 뒤 잠금 안에서 환경 준비 → 환경 진단 → 검사 순으로 실행한다.
 # exit 0  통과
 #      1  실패(연속 실패 1회): 수정 지시 뒤 다시
+#      3  ERROR 환경 준비·진단 실패(출력 끝 5줄). check_fails는 그대로
+#      10 ESCALATE 검사 출력에 "alice: 전제 없음: <이유>" 줄이 있다. check_fails는 그대로
 #      12 차단기: 검사가 연속 2회 실패했다. 행을 보류-막힘(<원인>)으로 두고 abort-row.sh <행> --park, 의존하지 않는 다음 행으로
 #      2  쓰는 법·설정·상태 오류(행 상태 파일·worktree 없음, worktree가 행 브랜치가 아님, 검사를 띄우지 못함 등). check_fails는 그대로
 main() {
@@ -44,27 +47,6 @@ key="검사"; [ "$full" -eq 0 ] || key="전체 검사"
 main_wt=$(git -C "$wt" worktree list --porcelain | awk '/^worktree /{ print substr($0, 10); exit }')
 cmd=$("$here/ap-config.sh" --root "$main_wt" "$key") || exit 2
 secs=$("$here/ap-config.sh" --root "$main_wt" "시간 한도") || exit 2
-# 통합 필요: --full 없이 불렸으면 검사 전에 묻는다(커밋 hook이 같은 판정으로 unit 도장을 거부하기 전에 전체 검사를 고른다)
-if [ "$full" -eq 0 ]; then
-  need_cmd=$("$here/ap-config.sh" --root "$main_wt" "통합 필요" 2>/dev/null) || need_cmd=""
-  if [ -n "$need_cmd" ]; then
-    base=$(rs get "$row" base 2>/dev/null || true)
-    [ -n "$base" ] || die "행 $row 에 base 기록이 없어 통합 필요를 물을 수 없다"
-    need_err=$(mktemp); need_out=$(cd "$wt" && bash -c "${need_cmd//<기준 커밋>/$base}" 2>"$need_err"); need_rc=$?
-    if [ "$need_rc" -ne 0 ]; then
-      echo "row-check: 통합 필요 명령이 실패했다(exit $need_rc): 전체 검사로 돈다" >&2
-      sed 's/^/    /' "$need_err" >&2
-      key="전체 검사"
-    elif [ -n "$need_out" ]; then
-      echo "row-check: 통합 시험이 필요한 경로를 바꿨다(통합 필요): 전체 검사로 돈다"
-      printf '%s\n' "$need_out" | sed 's/^/    /'
-      key="전체 검사"
-    fi
-    rm -f "$need_err"
-    [ "$key" = "검사" ] || cmd=$("$here/ap-config.sh" --root "$main_wt" "$key") || exit 2
-  fi
-fi
-
 # 실행자가 끝났다: Claude 실행자의 점유 표지를 지운다
 rs unset "$row" agent_at >/dev/null 2>&1 || true
 # 변경 없음: 기준 뒤 커밋도 작업 트리 변경도 없으면 실행자가 아무것도 하지 않았다
@@ -92,9 +74,39 @@ fi
 trap lock_release EXIT
 lock_take "$(dirname "$state_dir")/check.lock" 0 "row-check.sh(행 $row)" || die "검사·병합 잠금을 잡지 못했다"
 out="$(dirname "$state_dir")/runs/$row/$(date -u +%Y%m%dT%H%M%SZ)-check-$$"
+. "$here/gate-lib.bash"
+error=""
+gate_environment "$main_wt" "$wt" "$out" || exit 2
+if [ -n "$error" ]; then printf 'row-check: %s\n' "$error" >&2; exit 3; fi
+# 통합 필요: --full 없이 불렸으면 검사 전에 묻는다(커밋 hook이 같은 판정으로 unit 도장을 거부하기 전에 전체 검사를 고른다)
+if [ "$full" -eq 0 ]; then
+  need_cmd=$("$here/ap-config.sh" --root "$main_wt" "통합 필요" 2>/dev/null) || need_cmd=""
+  if [ -n "$need_cmd" ]; then
+    base=$(rs get "$row" base 2>/dev/null || true)
+    [ -n "$base" ] || die "행 $row 에 base 기록이 없어 통합 필요를 물을 수 없다"
+    need_err=$(mktemp); need_out=$(cd "$wt" && bash -c "${need_cmd//<기준 커밋>/$base}" 2>"$need_err"); need_rc=$?
+    if [ "$need_rc" -ne 0 ]; then
+      echo "row-check: 통합 필요 명령이 실패했다(exit $need_rc): 전체 검사로 돈다" >&2
+      sed 's/^/    /' "$need_err" >&2
+      key="전체 검사"
+    elif [ -n "$need_out" ]; then
+      echo "row-check: 통합 시험이 필요한 경로를 바꿨다(통합 필요): 전체 검사로 돈다"
+      printf '%s\n' "$need_out" | sed 's/^/    /'
+      key="전체 검사"
+    fi
+    rm -f "$need_err"
+    [ "$key" = "검사" ] || cmd=$("$here/ap-config.sh" --root "$main_wt" "$key") || exit 2
+  fi
+fi
+
 (cd "$wt" && exec "$here/ap-run.sh" --out "$out" "$secs" -- bash -c "$cmd")
 rc=$?
 [ -f "$out/exit" ] || die "검사를 띄우지 못했다(ap-run exit $rc, 위 출력): 연속 실패로 세지 않는다. 설정을 고친 뒤 다시 부른다"
+marker=$(gate_marker "$out/output")
+if [ -n "$marker" ]; then
+  printf 'row-check: ESCALATE\n%s\n' "$marker" >&2
+  exit 10
+fi
 if [ "$rc" -eq 0 ]; then
   rs set "$row" check_fails=0 || exit 2
   echo "row-check: 행 $row 검사 통과($cmd)"

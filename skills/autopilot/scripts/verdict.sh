@@ -11,7 +11,8 @@
 #     검수자가 비가역(--reversible false: 병합 뒤 되돌릴 수 없는 일이 생긴다)으로 봤으면 T1과 같이 --t1-approved가 있어야 한다
 #     (사람이 병합을 정한다. 승인이 없으면 ESCALATE). 확정 파일 irreversible = T1 또는 검수자 비가역
 #   - FAIL: 게이트 실패나 차단 지적이 하나는 있어야 한다(막으려면 근거가 있어야 한다)
-#   - ESCALATE(T1·사람 결정이 필요)·ERROR(검수를 끝내지 못함, 작업 결함 아님): --note(질문·사유)가 있어야 한다
+#   - 초안 error가 있으면 ERROR, prerequisite가 있으면 ESCALATE만 허용하고 초안 사유를 note에 그대로 쓴다.
+#   - 그 밖의 ESCALATE(T1·사람 결정이 필요)·ERROR(검수를 끝내지 못함, 작업 결함 아님): --note(질문·사유)가 있어야 한다
 #   지적 파일: [{id, axis: spec|standards|gate|adversarial, block: bool, claim, where?, evidence?}] (축·형식이 틀리면 거부)
 #   행 상태 review_fails: FAIL이면 하나 올리고 PASS면 0, ERROR·ESCALATE는 그대로.
 #   --sink: 판정을 어디에 남기나. local(기본, 환경 1): 행 상태·행 브랜치를 보고 verdict·review_fails를 적는다.
@@ -92,11 +93,18 @@ case "$cmd" in
       [ -z "$dup" ] || die "지적 id가 겹친다: $dup"
     fi
     gates_ok=$(jq -r '.gates_ok' "$draft"); err=$(jq -r '.error // ""' "$draft"); t1=$(jq -r '.t1' "$draft")
+    marker=$(jq -r '.prerequisite // empty' "$draft")
+    if [ -n "$err" ]; then
+      [ "$value" = ERROR ] || die "$value 거부: 게이트 오류는 ERROR로 확정한다($err)"
+      note="$err"
+    elif [ -n "$marker" ]; then
+      [ "$value" = ESCALATE ] || die "$value 거부: 전제 없음은 ESCALATE로 확정한다($marker)"
+      note="$marker"
+    fi
     blocks=$(printf '%s' "$findings" | jq '[.[] | select(.block)] | length')
     others=$(jq -r '[.needs_judgment[] | select(startswith("t1:") or startswith("intent_diff") | not)] | join("; ")' "$draft")
     case "$value" in
       PASS)
-        [ -z "$err" ] || die "PASS 거부: 게이트를 돌리지 못했다($err). ERROR로 확정하고 검수를 다시 한다"
         [ "$gates_ok" = true ] || die "PASS 거부: 기계 게이트가 실패했다(초안 gates). FAIL로 확정한다"
         [ "$blocks" -eq 0 ] || die "PASS 거부: 차단 지적이 $blocks 건 있다"
         [ "$t1" != true ] || [ "$t1_ok" = true ] || die "PASS 거부: T1 후보·의도 diff가 있다. 계획 행이 그 변경을 명시했거나 사용자가 승인했으면 --t1-approved, 아니면 ESCALATE"

@@ -23,7 +23,7 @@
 #     update <행>     대상 반영(병렬 행): origin/<대상>을 받아 행 worktree에서 git merge --no-ff(rebase·force push 없음).
 #        계획 파일은 대상 쪽 글에서 이 행 블록과 이 행에 대한 의존만 지운 글로 맞춘다(다른 행 PR의 완료 기록과 겹쳐도 풀린다). 그 밖의 충돌이면 되돌리고 exit 3.
 #        반영 커밋 뒤 행 상태는 진행: 메인이 row-check.sh 뒤 submit을 다시 한다(push가 PR 검수를 다시 부른다).
-#     rerun <행>      판정 ERROR 뒤 재작업 없이 그 끝의 검수 job을 다시 돌린다(gh run rerun).
+#     rerun <행>      판정 ERROR 뒤 재작업 없이 그 끝의 검수 job을 다시 돌린다(gh run rerun). 마지막 판정의 base가 움직였으면 exit 4로 update를 안내한다.
 #     sync            본 worktree의 대상 브랜치를 origin/<대상>으로 fast-forward하고, PR이 있는 행(PR 대기·보류-*) 가운데 GitHub에서
 #                     병합된 것(PR head 브랜치가 그 행 브랜치인 것만)을 완료로 적는다(사람이 병합한 ESCALATE 행 포함). 다음 행을 고르기 전과 재시작 뒤에 부른다.
 #                     세션이 닫혀 있던 동안 사람이 병합한 PR은 여기서 반영된다. 아직 열린 보류-결정 PR 행은 wait --until-merged를 다시 띄운다.
@@ -31,11 +31,11 @@
 #   행 상태 status=완료 pr_merged=<병합 커밋>, 행 worktree를 지우고(--force 없음) 브랜치를 git branch -d로 지운다.
 #   본 worktree는 원격 대상과 갈라지면 안 된다(PR 모드에서 메인은 대상 브랜치에 커밋하지 않는다): fast-forward가 안 되면 exit 2.
 # 원격은 origin, gh는 본 worktree에서 부른다(저장소를 origin에서 안다).
-# exit (submit·update·rerun·sync) 0 됨  2 거부·쓰는 법·환경 오류  3 update 충돌(병합을 되돌림)
+# exit (submit·update·rerun·sync) 0 됨  2 거부·쓰는 법·환경 오류  3 update 충돌(병합을 되돌림)  4 rerun 대신 update 필요
 # exit (wait) 0  병합됨(완료를 적음)
 #             1  FAIL(연속 1회): 출력의 지적 파일을 dispatch.sh <행> --fix <파일>로 같은 실행자 세션에 보낸다. 행 상태는 진행
 #             12 FAIL 연속 2회: 차단기(SKILL §4). 행을 보류-막힘으로 두고 abort-row.sh <행> --park
-#             10 ESCALATE(비가역·T1·사람·비용 인수의 승인 필요, 또는 --merge-on-pass 없는 PASS): 행 상태 보류-결정. 병합은 사람이 한다.
+#             10 ESCALATE(전제 없음·비가역·T1·사람·비용 인수의 승인 필요, 또는 --merge-on-pass 없는 PASS): 행 상태 보류-결정. 병합은 사람이 한다.
 #                질문을 사용자에게 알리고 wait <행> --until-merged를 백그라운드로 띄운다(병합 순간이 알림으로 온다)
 #             4  갱신 필요: PASS였지만 검수 뒤 대상이 움직였거나(merge=held-base) 병합에 실패했거나 PR이 대상과 충돌한다. update
 #             3  ERROR(연속 1회, 판정 없이 끝난 job·응답 없음 포함): 재작업 없이 rerun 뒤 다시 wait
@@ -71,6 +71,12 @@ target=$(git -C "$main_wt" symbolic-ref --short -q HEAD) || die "본 worktree $m
 pattern=$(cfg "브랜치") || exit 2
 pglob=$(cfg "계획 파일") || exit 2
 gh_() { (cd "$main_wt" && gh "$@"); }
+# wait와 rerun은 같은 끝에 달린 마지막 판정 코멘트의 첫 줄만 표지로 읽는다.
+latest_verdict() {
+  jq -c --arg h "$1" '[.comments[]? | {id, body} +
+    (.body | capture("^<!-- alice-verdict value=(?<value>[A-Z]+) head=(?<head>[0-9a-f]+) base=(?<base>[0-9a-f]+) merge=(?<merge>[a-z-]+) -->"))
+    | select(.head == $h)] | last // empty'
+}
 review_wf() {
   local f; f=$(grep -l 'gh-review\.sh' "$main_wt"/.github/workflows/*.yml "$main_wt"/.github/workflows/*.yaml 2>/dev/null | head -1)
   basename "${f:-alice-review.yml}"
@@ -261,11 +267,10 @@ case "$cmd" in
         esac
         rh=$(printf '%s' "$j" | jq -r '.headRefOid // ""')
         [ -z "$rh" ] || [ "$rh" = "$ph" ] || die "PR #$pr 의 끝 ${rh:0:12} 이 기록한 pr_head ${ph:0:12} 와 다르다: 누가 push했는지 확인한다"
-        v=$(printf '%s' "$j" | jq -r --arg h "$ph" '[.comments[]? | select(.body | test("<!-- alice-verdict value=[A-Z]+ head=" + $h + " "))] | last
-          | if . == null then empty else "\(.id)\t" + (.body | capture("value=(?<v>[A-Z]+) head=[0-9a-f]+ base=[0-9a-f]+ merge=(?<m>[a-z-]+)") | "\(.v)\t\(.m)") end' 2>/dev/null)
+        v=$(latest_verdict "$ph" <<< "$j")
         if [ -n "$v" ]; then
-          cid=$(printf '%s' "$v" | cut -f1); val=$(printf '%s' "$v" | cut -f2); ms=$(printf '%s' "$v" | cut -f3)
-          body=$(printf '%s' "$j" | jq -r --arg id "$cid" '.comments[] | select((.id | tostring) == $id) | .body')
+          cid=$(jq -r '.id' <<< "$v"); val=$(jq -r '.value' <<< "$v"); ms=$(jq -r '.merge' <<< "$v")
+          body=$(jq -r '.body' <<< "$v")
           if [ "$cid" != "$handled" ]; then
             case "$val" in
               PASS)
@@ -288,7 +293,8 @@ case "$cmd" in
                 echo "ESCALATE: 행을 보류-결정으로 둔다. 병합은 사람이 한다(PR #$pr, 라벨 alice:결정-필요). 사유 $f. 질문을 사용자에게 알리고 pr-row.sh wait $row --until-merged 를 백그라운드로"; exit 10 ;;
               ERROR)
                 f=$(save error "$body")
-                if printf '%s' "$body" | grep -Eiq 'usage limit|rate limit|limit reached|사용량 한도|사용 한도'; then
+                if ! printf '%s' "$body" | grep -q '^- 게이트 오류:' &&
+                   printf '%s' "$body" | grep -Eiq 'usage limit|rate limit|limit reached|사용량 한도|사용 한도'; then
                   rs set "$row" pr_verdict=ERROR pr_comment="$cid" || exit 2
                   echo "ERROR: 검수자(claude) 사용량 한도로 보인다. 세지 않는다: 잔량이 돌아온 뒤 pr-row.sh rerun $row. 코멘트 $f"; exit 30
                 fi
@@ -351,6 +357,19 @@ case "$cmd" in
     row="${1:-}"; need_row "$row"
     [ "$(rs get "$row" status 2>/dev/null)" = "PR 대기" ] || die "행 $row 은 PR 대기가 아니다"
     ph=$(rs get "$row" pr_head) || die "pr_head 기록이 없다"; branch=$(rs get "$row" branch) || die "branch 기록이 없다"
+    pr=$(rs get "$row" pr) || die "PR 번호가 없다"
+    j=$(gh_ pr view "$pr" --json headRefOid,baseRefOid,comments) || die "PR #$pr 판정을 읽지 못했다"
+    [ "$(jq -r '.headRefOid' <<< "$j")" = "$ph" ] || die "PR 끝이 pr_head와 다르다"
+    v=$(latest_verdict "$ph" <<< "$j") || die "판정을 읽지 못했다"
+    reviewed=$(jq -r '.base' <<< "$v")
+    # 판정 코멘트 없이 끝난 job도 다시 돌릴 수 있다.
+    if [ -n "$reviewed" ]; then
+      current=$(jq -er '.baseRefOid // empty' <<< "$j") || die "PR 대상 끝을 읽지 못했다"
+      if [ "$reviewed" != "$current" ]; then
+        say "대상이 움직였다($reviewed → $current). 옛 workflow를 다시 돌리지 않는다. pr-row.sh update $row 뒤 row-check.sh $row → submit"
+        exit 4
+      fi
+    fi
     id=$(gh_ run list --workflow "$(review_wf)" --branch "$branch" --json databaseId,headSha --limit 20 | jq -r --arg h "$ph" '[.[] | select(.headSha == $h)] | first | .databaseId // empty') ||
       die "검수 job 목록을 읽지 못했다"
     [ -n "$id" ] || die "끝 ${ph:0:12} 의 검수 job이 없다"

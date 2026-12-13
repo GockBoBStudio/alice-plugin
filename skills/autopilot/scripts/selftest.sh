@@ -9,7 +9,7 @@ unset GITHUB_EVENT_PATH GITHUB_EVENT_NAME
 # (dispatch.sh가 넣는 것)이 "메인" 쪽 시험에 섞이지 않게 지우고 시작한다.
 unset GIT_CONFIG_PARAMETERS AUTOPILOT_GIT_COMMON_DIR AUTOPILOT_EXECUTOR AUTOPILOT_ROW XDG_CONFIG_HOME CLAUDE_PROJECT_DIR
 here=$(cd "$(dirname "$0")" && pwd)
-NAMES=(ap-config changeset rowstate status start brief brief-cautions brief-sources brief-check skill-text ap-run executor-hooks dispatch claude-hook review verdict verdict-sink gh-review gh-review-pr plan-row pr-row merge merge-record merge-shrink row-check abort script-form script-live)
+NAMES=(environment row-commit ap-config changeset rowstate status start brief brief-cautions brief-sources brief-check skill-text ap-run executor-hooks dispatch claude-hook review verdict verdict-sink gh-review gh-review-pr plan-row pr-row merge merge-record merge-shrink row-check abort script-form script-live)
 fails=0
 sandbox=""
 cleanup() { [ -n "$sandbox" ] && rm -rf "$sandbox"; }
@@ -47,6 +47,87 @@ cs_md() { good_md; printf '\n## 서브에이전트 브리프에 항상 넣을 �
 seen_now() { mkdir -p "$XDG_CACHE_HOME/alice" && date +%s > "$XDG_CACHE_HOME/alice/hook-seen"; }
 # mk <sed 인자...>: 정상 사본에 sed를 적용해 sandbox/CLAUDE.md로 쓴다
 mk() { good_md | sed "$@" > "$sandbox/CLAUDE.md"; }
+
+t_environment() {
+  local d="$sandbox/env" sd="$sandbox/envst/rows" w="$sandbox/env-RW1" vf base tip
+  local g="$here/../../review/github/gh-review.sh" o="$sandbox/envout"
+  export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+  rv_box "$d" "$sandbox/envst" && mr_row "$d" "$sd" RW1 || { fails=$((fails+1)); return; }
+  env_row() { "$here/row-check.sh" --root "$d" --state-dir "$sd" RW1; }
+  env_review() { "$here/review-check.sh" --root "$d" --state-dir "$sd" RW1; }
+  env_merge() { "$here/merge-row.sh" --root "$d" --state-dir "$sd" RW1; }
+  env_cfg() {
+    sed '/^- `검사`/,$d' "$sandbox/config" > "$d/CLAUDE.md"
+    printf '%s\n' "- \`검사\`: \`$1\`" >> "$d/CLAUDE.md"; shift
+    sed '1,/^- `검사`/d' "$sandbox/config" >> "$d/CLAUDE.md"
+    for line in "$@"; do printf '%s\n' "- \`${line%%=*}\`: \`${line#*=}\`"; done >> "$d/CLAUDE.md"
+  }
+  cp "$d/CLAUDE.md" "$sandbox/config"
+  env_cfg 'test -f ready' '미리보기 준비=false' '환경 준비=touch prepared' '환경 진단=test -f prepared && touch ready'
+  expect "두 키가 있으면 별칭 조회도 환경 준비 우선" 0 "touch prepared" "$here/ap-config.sh" --root "$d" "미리보기 준비"
+  expect "준비 우선·진단 뒤 검사" 0 "검사 통과" env_row
+  expect "행 worktree에서 실행" 0 "" test -f "$w/ready"
+  rm -f "$w/ready" "$w/prepared"
+  expect "미리보기에서도 준비→진단→검사" 0 "gates_ok=true" env_review
+  env_cfg 'echo 언급 alice: 전제 없음: GUI; exit 77'
+  expect "줄 중간 언급과 exit 77은 FAIL" 1 "검사 실패" env_row
+  expect "검수도 표지 없는 77은 FAIL" 1 "check=77" env_review
+  env_cfg 'touch ran' '미리보기 준비=echo 설치실패 >&2; exit 77' '환경 진단=touch ran'
+  expect "옛 준비 키 실패도 ERROR" 3 "설치실패" env_row
+  expect "준비 실패 뒤 진단·검사 생략" 1 "" test -e "$w/ran"
+  env_cfg 'touch ran' '환경 진단=echo SDK없음 >&2; exit 2'
+  expect "진단만 있어도 ERROR" 3 "SDK없음" env_row
+  expect "검수 진단 ERROR" 3 "SDK없음" env_review
+  vf=$(ls -t "$sandbox/envst/verdicts/RW1/"*.json | head -1)
+  expect "진단 기록·오류 끝줄 보존" 0 true jq -e '.gates.doctor.exit == 2 and .gates.check == null and (.error | contains("SDK없음"))' "$vf"
+  expect "환경 오류를 FAIL로 확정하지 못한다" 2 "ERROR" "$here/verdict.sh" finalize "$vf" FAIL --sink none
+  env_cfg 'echo alice: 전제 없음: GUI >&2; exit 2'
+  expect "make가 바꾼 exit 2도 표지로 판정" 10 "alice: 전제 없음: GUI" env_row
+  expect "ERROR·ESCALATE는 누적 FAIL 유지" 0 1 "$here/rowstate.sh" --state-dir "$sd" get RW1 check_fails
+  expect "검사 표지는 검수도 ESCALATE" 10 "alice: 전제 없음: GUI" env_review
+  vf=$(ls -t "$sandbox/envst/verdicts/RW1/"*.json | head -1)
+  expect "표지를 FAIL로 확정하지 못한다" 2 "ESCALATE" "$here/verdict.sh" finalize "$vf" FAIL --sink none
+  expect "표지로 확정" 10 "final.json" "$here/verdict.sh" finalize "$vf" ESCALATE --sink none
+  expect "표지 줄 그대로" 0 true jq -e '.note == "alice: 전제 없음: GUI"' "${vf%.json}.final.json"
+  echo .prepared >> "$d/.gitignore"
+  env_cfg true '환경 준비=touch .prepared' '환경 진단=test -f .prepared && echo 도구없음; exit 1'
+  sed -i.bak 's/test -f RW1.txt/echo alice: 전제 없음: 화면; exit 77/' "$d/docs/plans/plan_rv.md"
+  rm -f "$d/docs/plans/plan_rv.md.bak"
+  mr_main "$d" moved.txt moved || { fails=$((fails+1)); return; }
+  expect "로컬 반영 환경 실패" 5 "도구없음" env_merge
+  base=$(git -C "$d" rev-parse HEAD); tip=$(git -C "$w" rev-parse HEAD)
+  git -C "$d" worktree add -q --detach "$sandbox/envpv" "$base" && git -C "$sandbox/envpv" merge -q --no-verify --no-edit "$tip" || { fails=$((fails+1)); return; }
+  env_gh() { "$g" --dir "$sandbox/envpv" --base "$base" --head "$tip" --branch srd-RW1 --dry-run --reviewer-cmd false --out "$o" "$@"; }
+  expect "GitHub 환경 ERROR" 3 "도구없음" env_gh
+  rm -f "$sandbox/envpv/.prepared"
+  expect "GitHub --no-prep 진단 생략·인수 표지로 검수자 없이 ESCALATE" 10 "value=ESCALATE" env_gh --no-prep
+  expect "PR 코멘트 사유" 0 "alice: 전제 없음: 화면" cat "$o/comment.md"
+  expect "--no-prep은 준비도 생략" 1 "" test -e "$sandbox/envpv/.prepared"
+  mr_cfg "$d" -e '/환경 준비/d' -e '/환경 진단/d' -e 's|`검사`: `true`|`검사`: `./check.sh`|' || { fails=$((fails+1)); return; }
+  expect "로컬 반영 인수 표지" 11 "alice: 전제 없음: 화면" env_merge
+}
+
+t_row-commit() {
+  local d="$sandbox/commit" sd="$sandbox/commitst/rows" w="$sandbox/commit-P1"
+  export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+  pr_box "$d" "$sandbox/commit.git" && pr_row "$d" "$sd" P1 || { fails=$((fails+1)); return; }
+  commit_row() { "$here/row-commit.sh" --root "$d" --state-dir "$sd" P1 "$@"; }
+  touch "$w/객체 파일" "$w/log" "$w/needed"
+  git -C "$w" add log
+  echo 변경 >> "$w/P1.txt"
+  expect "미리보기 영역 밖 새 경로" 0 "객체 파일" commit_row --preview
+  expect "미리보기는 인덱스를 바꾸지 않는다" 0 "log" git -C "$w" diff --cached --name-only
+  expect "PR 모드 경고는 커밋을 막지 않는다" 0 "needed" commit_row --exclude log --exclude "객체 파일"
+  expect "이미 staged인 경로도 제외" 1 "" git -C "$w" ls-files --error-unmatch log
+  expect "제외한 파일은 남긴다" 0 "" test -f "$w/객체 파일"
+  expect "필요한 새 경로는 커밋" 0 "" git -C "$w" cat-file -e HEAD:needed
+  sed -i.bak -e '/검수 환경/d' -e 's/영역: P1.txt/영역: P1.txt, src\/**/' "$d/CLAUDE.md" "$d/docs/plans/plan_p.md"
+  mkdir "$w/src"; touch "$w/src/ok"
+  expect "영역 안 새 경로와 기존 파일은 경고 없음" 0 "" test -z "$(commit_row --preview --exclude log --exclude '객체 파일' 2>&1)"
+  expect "로컬 모드 커밋" 0 "로컬 작업" commit_row --exclude log --exclude '객체 파일' -m "로컬 작업"
+  git -C "$w" checkout -q -b unexpected
+  expect "다른 브랜치에서는 거부" 2 "행 브랜치" commit_row
+}
 
 t_ap-config() {
   local cfg="$here/ap-config.sh"
@@ -132,7 +213,7 @@ t_ap-config() {
   # --table: spec_rows 하나에서 키 표를 낸다(저장소 밖에서도). 모든 키가 한 줄씩 있고 칸 안의 |는 \|
   expect "--table은 저장소 밖에서도 exit 0" 0 "| 키 | 필수 | 값 형식 | 예 |" env -C "$sandbox" "$cfg" --table
   local k n=0 pat
-  for k in "계획 파일" 검사 "전체 검사" "실행자 시험" "기준선 시험" "통합 필요" "사전 점검" 브랜치 병합 "도장 확인" "상태 기록" "기준선 축소" "보호 원칙" 주의사항 "의도 diff" "T1 경로" "리뷰 강도" "시간 한도" 병렬 "절전 방지" "미리보기 준비" "검수 환경"; do
+  for k in "계획 파일" 검사 "전체 검사" "실행자 시험" "기준선 시험" "통합 필요" "사전 점검" 브랜치 병합 "도장 확인" "상태 기록" "기준선 축소" "보호 원칙" 주의사항 "의도 diff" "T1 경로" "리뷰 강도" "시간 한도" 병렬 "절전 방지" "미리보기 준비" "환경 준비" "환경 진단" "검수 환경"; do
     pat=$(printf '| \140%s\140 |' "$k")
     if "$cfg" --table | grep -qF -e "$pat"; then n=$((n+1)); else echo "FAIL --table에 키 $k 줄이 없다"; fails=$((fails+1)); fi
   done
@@ -1818,7 +1899,7 @@ t_review() {
   # 미리보기 준비가 실패하면 ERROR(exit 3): 작업 결함이 아니다
   mr_cfg "$d" -e '$a\
 - `미리보기 준비`: `false`' || { echo "FAIL 준비 설정"; fails=$((fails+1)); return; }
-  expect "미리보기 준비 실패 exit 3" 3 "미리보기 준비가 실패했다" "$rc" --root "$d" --state-dir "$sd" RW7
+  expect "미리보기 준비 실패 exit 3" 3 "환경 준비 실패" "$rc" --root "$d" --state-dir "$sd" RW7
   mr_cfg "$d" -e '/미리보기 준비/d'
 }
 
@@ -3032,7 +3113,7 @@ pr_row() {
       executor=codex started_at=2026-12-12T00:00:00Z && "$here/rowstate.sh" --state-dir "$sd" set "$r" red="$base"
 }
 # pr_view <상태> <끝> [코멘트 JSON 배열] [병합 커밋]: 가짜 gh pr view 응답
-pr_view() { jq -n --arg s "$1" --arg h "$2" --argjson c "${3:-[]}" --arg m "${4:-}" --arg b "${5:-}" '{state: $s, headRefOid: $h, headRefName: $b, mergeable: "MERGEABLE", comments: $c, mergeCommit: (if $m == "" then null else {oid: $m} end)}' > "$FAKE_GH/pr-view.json"; }
+pr_view() { jq -n --arg s "$1" --arg h "$2" --argjson c "${3:-[]}" --arg m "${4:-}" --arg b "${5:-}" '{state: $s, baseRefOid: "0000000", headRefOid: $h, headRefName: $b, mergeable: "MERGEABLE", comments: $c, mergeCommit: (if $m == "" then null else {oid: $m} end)}' > "$FAKE_GH/pr-view.json"; }
 # vc <id> <판정> <끝> <merge> [본문]: 판정 코멘트(gh-review.sh 표지)
 vc() { jq -n --arg id "$1" --arg b "<!-- alice-verdict value=$2 head=$3 base=0000000 merge=$4 -->"$'\n'"### alice 검수: **$2**"$'\n'"${5:-}" '{id: $id, body: $b}'; }
 # gh_merge <원격> <브랜치>: GitHub의 PR 병합(--no-ff 병합 커밋을 원격 main에)을 흉내 내고 병합 커밋을 낸다
@@ -3159,12 +3240,16 @@ SH
   tip=$(git -C "$d-P4" rev-parse HEAD)
   pr_view OPEN "$tip" "[$(vc C5 ERROR "$tip" none '검수자 실행 실패: Claude usage limit reached')]"
   expect "사용량 한도 ERROR는 세지 않는다(30)" 30 "세지 않는다" "$p" --root "$d" --state-dir "$sd" wait P4 --interval 0
-  pr_view OPEN "$tip" "[$(vc C5 ERROR "$tip" none 'usage limit'), $(vc C6 ERROR "$tip" none '게이트를 돌리지 못했다')]"
+  pr_view OPEN "$tip" "[$(vc C5 ERROR "$tip" none 'usage limit'), $(vc C6 ERROR "$tip" none '- 게이트 오류: 환경 진단 실패 rate limit')]"
   expect "ERROR 1회는 rerun 안내(3)" 3 "rerun P4" "$p" --root "$d" --state-dir "$sd" wait P4 --interval 0
   printf '[{"databaseId": 55, "headSha": "%s", "status": "completed", "conclusion": "failure"}]' "$tip" > "$FAKE_GH/run-list.json"
   printf '[{"databaseId": 77, "headSha": "%s", "status": "completed", "conclusion": "failure"}]' "$tip" > "$FAKE_GH/run-list-other.json"
   expect "rerun: 그 끝의 job을 다시" 0 "job 55" "$p" --root "$d" --state-dir "$sd" rerun P4
   expect "gh run rerun 호출" 0 "run rerun 55" cat "$FAKE_GH/calls"
+  pr_view OPEN "$tip" "[$(vc OLD ERROR "$tip" none), $(vc NEW ERROR "$tip" none | sed 's/base=0000000/base=1234567/')]"
+  expect "rerun: 마지막 검수 뒤 대상 이동" 4 "pr-row.sh update P4" "$p" --root "$d" --state-dir "$sd" rerun P4
+  expect "옛 workflow를 다시 돌리지 않는다" 0 "1" grep -c 'run rerun 55' "$FAKE_GH/calls"
+  pr_view OPEN "$tip" "[$(vc C6 ERROR "$tip" none)]"
   printf '[{"databaseId": 55, "attempt": 2, "headSha": "%s", "status": "in_progress", "conclusion": ""}]' "$tip" > "$FAKE_GH/run-list.json"
   expect "다른 workflow의 실패가 섞여도 처리한 판정은 다시 세지 않고 기다린다(시간 한도에서 ERROR)" 13 "판정·병합이 없다" "$p" --root "$d" --state-dir "$sd" wait P4 --interval 0 --timeout 0
   rm -f "$FAKE_GH/run-list-other.json"
@@ -3174,6 +3259,13 @@ SH
   # 병렬: P5가 병합되면 P6의 PASS는 병합되지 않는다(held-base) → update(인접 행 줄 삭제 충돌을 풂) → 다시 submit
   rm -f "$FAKE_GH/run-list.json"
   pr_row "$d" "$sd" P5 && pr_row "$d" "$sd" P6 || { echo "FAIL P5·P6 준비"; fails=$((fails+1)); return; }
+  # 다른 행에서 환경 설정이 추가되면 update 직후 검사에서 갱신된 설정과 트리를 함께 본다.
+  sed -i.bak '/^## autopilot/a\
+- `환경 준비`: `test -f P5.txt && touch .gitignored-ready`\
+- `환경 진단`: `test -f .gitignored-ready && echo 갱신확인`' "$d-P5/CLAUDE.md"
+  rm -f "$d-P5/CLAUDE.md.bak"
+  echo .gitignored-ready >> "$d-P5/.gitignore"
+  git -C "$d-P5" commit -qam "환경 설정" || { fails=$((fails+1)); return; }
   echo 11 > "$FAKE_GH/next-pr"; "$p" --root "$d" --state-dir "$sd" submit P5 --report "$rep" >/dev/null
   echo 12 > "$FAKE_GH/next-pr"; "$p" --root "$d" --state-dir "$sd" submit P6 --report "$rep" >/dev/null
   tip=$(git -C "$d-P5" rev-parse HEAD)
@@ -3188,6 +3280,8 @@ SH
   expect "update: 대상과 행 브랜치가 각각 지운 의존을 모두 뺀다" 0 "의존: 없음 — 영역: Q2.txt" cat "$d-P6/docs/plans/plan_q.md"
   expect "update는 merge 커밋(rebase 없음): 이전 끝이 조상" 0 "" git -C "$d-P6" merge-base --is-ancestor "$tip" HEAD
   expect "update 뒤 행 상태 진행" 0 "진행" $rsh get P6 status
+  expect "update 직후 새 준비·진단으로 검사" 0 "검사 통과" "$here/row-check.sh" --root "$d" --state-dir "$sd" P6
+  expect "갱신된 의존성이 행 worktree에 있다" 0 "" test -f "$d-P6/.gitignored-ready"
   expect "다시 submit은 fast-forward push" 0 "PR #12 에 끝" "$p" --root "$d" --state-dir "$sd" submit P6 --report "$rep"
   expect "원격 행 브랜치 = 새 끝" 0 "$(git -C "$d-P6" rev-parse HEAD)" git -C "$o" rev-parse ap-P6
   expect "update는 행 브랜치에만 썼다: 원격 main은 P5 병합 그대로" 0 "$m" git -C "$o" rev-parse main

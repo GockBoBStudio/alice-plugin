@@ -8,15 +8,15 @@
 #   2. 검사·병합 잠금(<상태 디렉터리 옆>/check.lock, row-check.sh·merge-row.sh와 같은 잠금) 안에서 돈다.
 #   3. 미리보기: mktemp -d 아래 git worktree add --detach <끝>. 대상이 끝의 조상이 아니면 git merge --no-ff --no-commit <대상>
 #      (충돌이면 gates.merge=conflict로 게이트 실패). preview_tree = 그 인덱스의 트리.
-#   4. 설정 "미리보기 준비"(있으면) → "검사"(설정 "통합 필요"가 대상과의 병합 기준에 비해 출력을 내면 "전체 검사") →
-#      행 인수가 명령이면 그 명령(ap-status.sh --accept-cmd, 대상 계획 파일). 셋 다 ap-run.sh "시간 한도"로 미리보기에서 돈다.
+#   4. 설정 "환경 준비" → "환경 진단"(각각 있으면) → "검사"(설정 "통합 필요"가 대상과의 병합 기준에 비해 출력을 내면 "전체 검사") →
+#      행 인수가 명령이면 그 명령(ap-status.sh --accept-cmd, 대상 계획 파일). 모두 ap-run.sh "시간 한도"로 미리보기에서 돈다.
 #      설정은 본 worktree(대상 쪽)에서 읽는다(행 브랜치가 고친 검사로 돌지 않게).
 #   5. changeset.sh --head <끝> --base <대상과 끝의 병합 기준>: 영역 밖·다른 행 겹침·T1 후보·의도 diff(대상 쪽 스크립트).
 #   6. 초안 <상태 디렉터리 옆>/verdicts/<행>/<시각>-<pid>.json을 쓰고 경로를 마지막 줄에 낸다. 실행 기록은 runs/<행>/<시각>-review-*/.
 # exit 0  게이트 통과, 판단할 항목 없음
 #      1  게이트 실패(충돌·검사·인수): 검수자는 FAIL로 확정한다
-#      10 게이트는 통과했지만 판단할 항목(changeset needs_judgment: T1 후보·의도 diff·영역 밖·겹침)이 있다
-#      3  게이트를 돌리지 못했다(준비 실패·검사를 띄우지 못함·changeset 오류): 초안의 error에 사유. 검수자는 ERROR로 확정한다
+#      10 전제 없음(초안 prerequisite, ESCALATE) 또는 게이트는 통과했지만 판단할 항목(changeset needs_judgment: T1 후보·의도 diff·영역 밖·겹침)이 있다
+#      3  게이트를 돌리지 못했다(준비·진단 실패·검사를 띄우지 못함·changeset 오류): 초안의 error에 사유. 검수자는 ERROR로 확정한다
 #      2  쓰는 법·상태 오류(행 상태·worktree·브랜치 없음, 행 worktree가 깨끗하지 않음, 행이 대상 계획에 없음). 초안을 쓰지 않는다
 main() {
 set -u
