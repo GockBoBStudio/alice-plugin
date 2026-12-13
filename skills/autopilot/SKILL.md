@@ -38,7 +38,7 @@ description: 사용자가 자리를 비운 채 계획 파일의 남은 행을 �
 
 ## 3. 행 처리 고리 (메인은 지휘만)
 **턴 규칙(대화형 CLI).** 메인은 긴 작업을 붙잡지 않는다.
-- `dispatch.sh`·`row-check.sh`·`pr-row.sh wait`·`merge-row.sh`는 반드시 백그라운드 작업으로 띄우고(Bash `run_in_background`, REPL은 await하지 않거나 짧은 timeout으로 넘긴다) 그 턴을 끝낸다.
+- `dispatch.sh`·`row-check.sh`·`pr-row.sh wait`·`merge-row.sh`는 반드시 백그라운드 작업으로 띄우고(Bash `run_in_background`, REPL이면 짧은 `.timeout()`으로 백그라운드로 넘긴다) 그 턴을 끝낸다.
 - 끝나면 Claude Code가 완료 알림으로 다음 턴을 시작한다. 그때 결과(종료 코드·출력)를 보고 다음 한 단계만 정해 다시 백그라운드로 띄운다. 짧은 명령(`ap-status.sh`·`rowstate.sh`·`pr-row.sh submit·update·sync`)은 그 턴 안에서 돌려도 된다.
 - 여러 행이나 여러 단계(고르기→위임→검사→제출→대기→다음 행)를 한 스크립트 루프로 묶어 끝까지 await하지 않는다. 그러면 턴이 끝나지 않아 사용자가 말하려면 중단해야 하고, 중단하면 그 안의 dispatch·wait가 함께 죽어 실행자가 반쯤 남는다(끊김, §4).
 - 그래서 메인은 턴 사이에 대기 상태로 있고, 사용자 요청과 PR 실패 알림을 바로 받는다.

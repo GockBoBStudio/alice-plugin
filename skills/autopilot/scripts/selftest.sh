@@ -970,6 +970,7 @@ case "${FAKE_OUT:-}" in
         printf '{"status":"SUCCESS","response":"","denied_actions":[{"action":"read_file","display_name":"ReadFile"}],"conversation_id":"conv-agy-1"}\n'; exit 0 ;;
   denyjson) printf '{"status":"SUCCESS","response":"","denied_actions":[{"action":"read_file","display_name":"ReadFile"}],"conversation_id":"conv-agy-1"}\n'; exit 0 ;;
   empty) exit 0 ;;
+  noisy) echo "시험 로그: no output produced — headless mode cannot prompt (읽은 소스의 글)" >&2 ;;
 esac
 case "$name" in
   agy) printf '{"status":"done","response":"가짜 agy","denied_actions":[],"conversation_id":"conv-agy-1"}\n' ;;
@@ -1141,6 +1142,8 @@ t_dispatch() {
   dpreset
   FAKE_OUT=empty expect "출력이 비면 exit 1" 1 "비었다" dp R5 --skip codex --quota-json "$(quota grok)"
   dpreset
+  FAKE_OUT=noisy expect "거부 문구가 출력에 있어도 결과가 있으면 exit 0(문구만으로 실패로 보지 않는다)" 0 "가짜 codex 마지막 메시지" dp R5 --quota-json "$(quota codex)"
+  dpreset
   FAKE_SLEEP=8 expect "시간 한도(설정 4초)를 넘기면 exit 1과 사유" 1 "시간 한도 4초를 넘겨 멈췄다" dp R5 --skip codex --skip grok --quota-json "$(quota agy)"
   expect "한도 뒤 pid는 지운다" 1 "" "$here/rowstate.sh" --state-dir "$st" get R5 pid
   # 점유와 중복
@@ -1205,13 +1208,18 @@ t_dispatch() {
   expect "Claude 새 위임 프롬프트에 그 경로에서만 일한다" 0 "이 경로에서만 일한다" cat "$(ls -d "$sandbox/runs/R6"/*-claude | tail -1)/prompt.md"
   expect "Claude 차례는 pid를 남기지 않는다" 1 "" "$here/rowstate.sh" --state-dir "$st" get R6 pid
   [ ! -f "$sandbox/runs/R6/sent.md" ] && echo "ok   보내기 전에는 발송 기록(sent.md)을 쓰지 않는다" || { echo "FAIL Claude 차례에 sent.md를 미리 씀"; fails=$((fails+1)); }
+  "$here/rowstate.sh" --state-dir "$st" set R6 started_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"   # 모래상자 시간 한도는 4초
   expect "진행 중인 Claude 행이 있으면 Claude는 점유" 0 "claude: 행 R6 이 점유" dp --dry-run R5 --quota-json "$(quota claude)"
   expect "--sent는 행의 실행 디렉터리만 받는다" 2 "실행 디렉터리" dp R6 --sent "$sandbox" --session agent-1
   expect "메인이 보낸 뒤 --sent로 발송·세션을 적는다" 0 "발송 기록" dp R6 --sent "$(ls -d "$sandbox/runs/R6"/*-claude | tail -1)" --session agent-1
   expect "--sent 뒤 sent.md" 0 "brief.sh 행=R6" cat "$sandbox/runs/R6/sent.md"
   expect "--sent의 세션" 0 "agent-1" "$here/rowstate.sh" --state-dir "$st" get R6 session
   expect "--sent 뒤 agent_at(서브에이전트가 도는 동안)" 0 "T" "$here/rowstate.sh" --state-dir "$st" get R6 agent_at
+  "$here/rowstate.sh" --state-dir "$st" set R6 agent_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   expect "보낸 Claude 서브에이전트는 검사 전까지 Claude를 점유" 0 "claude: 행 R6 이 점유" dp --dry-run R5 --quota-json "$(quota claude)"
+  "$here/rowstate.sh" --state-dir "$st" set R6 agent_at=2026-01-01T00:00:00Z
+  expect "보낸 지 시간 한도가 지난 Claude 발송은 점유하지 않는다(중단으로 서브에이전트가 죽음)" 0 "실행자: claude" dp --dry-run R5 --quota-json "$(quota claude)"
+  "$here/rowstate.sh" --state-dir "$st" set R6 agent_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   expect "Claude 재개는 SendMessage" 20 "SendMessage(to: agent-1)" dp R6 --grade 중 --fix "$fx" --quota-json "$(quota)"
   expect "Claude 재개 프롬프트에도 행 worktree 경로(머리 바로 뒤)" 0 "# 이어 가는 지시: 행 R6
 

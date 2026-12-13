@@ -31,7 +31,8 @@
 #   보내기 전 brief.sh --check를 통과해야 한다.
 # 실행자 고르기(새 위임): executors.tsv의 줄 순서(우선순위)대로, 잔량 eligible이고 다른 행이 점유하지 않은 첫 실행자.
 #   점유: 실행자가 실제로 일하는 동안만이다. 다른 행 상태 파일의 실행자 가운데 그 행의 pid가 살아 있는 dispatch.sh·ap-run.sh이거나
-#   (셸 실행자), 상태 진행이고 pending(발송 대기)·agent_at(보낸 뒤 row-check.sh 전)이 있는 것(Claude 실행자). 상태 "진행"만으로는 점유하지 않는다:
+#   (셸 실행자), 상태 진행이고 pending(발송 대기)·agent_at(보낸 뒤 row-check.sh 전)이 있는 것(Claude 실행자, 보낸 지 "시간 한도"가 지나면
+#   서브에이전트가 끊긴 것으로 보고 놓는다). 상태 "진행"만으로는 점유하지 않는다:
 #   검사·검수·FAIL 수정 대기·PR 대기 중인 행과 끊긴 행(pid가 죽음)은 실행자를 놓고, FAIL 지적을 받은 행은 수정 위임(--fix) 때 다시 잡는다.
 #   고르기부터 점유 기록(상태·자기 pid)까지는 전역 잠금(<상태 디렉터리 옆>/dispatch.lock) 안에서 한다.
 # 셸 실행자는 ap-run.sh(시간 한도 = 설정 "시간 한도")로 감싸 행 worktree에서 띄우고 끝날 때까지 기다린다.
@@ -301,6 +302,13 @@ for f in "$tsv" ${user_tsv:+"$user_tsv"}; do
 done
 tsv_rows() { grep -hv '^#' "$tsv" ${user_tsv:+"$user_tsv"} | awk -F'\t' 'NF != 7 || $1 == "실행자" { next } !($1 in o) { ord[++n] = $1 } { o[$1] = $0 } END { for (i = 1; i <= n; i++) print o[ord[i]] }'; }
 tsv_names() { tsv_rows | cut -f1; }
+# claude_stale <행>: 그 행의 Claude 발송(agent_at, 없으면 started_at)이 시간 한도보다 오래됐으면 0
+claude_stale() {
+  local t lim
+  t=$(rs get "$1" agent_at 2>/dev/null || rs get "$1" started_at 2>/dev/null) || return 1
+  lim=$(cfg "시간 한도" 2>/dev/null) || return 1
+  jq -en --arg t "$t" --argjson lim "$lim" '(now - ($t | fromdateiso8601)) > $lim' >/dev/null 2>&1
+}
 busy_by() { # <실행자>: 점유한 다른 행 ID(실행자가 실제로 일하는 행: pid가 살아 있거나, Claude 발송 대기·보낸 뒤 검사 전)
   local r e p
   for r in $(rs rows); do
@@ -309,9 +317,12 @@ busy_by() { # <실행자>: 점유한 다른 행 ID(실행자가 실제로 일하
     [ "$e" = "$1" ] || continue
     p=$(rs get "$r" pid 2>/dev/null || true)
     if alive "$p"; then echo "$r"; return 0; fi
-    # Claude 실행자: 진행 중인 행의 발송 대기·보낸 뒤 검사 전(다른 상태로 옮긴 행은 서브에이전트가 끝났다)
+    # Claude 실행자: 진행 중인 행의 발송 대기·보낸 뒤 검사 전(다른 상태로 옮긴 행은 서브에이전트가 끝났다).
+    #   보낸 지(agent_at, 없으면 started_at) 설정 "시간 한도"가 지났으면 서브에이전트가 끊긴 것으로 보고 점유하지 않는다(중단으로 함께 죽은 경우)
     [ "$(rs get "$r" status 2>/dev/null || true)" = 진행 ] || continue
-    if rs get "$r" pending >/dev/null 2>&1 || rs get "$r" agent_at >/dev/null 2>&1; then echo "$r"; return 0; fi
+    if rs get "$r" pending >/dev/null 2>&1 || rs get "$r" agent_at >/dev/null 2>&1; then
+      claude_stale "$r" || { echo "$r"; return 0; }
+    fi
   done
   return 1
 }
@@ -545,32 +556,36 @@ read_session() {
   return 0
 }
 # did_nothing: exit 0으로 끝난 실행자가 일을 하지 못했으면 사유를 내고 0, 했으면 1.
-#   알려진 headless 거부 문구(stdout·stderr), JSON의 denied_actions가 있고 응답(response·result)이 빔, 출력·결과가 빔
+#   판정은 결과가 비었는지로만 한다: JSON 출력이면 response·result, 결과 칸이 file:이면 그 파일(과 stdout), 아니면 stdout.
+#   거부 문구(stderr·stdout)와 JSON denied_actions는 사유에만 덧붙인다(문구만으로 실패로 보지 않는다: 시험 로그·읽은 소스에 같은 글이 나올 수 있다)
 deny_phrases='headless mode cannot prompt
 no output produced
 cannot prompt for permission'
 did_nothing() {
-  local f p d resp
-  for f in "$out/output" "$out/stderr"; do
-    [ -f "$f" ] || continue
+  local f p d resp empty="" why=""
+  if jq -e 'type == "object" and (has("response") or has("result"))' "$out/output" >/dev/null 2>&1; then
+    resp=$(jq -r '(.response // .result // "") | tostring' "$out/output" 2>/dev/null | tr -d '[:space:]')
+    [ -n "$resp" ] || empty="응답(response·result)이 비었다"
+  else
+    case "$r_spec" in
+      file:*) [ -n "$(tr -d '[:space:]' < "$out/${r_spec#file:}" 2>/dev/null)" ] || [ -n "$(tr -d '[:space:]' < "$out/output" 2>/dev/null)" ] || empty="출력과 결과 파일(${r_spec#file:})이 비었다" ;;
+      *) [ -n "$(tr -d '[:space:]' < "$out/output" 2>/dev/null)" ] || empty="출력(stdout)이 비었다" ;;
+    esac
+  fi
+  [ -n "$empty" ] || return 1
+  d=$(jq -r 'if type == "object" then [(.denied_actions // [])[] | (.action // .display_name // tostring)] | join(", ") else "" end' "$out/output" 2>/dev/null || true)
+  [ -z "$d" ] || why="권한 거부(denied_actions: $d)"
+  for f in "$out/stderr" "$out/output"; do
+    [ -f "$f" ] && [ -z "$why" ] || continue
     while IFS= read -r p; do
       [ -n "$p" ] || continue
-      if grep -qiF -- "$p" "$f"; then printf '권한 거부(%s: %s)' "$(basename "$f")" "$(grep -iF -m1 -- "$p" "$f" | cut -c1-300)"; return 0; fi
+      if grep -qiF -- "$p" "$f"; then why="권한 거부($(basename "$f"): $(grep -iF -m1 -- "$p" "$f" | cut -c1-300))"; break; fi
     done <<EOF
 $deny_phrases
 EOF
   done
-  if jq -e 'type == "object"' "$out/output" >/dev/null 2>&1; then
-    d=$(jq -r '[(.denied_actions // [])[] | (.action // .display_name // tostring)] | join(", ")' "$out/output" 2>/dev/null)
-    resp=$(jq -r '(.response // .result // "") | tostring' "$out/output" 2>/dev/null | tr -d '[:space:]')
-    if [ -z "$resp" ] && [ -n "$d" ]; then printf '권한 거부(denied_actions: %s), 응답이 비었다' "$d"; return 0; fi
-    if [ -z "$resp" ] && jq -e 'has("response") or has("result")' "$out/output" >/dev/null 2>&1; then printf '응답(response·result)이 비었다'; return 0; fi
-  fi
-  case "$r_spec" in
-    file:*) [ -n "$(tr -d '[:space:]' < "$out/${r_spec#file:}" 2>/dev/null)" ] || [ -n "$(tr -d '[:space:]' < "$out/output" 2>/dev/null)" ] || { printf '출력과 결과 파일(%s)이 비었다' "${r_spec#file:}"; return 0; } ;;
-    *) [ -n "$(tr -d '[:space:]' < "$out/output" 2>/dev/null)" ] || { printf '출력(stdout)이 비었다'; return 0; } ;;
-  esac
-  return 1
+  printf '%s%s' "$empty" "${why:+, $why}"
+  return 0
 }
 # set_pid <pid>: pid와 그 시작 시각(abort-row.sh가 pid 재사용을 가린다)을 함께 적는다
 set_pid() {

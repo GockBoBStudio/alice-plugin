@@ -212,6 +212,8 @@ EOF
     pid=$(rs get "$id" pid 2>/dev/null || true)
     if [ -n "$pid" ]; then
       if alive "$pid"; then pidcol="$pid 살아 있음"; else pidcol="$pid 없음"; fi
+    elif at=$(rs get "$id" agent_at 2>/dev/null); then pidcol="Claude 보냄 $at"
+    elif rs get "$id" pending >/dev/null 2>&1; then pidcol="Claude 발송 대기"
     fi
     case "$rec" in
       진행|"병합 대기"|"PR 대기") okp="열림" ;;
