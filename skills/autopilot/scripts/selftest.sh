@@ -524,6 +524,11 @@ t_brief-sources() {
   printf -- '| R5 설명 | R9 |\n| R7 표만 있는 행 | 남음 |\n' >> "$sandbox/docs/plans/plan_b.md"
   expect "체크리스트 행이 있으면 다른 파일의 표 행은 후보가 아니다" 0 "R5 빠진 경로 재건" brief R5
   expect "체크리스트 행이 없으면 표 행을 쓴다" 0 "R7 표만 있는 행" brief R7
+  # 코드 펜스 안의 예시 줄과 "## 행" 절 밖의 줄은 행이 아니다(ap-status.sh·plan-row.sh와 같은 규칙)
+  printf -- '\n```\n- [ ] R5 예시 줄\n```\n' >> "$sandbox/docs/plans/plan_b.md"
+  expect "펜스 안의 예시 줄은 행이 아니다" 0 "R5 빠진 경로 재건" brief R5
+  printf -- '\n## 메모\n- [ ] R5 절 밖의 줄\n## 행\n' >> "$sandbox/docs/plans/plan_b.md"
+  expect "## 행 절 밖의 줄은 행이 아니다" 0 "R5 빠진 경로 재건" brief R5
   printf -- '- [ ] R5 같은 ID\n' >> "$sandbox/docs/plans/plan_b.md"
   expect "두 곳에 있는 행" 2 "행 R5 가 여러 곳에 있다" brief R5
 }
