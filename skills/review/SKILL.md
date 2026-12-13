@@ -27,10 +27,12 @@ description: 행 브랜치(또는 PR)를 작업 세션과 문맥을 나누지 �
 2. **검수자(새 문맥 서브에이전트, 읽기 전용):** 아래 지시로 띄운다. 작업 세션의 대화·보고 요약 말고 원본(diff, 행, 제출 보고 파일)을 준다.
    - Spec: 인수와 완료 조건을 하나씩, 게이트 출력으로 확인하거나 직접 실행해 근거를 단다. 범위 밖 변경, 행에 없는 기능.
    - Standards: 프로젝트 CLAUDE.md 보호 원칙 표와 주의사항 위반. 구조: 같은 일을 하는 장치가 하나로 모였나, 새 장치가 기존 것과 겹치지 않나(겹치면 통일 형태를 지적으로). 코드 냄새는 메모(`block: false`)다.
-3. **적대적 갈래(첫 전체 검수에서만):** Codex 플러그인이 있으면 보고만 하는 적대적 리뷰를 돌린다.
-   `node <codex 플러그인>/scripts/codex-companion.mjs adversarial-review --wait --scope branch --base <대상> --cwd <행 worktree>`.
-   지적을 고치는 스킬(`adversarial-fix-loop`)은 검수에서 쓰지 않는다. 재검수(재작업 뒤)는 앞 지적과 게이트만 다시 본다.
-4. **주석:** 첫 전체 검수에서 `pstack:comment-sicko` 서브에이전트에 행 diff를 넘긴다(읽기 전용: 파일을 고치지 말고 지울 주석·MUST KILL 목록만 보고, 행 worktree 절대 경로, diff 범위는 기준 커밋..끝). 받아들인 것은 `block: false` 지적으로 넣는다.
+3. **적대적 갈래(첫 전체 검수에서만):** [adversarial.md](adversarial.md) 원문에 검토 자료(행 worktree 절대 경로, diff 범위 기준 커밋..끝, 행 원문)를 붙여 질문 파일을 만든다.
+   검수자와 다른 계열의 모델이 보게 한다: `../autopilot/scripts/ask.sh --panel`에서 부르는 법이 `셸`인 첫 도구로
+   `ask.sh --root <행 worktree> <도구> <질문 파일>`. 그런 도구가 없거나 실패하면(exit 1·2) 새 문맥 Claude 서브에이전트에 같은 질문 파일을 준다.
+   받아들인 지적은 axis `adversarial`로 넣는다. 재현 근거(evidence)가 있는 high·medium만 `block: true` 후보이고, 나머지는 `block: false`.
+   재검수(재작업 뒤)는 앞 지적과 게이트만 다시 본다.
+4. **주석(첫 전체 검수에서만):** [comment-audit.md](comment-audit.md) 원문에 같은 검토 자료를 붙여 새 문맥 서브에이전트(읽기 전용)로 돌린다. 받아들인 것은 `block: false` 지적으로 넣는다.
 5. **확정:** 지적을 JSON 파일로 모아 `verdict.sh finalize <초안> <값> --findings <파일> [--note <글>] [--t1-approved]`.
    스크립트가 막는 것: 게이트 실패·차단 지적이 있는 PASS, 근거 없는 FAIL, 판단 항목이 있는데 근거 없는 PASS, 초안 뒤 끝이 움직임.
    - T1 후보는 사용자가 승인했을 때만 `--t1-approved`로 PASS다. 아니면 ESCALATE.

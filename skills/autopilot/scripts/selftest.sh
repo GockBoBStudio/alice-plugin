@@ -533,11 +533,13 @@ t_skill-text() {
   expect "autopilot은 검수 스킬을 부른다" 0 "" grep -qF '../review/SKILL.md' "$ap"
   expect "autopilot은 작업 스킬을 가리킨다" 0 "" grep -qF '../work/SKILL.md' "$ap"
   expect "검수는 작업 대화를 받지 않는다" 0 "" grep -qF '작업 세션의 대화는 받지 않는다' "$skill"
-  expect "검수에서 고치는 스킬을 쓰지 않는다" 0 "" grep -qF '지적을 고치는 스킬(`adversarial-fix-loop`)은 검수에서 쓰지 않는다' "$skill"
-  expect "comment-sicko 서브에이전트" 0 "" grep -qF 'pstack:comment-sicko' "$skill"
-  expect "읽기 전용" 0 "" grep -qF '파일을 고치지 말고 지울 주석·MUST KILL 목록만 보고' "$skill"
+  expect "검수는 코드를 고치지 않는다" 0 "" grep -qF '코드 수정·커밋·push' "$skill"
+  expect "주석 점검 지시" 0 "" grep -qF 'comment-audit.md' "$skill"
+  expect "적대적 갈래는 모델 표의 자문 도구" 0 "" grep -qF 'ask.sh --panel' "$skill"
+  expect "주석 점검은 읽기 전용" 0 "" grep -qF '파일을 고치지 않고 보고만 한다' "$here/../../review/comment-audit.md"
+  expect "적대적 갈래도 읽기 전용" 0 "" grep -qF '파일을 고치지 않고' "$here/../../review/adversarial.md"
   expect "행 worktree 절대 경로" 0 "" grep -qF '행 worktree 절대 경로' "$skill"
-  expect "diff 범위" 0 "" grep -qF 'diff 범위는 기준 커밋..끝' "$skill"
+  expect "diff 범위" 0 "" grep -qF 'diff 범위 기준 커밋..끝' "$skill"
   # 메인 턴 규칙: 긴 스크립트는 백그라운드로 띄우고 턴을 끝낸다, 한 단계씩, 루프로 묶지 않는다
   expect "턴 규칙: 백그라운드로 띄우고 턴을 끝낸다" 0 "" grep -qF '반드시 백그라운드 작업으로 띄우고' "$ap"
   expect "턴 규칙: 다음 한 단계만" 0 "" grep -qF '다음 한 단계만 정해 다시 백그라운드로 띄운다' "$ap"
@@ -1485,6 +1487,16 @@ t_dispatch() {
   printf '{"min_5h": 75}\n' > "$sandbox/home/.config/alice/quota.json"
   expect "~/.config/alice/quota.json의 min_5h가 잔량 기준 기본값" 0 "75.0" env HOME="$sandbox/home" python3 -I -B -c 'import importlib.util, sys; s = importlib.util.spec_from_file_location("q", sys.argv[1]); m = importlib.util.module_from_spec(s); s.loader.exec_module(m); print(m.user_min_5h())' "$here/agent-quota.py"
   rm -f "$sandbox/home/.config/alice/quota.json"
+  # ask.sh: 모델 표의 자문 칸과 실행자 표의 자문 틀로 한 번 묻는다
+  local ak="$sandbox/askroot"; rm -rf "$ak"; mkdir -p "$ak"; printf '질문\n' > "$sandbox/ask-q.md"
+  askx() { env PATH="$sandbox/fakebin:$sandbox/toolbin:/usr/bin:/bin" HOME="$sandbox/home" FAKE_LOG="$sandbox/fakelog" "$here/ask.sh" "$@"; }
+  expect "ask: 패널은 자문 칸이 있는 도구와 부르는 법" 0 "codex	gpt-6.3-astra@low	셸" askx --panel
+  expect "ask: 자문 칸이 -인 도구는 거부" 2 "자문 칸이 -다" askx --root "$ak" grok "$sandbox/ask-q.md"
+  expect "ask: claude는 메인이 Agent로(exit 20과 model·effort)" 20 "effort: high" askx --root "$ak" claude "$sandbox/ask-q.md"
+  expect "ask: 셸 도구의 답(자문결과 칸)" 0 "가짜 codex 마지막 메시지" askx --root "$ak" codex "$sandbox/ask-q.md"
+  expect "ask: 자문 틀은 읽기 전용 모드" 0 "arg=read-only" cat "$(lastlog codex)"
+  expect "ask: json 자문결과" 0 "가짜 agy" askx --root "$ak" agy "$sandbox/ask-q.md"
+  FAKE_OUT=empty expect "ask: 답이 비면 exit 1" 1 "답 없음" askx --root "$ak" agy "$sandbox/ask-q.md"
   # 잔량 조회: 켠 도구만 보고, 명령이 없는 도구는 그 도구만 불가, 상태줄 캐시가 없는 claude는 막지 않는다
   env PATH="$sandbox/toolbin:/usr/bin:/bin" HOME="$sandbox/home" python3 -I "$here/agent-quota.py" > "$sandbox/aq.json" 2>&1
   expect "잔량: 명령이 없는 도구는 그 도구만 불가" 0 "true" jq -e '.codex.eligible == false and (.codex.reason | test("PATH에 없다")) and .agy.eligible == false' "$sandbox/aq.json"
