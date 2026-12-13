@@ -190,7 +190,7 @@ case "$cmd" in
     pr=$(rs get "$row" pr 2>/dev/null || true)
     [ -n "$pr" ] || pr=$(gh_ pr list --head "$branch" --state open --json number --jq '.[0].number // empty' 2>/dev/null || true)
     if [ -z "$pr" ]; then
-      goal=$(cd "$main_wt" && for g in $pglob; do [ -f "$g" ] && grep -hF -- " $row " "$g"; done | grep -m1 -E '^- \[ \] ' | sed -e 's/^- \[ \] //' -e 's/ — .*//')
+      goal=$(cd "$main_wt" && for g in $pglob; do [ -f "$g" ] && grep -hF -- " $row " "$g"; done | grep -m1 -E "^- \[ \] (보류-[^ ]+ )?$(printf '%s' "$row" | sed 's/[.]/\\./g') " | sed -e 's/^- \[ \] //' -e 's/ — .*//')
       url=$(gh_ pr create --base "$target" --head "$branch" --title "$(pr_title "${goal:-$row}")" --body-file "$tmp/body.md") || die "gh pr create 실패"
       pr=$(printf '%s\n' "$url" | tail -1 | sed -E 's#.*/pull/([0-9]+).*#\1#')
       printf '%s' "$pr" | grep -Eq '^[0-9]+$' || die "PR 번호를 읽지 못했다: $url"
