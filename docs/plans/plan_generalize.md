@@ -17,7 +17,7 @@
 - [x] 7 문서: autopilot SKILL(T2 규칙·모델 예시), executors.md, SETUP.md, README
 - [x] 8 원칙 문서 13개를 alice 맥락의 한국어로 새로 쓰기, principles README·라이선스 파일·brief.sh 출처 문구 정리(외부 이름 없음)
 - [ ] 9 selftest 갱신과 전체 통과
-- [ ] 10 이 기계 `~/.config/alice/models.tsv`를 지금 구성대로 작성, 맥미니 안내
+- [x] 10 이 기계 `~/.config/alice/models.tsv`를 지금 구성대로 작성, 맥미니 안내
 - [x] 11 init: 기계에 models.tsv가 없으면 설치된 CLI를 감지해 줄을 제안하고 확인받아 쓴다(있으면 보여 주고 넘어간다)
 - [x] 12 init 질의 개선: 감지·코드로 답이 뚜렷한 설계 규칙은 "이렇게 하겠다"로 보고만 하고, 애매한 것만 묻는다
 - [x] 13 행 찾기: 같은 ID의 체크리스트 행이 있으면 표 행을 후보에서 뺀다(brief.sh rowmatch, 행 줄을 찾는 모든 스크립트를 한 규칙으로)
