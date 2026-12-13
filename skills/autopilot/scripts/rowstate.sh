@@ -37,6 +37,8 @@ spec() {
     session  str    "dispatch.sh"              "실행자 세션 ID(재개용)" \
     pending  path   "dispatch.sh"              "Claude 차례(exit 20)에 만든 실행 디렉터리: 메인이 그 prompt.md를 보내기를 기다린다. dispatch.sh --sent가 지운다" \
     pending_sha str "dispatch.sh"              "pending prompt.md의 sha256(끝 줄바꿈 뺌). claude-hook.sh가 Agent·SendMessage 프롬프트와 대조한다" \
+    agent_at time   "dispatch.sh --sent"       "Claude 실행자: 메인이 프롬프트를 보낸 시각. 서브에이전트가 도는 동안 Claude를 점유한다. row-check.sh·pr-row.sh submit·abort-row.sh가 지운다(실행자가 끝났다)" \
+    interrupted str "dispatch.sh(신호를 받을 때)" "실행이 끝나지 않고 끊김: dispatch.sh가 신호를 받아 실행자를 멈춘 사유와 시각. ap-status.sh가 끊김으로 보인다. 다음 발송(재개·새 위임)이 지운다" \
     started_at time "dispatch.sh"              "실행 시작 시각(UTC, YYYY-MM-DDTHH:MM:SSZ)" \
     reviews  int    "메인(자기 리뷰 패스를 끝낼 때)" "작업 쪽 자기 리뷰 패스 수(기록용). 병합 관문은 이것이 아니라 verdict다" \
     reviewed_tree sha "rowstate(reviews를 쓸 때)" "reviews를 쓴 때 행 worktree의 트리(커밋 안 한 변경 포함). 직접 쓰지 않는다(기록용)" \

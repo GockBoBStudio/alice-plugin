@@ -9,6 +9,6 @@
 - [ ] `scripts/ap-start.sh`가 exit 0인지 본다(설정·보호 원칙 절, claude-hook 등록과 이 세션에서 도는지, `.autopilot/` 무시, 도장 hook을 확인하고 고칠 줄을 낸다). claude-hook은 플러그인 alice의 `hooks/hooks.json`이 걸고, CLAUDE.md에 `## autopilot` 절이 없는 프로젝트에서는 아무것도 하지 않는다.
 - [ ] 사용자 값: 실행자 표는 `~/.config/alice/executors.tsv`에 바꿀 실행자 줄만 적는다(같은 이름 줄을 기본 표 위에 덮어쓰고, 새 이름은 끝에 붙는다). agy 5시간 잔량 기준은 `~/.config/alice/quota.json`에 `{"min_5h": 90}`.
 
-- [ ] PR 모드(선택, 검수 환경 2): CLAUDE.md `## autopilot`에 ``- `검수 환경`: `github-pr` ``. 프로젝트에 [검수 workflow](../review/github/README.md)를 `--merge-on-pass`·`contents: write`로 두고, `gh`가 로그인돼 있고 원격 `origin`이 있어야 한다. 행은 `scripts/pr-row.sh`로 PR을 내고 job의 판정을 따른다(SKILL §3b). `ap-start.sh`의 "검수 환경" 절이 확인한다.
+- [ ] PR 모드(선택, 검수 환경 2): CLAUDE.md `## autopilot`에 ``- `검수 환경`: `github-pr` ``. 프로젝트에 [검수 workflow](../review/github/README.md)를 `--merge-on-pass`·`contents: write`로 두고, `gh`가 로그인돼 있고 원격 `origin`이 있어야 한다. 행은 `scripts/pr-row.sh`로 PR을 내고 job의 판정을 따른다(SKILL §3b). `ap-start.sh`의 "검수 환경" 절이 확인한다. 검수 job은 ESCALATE를 실패로 띄우지 않는다(초록, 라벨 `alice:결정-필요`와 판정 코멘트로 알림): workflow는 `review/github/alice-review.yml` 틀대로 `gh-review.sh`의 exit 10을 성공으로 바꾼다(옛 틀을 복사한 프로젝트는 그 단계를 틀과 맞춘다). 브랜치 보호를 쓰는 저장소에서도 ESCALATE PR은 자동 병합되지 않는다(job은 PASS만 병합하고 ESCALATE면 auto-merge를 끈다).
 
 스크립트별 쓰는 법·종료 코드는 각 머리 주석에, 시험은 `scripts/selftest.sh <이름>`에 있다.

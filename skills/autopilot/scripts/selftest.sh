@@ -450,6 +450,17 @@ t_skill-text() {
   expect "읽기 전용" 0 "" grep -qF '파일을 고치지 말고 지울 주석·MUST KILL 목록만 보고' "$skill"
   expect "행 worktree 절대 경로" 0 "" grep -qF '행 worktree 절대 경로' "$skill"
   expect "diff 범위" 0 "" grep -qF 'diff 범위는 기준 커밋..끝' "$skill"
+  # 메인 턴 규칙: 긴 스크립트는 백그라운드로 띄우고 턴을 끝낸다, 한 단계씩, 루프로 묶지 않는다
+  expect "턴 규칙: 백그라운드로 띄우고 턴을 끝낸다" 0 "" grep -qF '반드시 백그라운드 작업으로 띄우고' "$ap"
+  expect "턴 규칙: 다음 한 단계만" 0 "" grep -qF '다음 한 단계만 정해 다시 백그라운드로 띄운다' "$ap"
+  expect "턴 규칙: 한 스크립트 루프로 묶지 않는다" 0 "" grep -qF '한 스크립트 루프로 묶어 끝까지 await하지 않는다' "$ap"
+  expect "턴 규칙: claude -p에서는 안 된다" 0 "" grep -qF 'claude -p' "$ap"
+  expect "PR 모드: submit 직후 wait 백그라운드는 필수" 0 "" grep -qF 'submit 직후 같은 턴에' "$ap"
+  expect "ESCALATE 뒤 --until-merged" 0 "" grep -qF 'pr-row.sh wait <행> --until-merged' "$ap"
+  expect "세션이 닫혀 있던 동안의 병합은 sync" 0 "" grep -qF '세션이 닫혀 있던 동안의 병합은 시작할 때 부르는 이 sync가 반영한다' "$ap"
+  expect "점유(31)는 대기다" 0 "" grep -qF '실행자 점유(dispatch exit 31)도 대기다' "$ap"
+  expect "FAIL·PR 대기 행은 점유하지 않는다" 0 "" grep -qF 'FAIL 수정 대기·PR 대기 중인 행은 실행자를 점유하지 않고' "$ap"
+  expect "끊김을 이어 가는 길" 0 "" grep -qF '판정 "끊김"' "$ap"
 }
 
 wrapped_form() {
@@ -616,11 +627,23 @@ t_status() {
   cs_repo_plan_reset
 
   # 진행: pid
-  rs set R1 status=진행 pid=$$
-  expect "진행 + 살아 있는 pid → exit 0" 0 "살아 있음" "$as" --root "$d" --state-dir "$sd"
+  local livepid; mkdir -p "$sandbox/stbin"; printf '#!/bin/bash\nsleep 30\n' > "$sandbox/stbin/dispatch.sh"
+  bash "$sandbox/stbin/dispatch.sh" & livepid=$!
+  rs set R1 status=진행 pid=$livepid
+  expect "진행 + 살아 있는 dispatch.sh pid → exit 0" 0 "살아 있음" "$as" --root "$d" --state-dir "$sd"
+  kill "$livepid" 2>/dev/null; wait "$livepid" 2>/dev/null
+  rs set R1 pid=$$
+  expect "pid가 살아 있어도 dispatch.sh·ap-run.sh가 아니면(pid 재사용) 끊김" 10 "끊김(pid $$ 가 살아 있지 않다)" "$as" --root "$d" --state-dir "$sd"
   sleep 0 & deadpid=$!; wait "$deadpid" 2>/dev/null
   rs set R1 pid="$deadpid"
-  expect "진행인데 pid가 없으면 exit 10" 10 "pid $deadpid 가 없다" "$as" --root "$d" --state-dir "$sd"
+  expect "진행인데 pid가 죽었으면 끊김(exit 10)" 10 "끊김(pid $deadpid 가 살아 있지 않다)" "$as" --root "$d" --state-dir "$sd"
+  expect "끊김은 판정 칸에 보인다" 0 "끊김" sh -c '"$1" --root "$2" --state-dir "$3" | grep "^R1 "' _ "$as" "$d" "$sd"
+  expect "끊김은 이어 가는 길을 알린다" 10 "dispatch.sh R1 --fix" "$as" --root "$d" --state-dir "$sd"
+  rs unset R1 pid; rs set R1 interrupted="신호 TERM 2026-12-13T00:00:00Z 실행 x" session=s-77
+  expect "신호로 멈춘 행(interrupted)도 끊김, 기록된 세션을 잇는다" 10 "세션 s-77 를 잇는다" "$as" --root "$d" --state-dir "$sd"
+  rs unset R1 interrupted session
+  expect "pid·끊김 표지가 없는 진행은 정상" 0 "" "$as" --root "$d" --state-dir "$sd"
+  rs set R1 pid="$deadpid"
   rs set R1 status="병합 대기"
   expect "병합 대기는 pid가 없어도 정상" 0 "" "$as" --root "$d" --state-dir "$sd"
 
@@ -942,6 +965,12 @@ name=$(basename "$0"); log="$FAKE_LOG/$name.$(date +%s).$$"
   rm -rf "$t"
 } > "$log" 2>&1
 [ -z "${FAKE_SLEEP:-}" ] || sleep "$FAKE_SLEEP"
+case "${FAKE_OUT:-}" in
+  deny) echo 'jetski: no output produced — a tool required the "read_file" permission that headless mode cannot prompt for, so it was auto-denied.' >&2
+        printf '{"status":"SUCCESS","response":"","denied_actions":[{"action":"read_file","display_name":"ReadFile"}],"conversation_id":"conv-agy-1"}\n'; exit 0 ;;
+  denyjson) printf '{"status":"SUCCESS","response":"","denied_actions":[{"action":"read_file","display_name":"ReadFile"}],"conversation_id":"conv-agy-1"}\n'; exit 0 ;;
+  empty) exit 0 ;;
+esac
 case "$name" in
   agy) printf '{"status":"done","response":"가짜 agy","denied_actions":[],"conversation_id":"conv-agy-1"}\n' ;;
   cursor-agent) printf '{"is_error":false,"result":"가짜 grok","session_id":"sess-grok-1"}\n' ;;
@@ -973,7 +1002,7 @@ dp() {
 # dpr <root> <인자...>: worktree를 골라 부른다
 dpr() {
   local root="$1"; shift
-  env PATH="$sandbox/fakebin:$sandbox/toolbin:/usr/bin:/bin" HOME="$sandbox/home" FAKE_LOG="$sandbox/fakelog" FAKE_EXIT="${FAKE_EXIT:-0}" FAKE_SLEEP="${FAKE_SLEEP:-}" \
+  env PATH="$sandbox/fakebin:$sandbox/toolbin:/usr/bin:/bin" HOME="$sandbox/home" FAKE_LOG="$sandbox/fakelog" FAKE_EXIT="${FAKE_EXIT:-0}" FAKE_SLEEP="${FAKE_SLEEP:-}" FAKE_OUT="${FAKE_OUT:-}" \
     FAKE_REMOTE="$sandbox/dp-remote.git" "$here/dispatch.sh" --root "$root" --state-dir "$sandbox/dpst" "$@"
 }
 lastlog() { ls -t "$sandbox/fakelog/$1".* 2>/dev/null | grep -v '\.prompt$' | head -1; }
@@ -1102,6 +1131,15 @@ t_dispatch() {
   # 실패와 시간 한도
   dpreset
   FAKE_EXIT=7 expect "실행자 실패는 exit 1" 1 "exit 7" dp R5 --skip codex --skip grok --quota-json "$(quota agy)"
+  # exit 0이어도 일을 못 했으면 exit 1(1.3-4: agy headless 권한 거부로 빈 응답)
+  dpreset
+  FAKE_OUT=deny expect "headless 권한 거부(빈 응답·denied_actions)는 exit 1" 1 "권한 거부" dp R5 --skip codex --skip grok --quota-json "$(quota agy)"
+  dpreset
+  FAKE_OUT=deny expect "agy 거부면 허용 규칙 안내" 1 "permissions.allow" dp R5 --skip codex --skip grok --quota-json "$(quota agy)"
+  dpreset
+  FAKE_OUT=denyjson expect "거부 문구 없이 JSON denied_actions·빈 응답만 있어도 exit 1" 1 "denied_actions: read_file" dp R5 --skip codex --skip grok --quota-json "$(quota agy)"
+  dpreset
+  FAKE_OUT=empty expect "출력이 비면 exit 1" 1 "비었다" dp R5 --skip codex --quota-json "$(quota grok)"
   dpreset
   FAKE_SLEEP=8 expect "시간 한도(설정 4초)를 넘기면 exit 1과 사유" 1 "시간 한도 4초를 넘겨 멈췄다" dp R5 --skip codex --skip grok --quota-json "$(quota agy)"
   expect "한도 뒤 pid는 지운다" 1 "" "$here/rowstate.sh" --state-dir "$st" get R5 pid
@@ -1113,7 +1151,7 @@ t_dispatch() {
   expect "다른 행은 점유된 실행자를 건너뛴다" 0 "grok: 행 R5 이 점유" dp --dry-run R6 --grade 중 --quota-json "$(quota grok claude)"
   expect "통과한 실행자가 모두 점유면 exit 31" 31 "점유" dp R6 --grade 중 --quota-json "$(quota grok)"
   wait "$bg"
-  expect "끝난 뒤에도 진행 중인 행의 실행자는 점유(리뷰·수정 대기)" 0 "grok: 행 R5 이 점유" dp --dry-run R6 --grade 중 --quota-json "$(quota grok claude)"
+  expect "끝난 진행 행(검사·검수·FAIL 수정 대기)은 실행자를 놓는다" 0 "실행자: grok" dp --dry-run R6 --grade 중 --quota-json "$(quota grok claude)"
   expect "통과한 실행자가 없으면 exit 30과 recheck_at" 30 "claude.recheck_at 1796725200" dp R6 --grade 중 --quota-json "$(quota)"
   # dispatch.sh가 신호를 받으면 ap-run과 실행자를 멈추고 pid·잠금을 치운다
   dpreset
@@ -1125,6 +1163,8 @@ t_dispatch() {
   sleep 0.3
   if pgrep -f 'sleep 23' >/dev/null; then echo "FAIL dispatch가 죽은 뒤 실행자가 남음"; fails=$((fails+1)); pkill -f 'sleep 23'; else echo "ok   dispatch가 죽으면 실행자도 멈춘다"; fi
   expect "신호 뒤 pid는 지운다" 1 "" "$here/rowstate.sh" --state-dir "$st" get R5 pid
+  expect "신호 뒤 끊김 표지(interrupted)" 0 "신호 TERM" "$here/rowstate.sh" --state-dir "$st" get R5 interrupted
+  expect "끊긴 행은 실행자를 점유하지 않는다" 0 "실행자: agy" dp --dry-run R6 --grade 중 --quota-json "$(quota agy)"
   if bash -c '. "$1/aplock.sh"; lock_take "$2" 1 probe 2>/dev/null' _ "$here" "$sandbox/dispatch.lock"; then echo "ok   신호로 끝난 dispatch는 잠금을 쥐고 있지 않다"; else echo "FAIL 잠금이 남음(1초 안에 못 잡음)"; fails=$((fails+1)); fi
   # 두 행을 동시에 띄워도 같은 실행자를 고르지 않는다(고르기~점유 기록은 잠금 안)
   dpreset; "$here/rowstate.sh" --state-dir "$st" set R5 status=보류-막힘
@@ -1133,6 +1173,7 @@ t_dispatch() {
   ( FAKE_SLEEP=2 dpr "$sandbox/dp-R6" R6 --grade 중 --quota-json "$(quota agy grok)" > "$sandbox/race6" 2>&1 ) &
   wait
   e5=$("$here/rowstate.sh" --state-dir "$st" get R5 executor); e6=$("$here/rowstate.sh" --state-dir "$st" get R6 executor)
+  expect "다시 발송하면 끊김 표지를 지운다" 1 "" "$here/rowstate.sh" --state-dir "$st" get R5 interrupted
   [ -n "$e5" ] && [ -n "$e6" ] && [ "$e5" != "$e6" ] && echo "ok   동시 발송은 서로 다른 실행자($e5, $e6)" || { echo "FAIL 동시 발송 실행자 R5=$e5 R6=$e6: $(cat "$sandbox/race5" "$sandbox/race6")"; fails=$((fails+1)); }
   git -C "$d" worktree remove --force "$sandbox/dp-R6"; git -C "$d" branch -q -D srd-R6
   rm -rf "$st/R6.json" "$sandbox/runs/R6"; "$here/rowstate.sh" --state-dir "$st" set R5 status=진행
@@ -1169,6 +1210,8 @@ t_dispatch() {
   expect "메인이 보낸 뒤 --sent로 발송·세션을 적는다" 0 "발송 기록" dp R6 --sent "$(ls -d "$sandbox/runs/R6"/*-claude | tail -1)" --session agent-1
   expect "--sent 뒤 sent.md" 0 "brief.sh 행=R6" cat "$sandbox/runs/R6/sent.md"
   expect "--sent의 세션" 0 "agent-1" "$here/rowstate.sh" --state-dir "$st" get R6 session
+  expect "--sent 뒤 agent_at(서브에이전트가 도는 동안)" 0 "T" "$here/rowstate.sh" --state-dir "$st" get R6 agent_at
+  expect "보낸 Claude 서브에이전트는 검사 전까지 Claude를 점유" 0 "claude: 행 R6 이 점유" dp --dry-run R5 --quota-json "$(quota claude)"
   expect "Claude 재개는 SendMessage" 20 "SendMessage(to: agent-1)" dp R6 --grade 중 --fix "$fx" --quota-json "$(quota)"
   expect "Claude 재개 프롬프트에도 행 worktree 경로(머리 바로 뒤)" 0 "# 이어 가는 지시: 행 R6
 
@@ -1785,8 +1828,8 @@ t_gh-review() {
   printf '#!/bin/bash\ncat > "$(dirname "$0")/fake-prompt.md"\necho "${CLAUDE_CODE_OAUTH_TOKEN:-없음}" > "$(dirname "$0")/fake-tok"\nprintf "%%s" "$FAKE_REPLY"\n' > "$fk"; chmod +x "$fk"
   gh() { env FAKE_REPLY="$1" "$g" --dir "$pv" --head "$head" --base "$base" --branch "${2:-srd-G1}" --dry-run --reviewer-cmd "$fk" --out "$o" ${3:+--body-file "$3"}; }
   expect "PASS: 게이트 통과·검수자 PASS(가역)" 0 "alice 검수: **PASS**" gh '{"value":"PASS","note":"좋다","reversible":true,"findings":[]}'
-  expect "가역 여부를 답하지 않은 PASS는 사람 결정" 1 "사람 결정 필요(비가역)" gh '{"value":"PASS","note":"좋다","findings":[]}'
-  expect "검수자가 비가역으로 본 PASS는 사람 결정" 1 "검수자: 스키마 삭제" gh '{"value":"PASS","note":"좋다","reversible":false,"reversible_why":"스키마 삭제","findings":[]}'
+  expect "가역 여부를 답하지 않은 PASS는 사람 결정(ESCALATE exit 10)" 10 "사람 결정 필요(비가역)" gh '{"value":"PASS","note":"좋다","findings":[]}'
+  expect "검수자가 비가역으로 본 PASS는 사람 결정" 10 "검수자: 스키마 삭제" gh '{"value":"PASS","note":"좋다","reversible":false,"reversible_why":"스키마 삭제","findings":[]}'
   expect "사람 결정 판정 파일: ESCALATE·irreversible" 0 "ESCALATE true" sh -c 'ls -t "$1"/*.final.json | head -1 | xargs jq -r "\"\(.value) \(.irreversible)\""' _ "$o"
   expect "브랜치 꼴로 행을 찾아 인수를 돌렸다" 0 "인수 명령 exit 0" sh -c 'cat "$1"/*.final.json | jq -r "\"인수 \(.gates.accept.kind) exit \(.gates.accept.exit)\""' _ "$o"
   expect "검수자는 reviewer.md 원문을 받는다" 0 "" grep -qF "너는 이 변경의 검수자다" "$sandbox/fake-prompt.md"
@@ -1806,7 +1849,7 @@ t_gh-review() {
   git -C "$d" checkout -q -b srd-G3 "$base" && echo t > "$d/T1MARK.txt" && git -C "$d" add -A && git -C "$d" commit -q --no-verify -m G3 && git -C "$d" checkout -q main || { echo "FAIL gh G3"; fails=$((fails+1)); return; }
   h3=$(git -C "$d" rev-parse srd-G3)
   rm -rf "$pv3"; git -C "$d" worktree add -q --detach "$pv3" "$base" && git -C "$pv3" merge -q --no-ff --no-edit --no-verify "$h3" >/dev/null || { echo "FAIL gh G3 미리보기"; fails=$((fails+1)); return; }
-  expect "T1 경로를 건드린 PR은 가역 답이어도 사람 결정" 1 "T1 경로·의도 diff" env FAKE_REPLY='{"value":"PASS","note":"","reversible":true,"findings":[]}' "$g" --dir "$pv3" --head "$h3" --base "$base" --branch feature/t1 --dry-run --reviewer-cmd "$fk" --out "$o"
+  expect "T1 경로를 건드린 PR은 가역 답이어도 사람 결정" 10 "T1 경로·의도 diff" env FAKE_REPLY='{"value":"PASS","note":"","reversible":true,"findings":[]}' "$g" --dir "$pv3" --head "$h3" --base "$base" --branch feature/t1 --dry-run --reviewer-cmd "$fk" --out "$o"
   git -C "$d" worktree remove --force "$pv3"
   echo x > "$pv/FAIL"; git -C "$pv" add FAIL && git -C "$pv" commit -q --no-verify -m "검사를 깨는 병합 결과"
   expect "게이트 실패면 검수자 PASS도 FAIL" 1 "검수자 권고 PASS 가 규칙에 막혔다" gh '{"value":"PASS","note":"","findings":[]}'
@@ -1817,8 +1860,10 @@ t_gh-review() {
   printf '#!/bin/bash\necho "$*" >> "%s/gh-calls"\ncase "$1 $2" in "pr view") echo "{\\"headRefOid\\":\\"%s\\",\\"baseRefOid\\":\\"%s\\",\\"headRefName\\":\\"srd-G1\\",\\"title\\":\\"t\\",\\"body\\":\\"\\"}" ;; esac\n' "$sandbox" "$head" "$base" > "$fb/gh"; chmod +x "$fb/gh"
   git -C "$pv" reset -q --hard HEAD~1
   rm -f "$sandbox/gh-calls"
-  expect "검수자 ESCALATE도 라벨" 1 "" env PATH="$fb:$PATH" FAKE_REPLY='{"value":"ESCALATE","note":"물을 것","reversible":true,"findings":[]}' "$g" --dir "$pv" --pr 9 --reviewer-cmd "$fk" --out "$o"
+  expect "검수자 ESCALATE도 라벨(exit 10)" 10 "" env PATH="$fb:$PATH" FAKE_REPLY='{"value":"ESCALATE","note":"물을 것","reversible":true,"findings":[]}' "$g" --dir "$pv" --pr 9 --reviewer-cmd "$fk" --out "$o"
   expect "라벨 호출" 0 "--add-label alice:결정-필요" cat "$sandbox/gh-calls"
+  expect "ESCALATE면 켜져 있던 자동 병합을 끈다" 0 "pr merge 9 --disable-auto" cat "$sandbox/gh-calls"
+  expect "ESCALATE는 병합하지 않는다" 0 "" sh -c '! grep -q "pr merge 9 --merge" "$1"' _ "$sandbox/gh-calls"
   rm -f "$sandbox/gh-calls"
   expect "PASS면 라벨을 뗀다" 0 "" env PATH="$fb:$PATH" FAKE_REPLY='{"value":"PASS","note":"","reversible":true,"findings":[]}' "$g" --dir "$pv" --pr 9 --reviewer-cmd "$fk" --out "$o"
   expect "라벨 떼기 호출" 0 "--remove-label alice:결정-필요" cat "$sandbox/gh-calls"
@@ -2745,6 +2790,19 @@ t_row-check() {
   expect "설정 오류는 check_fails를 올리지 않는다" 0 "1" $rsh get R1 check_fails
   git -C "$d" checkout -q -- CLAUDE.md
   $rsh set R1 check_fails=0
+  # 변경 없음: 기준 뒤 커밋도 작업 트리 변경도 없으면 검사를 돌리지 않고 실패(1.3-4: 실행자가 아무것도 못 했는데 인수가 기존 코드로 통과)
+  local keep_base; keep_base=$($rsh get R1 base)
+  git -C "$d-R1" stash -q -u 2>/dev/null || true
+  $rsh set R1 base="$(git -C "$d-R1" rev-parse HEAD)" check_fails=0 agent_at=2026-12-13T00:00:00Z
+  expect "변경 없음 → exit 1(검사를 돌리지 않는다)" 1 "변경이 하나도 없다" "$rck" --root "$d" --state-dir "$sd" R1
+  expect "변경 없음도 연속 실패로 센다" 0 "1" $rsh get R1 check_fails
+  expect "row-check는 Claude 점유 표지(agent_at)를 지운다" 1 "" $rsh get R1 agent_at
+  expect "--allow-empty(저장소 밖 작업 행)는 검사를 돈다" 0 "검사 통과" "$rck" --root "$d" --state-dir "$sd" --allow-empty R1
+  echo new > "$d-R1/untracked-new.txt"
+  expect "커밋 없이 작업 트리 변경만 있어도 변경이다" 0 "검사 통과" "$rck" --root "$d" --state-dir "$sd" R1
+  rm -f "$d-R1/untracked-new.txt"
+  $rsh set R1 base="$keep_base" check_fails=0
+  git -C "$d-R1" stash pop -q 2>/dev/null || true
   expect "상태 파일 없는 행 → exit 2" 2 "상태 파일이 없다" "$rck" --root "$d" --state-dir "$sd" R9
   git -C "$d-R1" checkout -q -b other
   expect "worktree가 행 브랜치가 아니면 exit 2" 2 "행 브랜치 srd-R1 에 서 있지 않다" "$rck" --root "$d" --state-dir "$sd" R1
@@ -3054,12 +3112,25 @@ SH
   tip=$(git -C "$d-P2" rev-parse HEAD)
   pr_view OPEN "$tip" "[$(vc C3 ESCALATE "$tip" none '비가역: 사람이 정한다')]"
   expect "wait ESCALATE exit 10" 10 "보류-결정" "$p" --root "$d" --state-dir "$sd" wait P2 --interval 0
+  $rsh set P2 status="PR 대기" pr_comment=none
+  expect "ESCALATE 안내: --until-merged를 백그라운드로" 10 "wait P2 --until-merged" "$p" --root "$d" --state-dir "$sd" wait P2 --interval 0
   expect "ESCALATE 뒤 행 상태 보류-결정" 0 "보류-결정" $rsh get P2 status
   expect "PR 모드 보류는 기록에만: 어긋남 없음" 0 "보류-결정" "$here/ap-status.sh" --root "$d" --state-dir "$sd"
   expect "기록 보류 행은 --next에서 빠진다" 0 "" sh -c '! "$1" --root "$2" --state-dir "$3" --next | grep -qx P2' _ "$here/ap-status.sh" "$d" "$sd"
   expect "P3은 P2가 열려 있어 시작할 수 없다" 1 "아직 열려" "$here/ap-status.sh" --root "$d" --state-dir "$sd" --can-start P3
+  # 사람이 병합하는 순간: wait --until-merged(판정은 다시 보지 않고 PR 상태만)
+  pr_view CLOSED "$tip" "[]" "" ap-P2
+  expect "until-merged: 병합 없이 닫히면 exit 2" 2 "병합 없이 닫혔다" "$p" --root "$d" --state-dir "$sd" wait P2 --until-merged --interval 0
+  expect "until-merged: 닫혀도 행 기록은 그대로" 0 "보류-결정" $rsh get P2 status
+  expect "until-merged에는 시간 한도가 없다" 2 "시간 한도가 없다" "$p" --root "$d" --state-dir "$sd" wait P2 --until-merged --timeout 5
   m=$(gh_merge "$o" ap-P2) || { echo "FAIL 원격 병합 흉내"; fails=$((fails+1)); return; }
-  pr_view MERGED "$tip" "[]" "$m" ap-P2
+  pr_view MERGED "$tip" "[$(vc C9 FAIL "$tip" none '지난 판정은 다시 보지 않는다')]" "$m" ap-P2
+  expect "until-merged: 사람이 병합하면 완료 기록·정리 뒤 exit 0" 0 "행 P2 완료" "$p" --root "$d" --state-dir "$sd" wait P2 --until-merged --interval 0
+  expect "until-merged: 본 worktree main을 병합으로 맞췄다" 0 "$m" git -C "$d" rev-parse main
+  expect "until-merged: P2 worktree를 지웠다" 0 "" test ! -d "$d-P2"
+  expect "until-merged: 이미 완료면 바로 exit 0" 0 "이미 완료" "$p" --root "$d" --state-dir "$sd" wait P2 --until-merged --interval 0
+  # 세션이 닫혀 있던 동안의 병합은 sync가 반영한다(같은 병합을 기록 보류-결정에서 다시)
+  $rsh set P2 status=보류-결정
   jq -n '{state: "OPEN", headRefName: "ap-P1"}' > "$FAKE_GH/pr-view-7.json"
   expect "sync: 사람이 병합한 PR을 완료로" 0 "새로 완료 1 행" "$p" --root "$d" --state-dir "$sd" sync
   expect "본 worktree main이 원격 병합으로 fast-forward" 0 "$m" git -C "$d" rev-parse main
@@ -3090,6 +3161,7 @@ SH
   expect "다른 workflow의 실패가 섞여도 처리한 판정은 다시 세지 않고 기다린다(시간 한도에서 ERROR)" 13 "판정·병합이 없다" "$p" --root "$d" --state-dir "$sd" wait P4 --interval 0 --timeout 0
   rm -f "$FAKE_GH/run-list-other.json"
   expect "ERROR 연속 2회 뒤 보류-막힘" 0 "보류-막힘" $rsh get P4 status
+  expect "until-merged는 PR 대기·보류-결정 행만" 2 "PR 대기·보류-결정인" "$p" --root "$d" --state-dir "$sd" wait P4 --until-merged --interval 0
 
   # 병렬: P5가 병합되면 P6의 PASS는 병합되지 않는다(held-base) → update(인접 행 줄 삭제 충돌을 풂) → 다시 submit
   rm -f "$FAKE_GH/run-list.json"
@@ -3150,13 +3222,25 @@ t_gh-review-pr() {
   git -C "$d" worktree remove --force "$pv"
   echo "$base" > "$sandbox/ghp-base"
   mkpr H2 || { echo "FAIL H2 PR"; fails=$((fails+1)); return; }
-  expect "사람 인수 행: 승인 줄 없으면 PASS도 ESCALATE(병합 안 함)" 1 "판정 ESCALATE" run --merge-on-pass
+  expect "사람 인수 행: 승인 줄 없으면 PASS도 ESCALATE(병합 안 함, exit 10)" 10 "판정 ESCALATE" run --merge-on-pass
   expect "사용자 승인 필요 코멘트" 0 "사용자 승인 필요(인수 사람)" cat "$o/comment.md"
-  expect "승인 없는 사람 인수 행은 병합 호출 없음" 0 "" sh -c '! grep -q "pr merge" "$1"' _ "$sandbox/ghp-calls"
+  expect "승인 없는 사람 인수 행은 병합 호출 없음(--merge-on-pass여도)" 0 "" sh -c '! grep -q "pr merge 5 --merge" "$1"' _ "$sandbox/ghp-calls"
+  expect "ESCALATE면 자동 병합(auto-merge)을 끈다: 필수 check가 초록이어도 저절로 병합되지 않는다" 0 "pr merge 5 --disable-auto" cat "$sandbox/ghp-calls"
   git -C "$d" worktree remove --force "$pv"
   mkpr H3 || { echo "FAIL H3 PR"; fails=$((fails+1)); return; }
   expect "비용 인수 행: 대상 계획에 승인 줄이 있으면 PASS·병합" 0 "병합 merged" run --merge-on-pass
   git -C "$d" worktree remove --force "$pv"
+  # workflow 틀: "alice 검수" 단계의 run을 Actions처럼(bash -eo pipefail) 돌린다. ESCALATE(10)는 성공(초록), FAIL·ERROR는 실패
+  local yml="$here/../../review/github/alice-review.yml" wf="$sandbox/wf" step
+  rm -rf "$wf"; mkdir -p "$wf/plugin/skills/review/github"
+  printf '#!/bin/bash\nexit "$FAKE_RC"\n' > "$wf/plugin/skills/review/github/gh-review.sh"; chmod +x "$wf/plugin/skills/review/github/gh-review.sh"
+  awk '/- name: alice 검수$/ { on = 1; next } on && /^      - name:/ { exit } on && /^        run: \|$/ { run = 1; next } on && run { sub(/^          /, ""); print }' "$yml" > "$wf/step.sh"
+  expect "틀의 alice 검수 단계를 찾았다" 0 "gh-review.sh" cat "$wf/step.sh"
+  for step in "10 0 ESCALATE" "0 0 PASS" "1 1 FAIL" "3 3 ERROR"; do
+    set -- $step
+    expect "workflow 틀: $3(gh-review exit $1) → job exit $2" "$2" "" env ALICE_PLUGIN_DIR="$wf/plugin" RUNNER_TEMP="$wf" FAKE_RC="$1" bash -eo pipefail "$wf/step.sh"
+  done
+  expect "workflow 틀: ESCALATE는 notice로 알린다" 0 "::notice" env ALICE_PLUGIN_DIR="$wf/plugin" RUNNER_TEMP="$wf" FAKE_RC=10 bash -eo pipefail "$wf/step.sh"
 }
 
 sandbox=$(mktemp -d "${TMPDIR:-/tmp}/ap-selftest.XXXXXX") || exit 1

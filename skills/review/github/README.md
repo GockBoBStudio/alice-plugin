@@ -5,11 +5,15 @@ alice 서버 없이 GitHub PR만 쓰는 저장소에서 [검수 스킬](../SKILL
 ## 흐름
 1. PR이 열리거나 새 커밋이 push된다 → `alice-review.yml` job이 self-hosted runner에서 돈다(병합 ref 체크아웃 = 병합 미리보기).
 2. `gh-review.sh`: 대상(base) 쪽 설정으로 게이트(`review-gates.sh`) → 검수자(`claude-reviewer.sh`, `claude -p` 읽기 도구만) → 판정 확정(`verdict.sh --sink none`) → PR 코멘트.
-3. job 결과가 check다: PASS면 성공, FAIL·ESCALATE·ERROR면 실패. 같은 PR의 이전 job은 취소된다(concurrency).
+3. job 결과가 check다: PASS·ESCALATE면 성공(초록), FAIL·ERROR면 실패(빨강). ESCALATE는 실패가 아니라 사람 결정이므로 빨간불로 띄우지 않고
+   라벨 `alice:결정-필요`와 판정 코멘트로만 알린다(`gh-review.sh`가 exit 10을 내고 workflow가 성공으로 바꾼다). 같은 PR의 이전 job은 취소된다(concurrency).
 4. 병합: `--merge-on-pass`(와 `contents: write`)를 붙이면 PASS일 때 job이 병합한다. PASS는 가역 변경일 때만 나온다.
    비가역(설정 `T1 경로`에 걸린 파일·의도 diff, 또는 검수자가 `reversible: false`로 본 변경)이면 검수를 통과해도 ESCALATE로 두고
    사유 코멘트와 라벨 `alice:결정-필요`를 남긴다. 작성자에게 알림이 가고, 병합은 사람이 정한다.
-   `--merge-on-pass` 없이 쓰면 모든 병합을 사람이 한다. 브랜치 보호(필수 check)를 쓸 수 없는 저장소(비공개·무료 요금제)는 PASS check를 보고 병합한다.
+   `--merge-on-pass` 없이 쓰면 모든 병합을 사람이 한다. 브랜치 보호(필수 check)를 쓸 수 없는 저장소(비공개·무료 요금제)는 check 색이 아니라 판정 코멘트를 보고 병합한다.
+5. 브랜치 보호(필수 check)를 쓰는 저장소: ESCALATE job도 성공이라 필수 check는 통과한다. 그래도 ESCALATE PR은 저절로 병합되지 않는다.
+   job은 PASS일 때만 `gh pr merge`를 부르고(`--merge-on-pass`), ESCALATE면 PR에 켜져 있던 GitHub 자동 병합(auto-merge)을 끈다(`gh pr merge --disable-auto`).
+   남는 길은 사람이 직접 병합 버튼을 누르는 것뿐이다. ESCALATE 뒤 새 커밋을 push하면 다시 검수한다. 라벨 `alice:결정-필요`가 붙은 PR에 자동 병합을 다시 켜지 않는다.
 
 ## autopilot PR 모드
 프로젝트 CLAUDE.md `## autopilot`에 ``- `검수 환경`: `github-pr` ``이면 autopilot은 로컬 검수·병합 대신 행마다 `pr-row.sh submit`으로 행 브랜치(`ap-{행}`)를 push하고 PR을 연다

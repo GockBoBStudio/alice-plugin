@@ -9,6 +9,9 @@
 # 모델 이름 오류가 나면 agy models, ~/.codex/models_cache.json으로 확인해 사용자에게 알리고, 이 표는 사용자 승인 뒤에 고친다.
 # 명령 틀의 판단(틀을 고칠 때 지킨다):
 #   agy: --mode를 주지 않고 허용 규칙은 --settings로 이번 호출에만 건다. 허용 목록에 git commit·push·rm을 넣지 않는다.
+#     headless(-p)는 물을 수 없는 권한을 거부하고 exit 0으로 끝난다(denied_actions). dispatch.sh가 이것을 exit 1로 바꾼다.
+#     2026-12-13 실측: 이 틀로 작업 디렉터리 안·밖 파일 읽기(/tmp, ~/.claude/skills, ~/go/pkg/mod)와 작업 디렉터리 쓰기는 허용 규칙 없이 된다.
+#     read_file(*)처럼 넓은 읽기 허용은 넣지 않는다(.env 같은 비밀 파일까지 열린다). 거부가 나면 그 경로만 read_file(<경로>)로 더한다.
 #   grok(cursor-agent): 쓰기 권한이 -f(--yolo)라 격리된 행 worktree(--workspace {wt})에서만 띄운다. 커밋·푸시는 실행자 git hook과 push URL 차단이 막는다.
 실행자	상	중	시작	재개	세션	결과
 codex	gpt-6.3-astra@medium	gpt-6.2-sol@medium	codex exec -C {wt} -m {model} -c model_reasoning_effort={effort} -s workspace-write -o {out}/last.txt {prompt}	codex exec resume -m {model} -c model_reasoning_effort={effort} -c sandbox_mode=workspace-write -o {out}/last.txt {session} {prompt}	log:session id:	file:last.txt

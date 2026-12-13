@@ -14,14 +14,19 @@
 #           본문: "Row: <행>", (red가 있으면) "Accept-Red: <커밋>", 빈 줄, 제출 보고 파일(바꾼 것·인수 결과·남긴 것).
 #        ⑤ 행 상태 status="PR 대기" pr=<번호> pr_head=<끝> head=<끝>.
 #     wait <행> [--timeout <초>] [--interval <초>]   PR 대기 행의 검수 판정·병합을 기다린다(기본: 설정 "시간 한도", 30초 간격).
+#        메인은 submit 직후 이것을 백그라운드로 띄우고 턴을 끝낸다: 이 명령의 종료가 곧 PR 결과 알림이다(아래 exit).
 #        판정은 gh-review.sh 코멘트의 표지 "<!-- alice-verdict value=… head=<pr_head> … merge=… -->"에서 읽고, 처리한 코멘트 id를
 #        pr_comment에 적어 두 번 세지 않는다(압축·재시작 뒤 다시 불러도 같은 판정을 다시 세지 않는다).
+#     wait <행> --until-merged [--interval <초>]   사람이 병합할 PR(ESCALATE 뒤 보류-결정, 또는 PR 대기)의 병합 순간을 기다린다.
+#        판정 코멘트는 다시 보지 않고 PR 상태만 본다(기본 60초 간격, 시간 한도 없음). 병합되면 finish(완료 기록·worktree 정리) 뒤 exit 0,
+#        병합 없이 닫히면 exit 2("병합 없이 닫혔다"). 이미 완료로 적힌 행이면 바로 exit 0. 세션이 닫혀 있던 동안의 병합은 sync가 반영한다.
 #     update <행>     대상 반영(병렬 행): origin/<대상>을 받아 행 worktree에서 git merge --no-ff(rebase·force push 없음).
 #        계획 파일은 대상 쪽 글에서 이 행 블록과 이 행에 대한 의존만 지운 글로 맞춘다(다른 행 PR의 완료 기록과 겹쳐도 풀린다). 그 밖의 충돌이면 되돌리고 exit 3.
 #        반영 커밋 뒤 행 상태는 진행: 메인이 row-check.sh 뒤 submit을 다시 한다(push가 PR 검수를 다시 부른다).
 #     rerun <행>      판정 ERROR 뒤 재작업 없이 그 끝의 검수 job을 다시 돌린다(gh run rerun).
 #     sync            본 worktree의 대상 브랜치를 origin/<대상>으로 fast-forward하고, PR이 있는 행(PR 대기·보류-*) 가운데 GitHub에서
 #                     병합된 것(PR head 브랜치가 그 행 브랜치인 것만)을 완료로 적는다(사람이 병합한 ESCALATE 행 포함). 다음 행을 고르기 전과 재시작 뒤에 부른다.
+#                     세션이 닫혀 있던 동안 사람이 병합한 PR은 여기서 반영된다. 아직 열린 보류-결정 PR 행은 wait --until-merged를 다시 띄운다.
 #   병합을 확인하면(wait·sync): 본 worktree를 origin/<대상>으로 fast-forward(본 worktree가 대상 브랜치에 서 있어야 한다),
 #   행 상태 status=완료 pr_merged=<병합 커밋>, 행 worktree를 지우고(--force 없음) 브랜치를 git branch -d로 지운다.
 #   본 worktree는 원격 대상과 갈라지면 안 된다(PR 모드에서 메인은 대상 브랜치에 커밋하지 않는다): fast-forward가 안 되면 exit 2.
@@ -30,7 +35,8 @@
 # exit (wait) 0  병합됨(완료를 적음)
 #             1  FAIL(연속 1회): 출력의 지적 파일을 dispatch.sh <행> --fix <파일>로 같은 실행자 세션에 보낸다. 행 상태는 진행
 #             12 FAIL 연속 2회: 차단기(SKILL §4). 행을 보류-막힘으로 두고 abort-row.sh <행> --park
-#             10 ESCALATE(비가역·T1·사람·비용 인수의 승인 필요, 또는 --merge-on-pass 없는 PASS): 행 상태 보류-결정. 병합은 사람이 한다
+#             10 ESCALATE(비가역·T1·사람·비용 인수의 승인 필요, 또는 --merge-on-pass 없는 PASS): 행 상태 보류-결정. 병합은 사람이 한다.
+#                질문을 사용자에게 알리고 wait <행> --until-merged를 백그라운드로 띄운다(병합 순간이 알림으로 온다)
 #             4  갱신 필요: PASS였지만 검수 뒤 대상이 움직였거나(merge=held-base) 병합에 실패했거나 PR이 대상과 충돌한다. update
 #             3  ERROR(연속 1회, 판정 없이 끝난 job·응답 없음 포함): 재작업 없이 rerun 뒤 다시 wait
 #             13 ERROR 연속 2회: 행 상태 보류-막힘. 메인이 보류-막힘(검수 환경)으로 보고한다
@@ -185,19 +191,47 @@ case "$cmd" in
       say "PR #$pr 에 끝 ${tip:0:12} 을 push했다(다시 검수한다)"
     fi
     rs set "$row" status="PR 대기" pr="$pr" pr_head="$tip" head="$tip" || exit 2
-    say "다음: pr-row.sh wait $row"
+    rs unset "$row" agent_at >/dev/null 2>&1 || true
+    say "다음: pr-row.sh wait $row 를 백그라운드로 띄우고 턴을 끝낸다(종료가 PR 결과 알림이다)"
     ;;
 
   wait)
-    row="${1:-}"; shift || true; timeout=""; interval=30
+    row="${1:-}"; shift || true; timeout=""; interval=""; until_merged=0
     while [ $# -gt 0 ]; do
       case "$1" in
         --timeout) [ $# -ge 2 ] || die "--timeout에 초가 필요하다"; timeout="$2"; shift 2 ;;
         --interval) [ $# -ge 2 ] || die "--interval에 초가 필요하다"; interval="$2"; shift 2 ;;
+        --until-merged) until_merged=1; shift ;;
         *) die "알 수 없는 인자 $1" ;;
       esac
     done
     need_row "$row"
+    if [ "$until_merged" -eq 1 ]; then
+      # 사람이 병합할 PR: 판정은 다시 보지 않고 PR 상태만 본다(시간 한도 없음)
+      [ -z "$timeout" ] || die "--until-merged에는 시간 한도가 없다(--timeout 빼고 부른다)"
+      st=$(rs get "$row" status 2>/dev/null || true)
+      case "$st" in
+        완료) say "행 $row 은 이미 완료다"; exit 0 ;;
+        "PR 대기"|보류-결정) ;;
+        *) die "행 $row 은 $st 다(--until-merged는 PR 대기·보류-결정인 PR 행만)" ;;
+      esac
+      pr=$(rs get "$row" pr) || die "행 $row 에 pr 기록이 없다"
+      branch=$(rs get "$row" branch) || die "행 $row 에 branch 기록이 없다"
+      say "PR #$pr 의 병합을 기다린다(${interval:-60}초 간격, 판정은 다시 보지 않는다)"
+      while :; do
+        j=$(gh_ pr view "$pr" --json state,mergeCommit,headRefName 2>/dev/null) || j=""
+        if [ -n "$j" ]; then
+          hb=$(printf '%s' "$j" | jq -r '.headRefName // ""')
+          [ -z "$hb" ] || [ "$hb" = "$branch" ] || die "PR #$pr 의 head 브랜치 '$hb' 가 행 브랜치 $branch 가 아니다: 건드리지 않는다"
+          case "$(printf '%s' "$j" | jq -r '.state // ""')" in
+            MERGED) finish "$row" "$(printf '%s' "$j" | jq -r '.mergeCommit.oid // empty')"; exit 0 ;;
+            CLOSED) echo "pr-row: PR #$pr 이 병합 없이 닫혔다: 사용자에게 알린다(행 기록 $st 그대로)" >&2; exit 2 ;;
+          esac
+        fi
+        sleep "${interval:-60}"
+      done
+    fi
+    [ -n "$interval" ] || interval=30
     [ -n "$timeout" ] || timeout=$(cfg "시간 한도") || exit 2
     [ "$(rs get "$row" status 2>/dev/null)" = "PR 대기" ] || die "행 $row 은 PR 대기가 아니다($(rs get "$row" status 2>/dev/null || echo 기록 없음))"
     pr=$(rs get "$row" pr) || die "행 $row 에 pr 기록이 없다"
@@ -239,7 +273,7 @@ case "$cmd" in
                 case "$ms" in
                   merged) say "PASS: job이 병합했다. 병합을 확인한다" ;;
                   off) rs set "$row" status=보류-결정 || exit 2
-                       echo "PASS지만 job이 병합하지 않는다(--merge-on-pass 없음): 사람이 병합한다. 행을 보류-결정으로 둔다. 코멘트 $(save pass "$body")"; exit 10 ;;
+                       echo "PASS지만 job이 병합하지 않는다(--merge-on-pass 없음): 사람이 병합한다. 행을 보류-결정으로 둔다. 코멘트 $(save pass "$body"). pr-row.sh wait $row --until-merged 를 백그라운드로"; exit 10 ;;
                   *) echo "PASS지만 병합하지 않았다(merge=$ms): 검수 뒤 대상이 움직였다. pr-row.sh update $row 뒤 검사·submit. 코멘트 $(save pass "$body")"; exit 4 ;;
                 esac ;;
               FAIL)
@@ -251,7 +285,7 @@ case "$cmd" in
               ESCALATE)
                 f=$(save escalate "$body")
                 rs set "$row" pr_verdict=ESCALATE pr_comment="$cid" review_errors=0 status=보류-결정 || exit 2
-                echo "ESCALATE: 행을 보류-결정으로 둔다. 병합은 사람이 한다(PR #$pr, 라벨 alice:결정-필요). 사유 $f"; exit 10 ;;
+                echo "ESCALATE: 행을 보류-결정으로 둔다. 병합은 사람이 한다(PR #$pr, 라벨 alice:결정-필요). 사유 $f. 질문을 사용자에게 알리고 pr-row.sh wait $row --until-merged 를 백그라운드로"; exit 10 ;;
               ERROR)
                 f=$(save error "$body")
                 if printf '%s' "$body" | grep -Eiq 'usage limit|rate limit|limit reached|사용량 한도|사용 한도'; then
