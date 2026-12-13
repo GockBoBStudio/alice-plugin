@@ -14,3 +14,35 @@
 - [ ] PR 모드(선택, 검수 환경 2): CLAUDE.md `## autopilot`에 ``- `검수 환경`: `github-pr` ``. 프로젝트에 [검수 workflow](../review/github/README.md)를 `--merge-on-pass`·`contents: write`로 두고, `gh`가 로그인돼 있고 원격 `origin`이 있어야 한다. 행은 `scripts/pr-row.sh`로 PR을 내고 job의 판정을 따른다(SKILL §3b). `ap-start.sh`의 "검수 환경" 절이 확인한다. 검수 job은 ESCALATE를 실패로 띄우지 않는다(초록, 라벨 `alice:결정-필요`와 판정 코멘트로 알림): workflow는 `review/github/alice-review.yml` 틀대로 `gh-review.sh`의 exit 10을 성공으로 바꾼다(옛 틀을 복사한 프로젝트는 그 단계를 틀과 맞춘다). 브랜치 보호를 쓰는 저장소에서도 ESCALATE PR은 자동 병합되지 않는다(job은 PASS만 병합하고 ESCALATE면 auto-merge를 끈다).
 
 스크립트별 쓰는 법·종료 코드는 각 머리 주석에, 시험은 `scripts/selftest.sh <이름>`에 있다.
+
+## 리포트 깔때기
+
+1. 기계마다 Python 3.9 이상, Git 커밋 이름·메일과 비공개 저장소 HTTPS 읽기·쓰기 인증을 준비한다. 저장소는 README 등 첫 커밋이 있어야 한다. 사용자에게 소유자와 접근 범위를 확인하고 autopilot 디렉터리에서 `scripts/ap-report.sh --setup GockBoBStudio/alice-reports`를 실행한다. 기존 설정은 덮어쓰지 않는다. 다른 기계도 같은 저장소를 쓴다.
+2. 허용한 프로젝트의 본 worktree CLAUDE.md `## autopilot` 절에 ``- `리포트`: `켜기` ``를 넣는다. 생략·`끄기` 또는 기계 설정이 없으면 기록하지 않는다. runner에는 설정하지 않는다.
+3. 기계 설정 `~/.config/alice/reports.conf`는 한 줄에 한 값이다. 인증정보를 적지 않는다.
+
+```ini
+repo=GockBoBStudio/alice-reports
+dir=~/.local/share/alice/reports
+```
+
+`dir`은 전용 clone으로 둔다. 메인이 `events/YYYY/MM/<UTC시각>-<고유값>-<프로젝트>-<행>-<종류>.md`를 추가한다. 같은 기계는 잠금으로 직렬화하고 다른 기계와 겹치면 pull --rebase 뒤 push를 총 세 번까지 시도한다. 실패하면 경고만 내고 `~/.local/share/alice/reports-queue/<저장소 해시>/`에 남겨 다음 기록에 합친다. 인증·통신·전용 clone의 작업 트리를 확인하고 다음 기록 뒤 대기열이 비었는지 본다. `--pull`은 회고용으로 clone을 갱신하고 경로를 출력한다.
+
+저장 내용에는 origin 이름, 호스트명, 플러그인 커밋, 행·등급·실행자·모델, 단계·결과·근거 경로와 짧은 로그가 포함된다. `exit`은 row-check 종료 코드 또는 실행자 실패 코드다. `rework_count`는 이 행에서 지금까지 발송한 `--fix` 횟수(인계 포함)다. 모르는 값은 비워 둔다. 메인은 PR wait에서 받은 판정과 확인한 PASS 병합만 기록한다. 로컬 병합·sync에서만 확인한 병합은 분모에 들지 않는다. 자동 필터가 흔한 토큰과 비밀번호를 가리지만 임의의 개인정보나 업무 기밀까지 판별하지 못한다. 민감한 로그를 내는 프로젝트는 켜기 전에 출력부터 정리한다. 수동 근거에는 인증정보 없는 경로·URL만 준다.
+
+### category 분류표
+
+| 값 | 판단 기준 |
+|---|---|
+| env | 설치·인증·도구 버전 등 환경 |
+| boundary | 모듈 경계·의존 방향 위반 |
+| contract | API·자료 형태·호출 계약 위반 |
+| test-gap | 필요한 사례·회귀 시험 누락 |
+| spec-misread | 요구사항·인수 조건 오독 |
+| tool-misuse | 명령·실행 위치·도구 선택 실수 |
+| review-miss | 검수에서 확인할 근거를 놓침 |
+| plugin-bug | 플러그인 자체의 결함 |
+| flaky | 같은 조건에서 결과가 흔들림 |
+| other | 분류하기 어려운 알려진 원인 |
+
+새 값도 허용한다. 확실하지 않으면 비워 두고 [회고](../retro/SKILL.md)에서 원문과 함께 본다.

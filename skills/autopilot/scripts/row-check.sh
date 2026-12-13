@@ -19,7 +19,7 @@
 main() {
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
-die() { echo "row-check: $*" >&2; exit 2; }
+die() { reason="$*"; echo "row-check: $*" >&2; exit 2; }
 . "$here/aplock.sh"
 
 root=""; state_dir=""; full=0; row=""; allow_empty=0
@@ -36,6 +36,14 @@ done
 [ -n "$row" ] || die "사용: row-check.sh [--root <dir>] [--state-dir <dir>] [--full] [--allow-empty] <행>"
 [ -n "$root" ] || root=.
 rs() { "$here/rowstate.sh" --root "$root" ${state_dir:+--state-dir "$state_dir"} "$@"; }
+stage=check; log=""; reason="검사 설정·실행 오류"
+report_failure() {
+  local status=$?
+  lock_release
+  [ "$status" -ne 0 ] || return 0
+  "$here/ap-report.sh" --root "${main_wt:-$root}" --state-dir "$state_dir" --kind gate-fail --row "$row" --stage "$stage" --exit "$status" --summary "$reason" ${log:+--evidence "$log" --body-file "$log"} || true
+}
+trap report_failure EXIT
 state_dir=$(rs dir) || exit 2
 rs exists "$row" || die "행 $row 의 상태 파일이 없다($state_dir): dispatch.sh가 만든 행만 검사한다"
 wt=$(rs get "$row" worktree 2>/dev/null) || die "행 $row 에 worktree 기록이 없다"
@@ -52,6 +60,7 @@ rs unset "$row" agent_at >/dev/null 2>&1 || true
 # 변경 없음: 기준 뒤 커밋도 작업 트리 변경도 없으면 실행자가 아무것도 하지 않았다
 fail_count() { # <사유>: 연속 실패를 하나 올리고 1 또는 12로 끝난다
   local n
+  reason="$1"
   n=$(rs get "$row" check_fails 2>/dev/null || echo 0)
   n=$((n + 1))
   rs set "$row" check_fails="$n" || exit 2
@@ -71,13 +80,16 @@ if [ "$allow_empty" -eq 0 ]; then
   fi
 fi
 
-trap lock_release EXIT
 lock_take "$(dirname "$state_dir")/check.lock" 0 "row-check.sh(행 $row)" || die "검사·병합 잠금을 잡지 못했다"
 out="$(dirname "$state_dir")/runs/$row/$(date -u +%Y%m%dT%H%M%SZ)-check-$$"
 . "$here/gate-lib.bash"
 error=""
 gate_environment "$main_wt" "$wt" "$out" || exit 2
-if [ -n "$error" ]; then printf 'row-check: %s\n' "$error" >&2; exit 3; fi
+if [ -n "$error" ]; then
+  reason=${error%%$'\n'*}
+  case "$error" in "ERROR 환경 준비"*) stage=setup; log="$out-prep/output" ;; *) stage=doctor; log="$out-doctor/output" ;; esac
+  printf 'row-check: %s\n' "$error" >&2; exit 3
+fi
 # 통합 필요: --full 없이 불렸으면 검사 전에 묻는다(커밋 hook이 같은 판정으로 unit 도장을 거부하기 전에 전체 검사를 고른다)
 if [ "$full" -eq 0 ]; then
   need_cmd=$("$here/ap-config.sh" --root "$main_wt" "통합 필요" 2>/dev/null) || need_cmd=""
@@ -102,8 +114,10 @@ fi
 (cd "$wt" && exec "$here/ap-run.sh" --out "$out" "$secs" -- bash -c "$cmd")
 rc=$?
 [ -f "$out/exit" ] || die "검사를 띄우지 못했다(ap-run exit $rc, 위 출력): 연속 실패로 세지 않는다. 설정을 고친 뒤 다시 부른다"
+log="$out/output"
 marker=$(gate_marker "$out/output")
 if [ -n "$marker" ]; then
+  reason="$marker"
   printf 'row-check: ESCALATE\n%s\n' "$marker" >&2
   exit 10
 fi

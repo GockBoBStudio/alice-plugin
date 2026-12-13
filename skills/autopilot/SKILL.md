@@ -102,3 +102,11 @@ description: 사용자가 자리를 비운 채 계획 파일의 남은 행을 �
 - 모든 행이 끝났거나 실행 가능한 행이 없으면 대상 브랜치에서 설정된 `환경 준비` → `환경 진단` → `전체 검사`를 백그라운드로 돌린다. 환경 ERROR·전제 없음은 §4를 따른다. 코드 실패면 수정을 최대 2회 하고, 그래도 실패면 완료로 보고하지 않고 맨 앞에 쓴다. 의존으로 막힌 행과 원인 행도 넣는다.
 - 최종 보고 순서: ① 보류-결정(질문·선택지·추천·영향 행) ② 막힌 행(원인·브랜치) ③ tri-advisor 결정(선택·근거·되돌리는 법) ④ 완료 행과 병합 해시 ⑤ 관례 밖 T3.
 - 일마다 실행자와 모델을 적고(예: 구현 Codex gpt-6.3-astra medium, 리뷰 Claude Opus), 바꿨으면 이유도 적는다.
+
+## 리포트 깔때기
+
+본 worktree에서 `scripts/ap-config.sh --optional 리포트`가 `켜기`이면 메인이 다음 사건을 알아차린 시점에 한 번 기록한다. [분류표와 정보 범위](SETUP.md#리포트-깔때기)를 따른다. 로그 원문·인증정보를 인자로 주지 않는다. 기록 경고 때문에 작업을 멈추지 않는다.
+
+- 행 worktree 밖에서 dispatch해 거부됐거나, 실패를 못 보고 push했거나, git add -A로 산출물을 커밋하는 등 자기 운영 실수를 발견하면 실제 행동과 영향, 복구를 쓴다. 예시 `scripts/ap-report.sh --kind ops-mistake --row R7 --stage orchestration --category tool-misuse --summary '본 worktree에서 행 위임을 시도해 거부됨' --resolution '행 worktree로 옮겨 재개' --could-prevent skill`.
+- 사용자가 병합 뒤 버그를 알려 주거나 버그 수정 행을 만들면 같은 사건의 기존 기록을 확인한다. 수정 행과 도입 PR·행을 구분하고 검수·게이트가 왜 못 잡았는지, 어느 장치로 막을 수 있었는지 쓴다. 예시 `scripts/ap-report.sh --kind escaped-bug --row FIX-3 --stage post-merge --introduced-by '#42 (R7)' --category test-gap --summary '빈 목록에서 충돌. 검수와 인수 시험은 원소가 있는 경우만 확인' --could-prevent project-check --evidence tests/list.test`. 도입 근거가 없으면 추측하지 않는다.
+- `--could-prevent`는 범용 강제면 `script`, 판단 안내면 `skill`, 프로젝트 고유 검사면 `project-check`, 현실적인 예방책이 없으면 `none`이다. row-check·dispatch·PR wait가 자동으로 남기는 같은 사건을 재기록하지 않는다. PR runner는 기록하지 않는다.

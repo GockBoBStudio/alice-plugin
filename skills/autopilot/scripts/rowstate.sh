@@ -31,6 +31,10 @@ spec() {
     base     sha    "dispatch.sh"              "행을 시작한 기준 커밋" \
     head     sha    "메인(병합 대기로 올릴 때)" "그때 브랜치 끝 커밋" \
     red      sha    "메인(인수 --expect-red 확인 뒤)" "인수가 실패함을 보인 red 커밋(브랜치 끝의 조상). 명령 인수 행은 없으면 merge-row.sh가 병합하지 않는다(상태 기록 설정과 무관). 병합 커밋의 Accept-Red 트레일러" \
+    grade    str    "dispatch.sh"              "계획 행 등급" \
+    model    str    "dispatch.sh"              "실행 모델" \
+    reviewer_model str "메인"                  "알려진 검수 모델" \
+    rework_count int "dispatch.sh"             "행에서 --fix로 다시 위임한 횟수(인계 포함)" \
     executor str    "dispatch.sh"              "실행자 이름" \
     pid      int    "dispatch.sh"              "도는 동안의 pid(점유를 잡을 때 dispatch.sh, 띄운 뒤 ap-run.sh. 끝나면 지운다. Claude 서브에이전트는 없음)" \
     pid_start str   "dispatch.sh"              "pid의 시작 시각(LC_ALL=C ps -o lstart=). abort-row.sh가 pid 재사용을 가린다. pid와 함께 쓰고 지운다" \

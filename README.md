@@ -13,3 +13,9 @@ git clone https://github.com/GockBoBStudio/alice-plugin.git ~/.claude/skills/ali
 | 3 alice 서버 | alice 사용자 | 서버 사건 → runner | 서버 | 서버 (runner가 생긴 뒤) |
 
 세 환경은 작업·검수 스킬, 게이트 코어(`review-gates.sh`), 판정 형식을 같이 쓰고 시작과 기록만 다르다. `/alice:init`이 환경을 묻는다. 상태줄과 실행자 설정은 [도입 안내](skills/autopilot/SETUP.md)를 참고한다.
+
+## 리포트 깔때기
+
+`/alice:init`에서 프로젝트별로 켜면 메인이 게이트 실패·실행자 이상·PR 판정과 PASS 병합을 여러 프로젝트가 공유하는 비공개 Git 저장소에 모은다. 운영 실수와 병합 뒤 발견된 버그는 메인이 원인과 함께 기록한다. 기본은 꺼짐이다. [기계 설정과 기록 범위](skills/autopilot/SETUP.md#리포트-깔때기)를 먼저 확인한다.
+
+예를 들어 `/alice:retro 지난달 전체 프로젝트`로 [회고](skills/retro/SKILL.md)를 요청하면 반복 실패와 놓친 버그를 이전 기간과 비교해 플러그인·프로젝트별 개선안을 저장한다.

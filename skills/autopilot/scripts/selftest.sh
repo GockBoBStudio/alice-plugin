@@ -9,7 +9,7 @@ unset GITHUB_EVENT_PATH GITHUB_EVENT_NAME
 # (dispatch.sh가 넣는 것)이 "메인" 쪽 시험에 섞이지 않게 지우고 시작한다.
 unset GIT_CONFIG_PARAMETERS AUTOPILOT_GIT_COMMON_DIR AUTOPILOT_EXECUTOR AUTOPILOT_ROW XDG_CONFIG_HOME CLAUDE_PROJECT_DIR
 here=$(cd "$(dirname "$0")" && pwd)
-NAMES=(environment row-commit ap-config changeset rowstate status start brief brief-cautions brief-sources brief-check skill-text ap-run executor-hooks dispatch claude-hook review verdict verdict-sink gh-review gh-review-pr plan-row pr-row merge merge-record merge-shrink row-check abort script-form script-live)
+NAMES=(report environment row-commit ap-config changeset rowstate status start brief brief-cautions brief-sources brief-check skill-text ap-run executor-hooks dispatch claude-hook review verdict verdict-sink gh-review gh-review-pr plan-row pr-row merge merge-record merge-shrink row-check abort script-form script-live)
 fails=0
 sandbox=""
 cleanup() { [ -n "$sandbox" ] && rm -rf "$sandbox"; }
@@ -72,11 +72,14 @@ t_environment() {
   env_cfg 'echo 언급 alice: 전제 없음: GUI; exit 77'
   expect "줄 중간 언급과 exit 77은 FAIL" 1 "검사 실패" env_row
   expect "검수도 표지 없는 77은 FAIL" 1 "check=77" env_review
-  env_cfg 'touch ran' '미리보기 준비=echo 설치실패 >&2; exit 77' '환경 진단=touch ran'
-  expect "옛 준비 키 실패도 ERROR" 3 "설치실패" env_row
+  report_box "$sandbox/report-env"
+  env_cfg 'touch ran' '미리보기 준비=echo 설치실패 >&2; exit 77' '환경 진단=touch ran' '리포트=켜기'
+  HOME="$sandbox/report-env" expect "옛 준비 키 실패도 ERROR" 3 "설치실패" env_row
+  expect "준비 기록" 0 'stage: "setup"' git -C "$sandbox/report-env/bare" grep setup HEAD
   expect "준비 실패 뒤 진단·검사 생략" 1 "" test -e "$w/ran"
-  env_cfg 'touch ran' '환경 진단=echo SDK없음 >&2; exit 2'
-  expect "진단만 있어도 ERROR" 3 "SDK없음" env_row
+  env_cfg 'touch ran' '환경 진단=echo SDK없음 >&2; exit 2' '리포트=켜기'
+  HOME="$sandbox/report-env" expect "진단만 있어도 ERROR" 3 "SDK없음" env_row
+  expect "진단 기록" 0 'stage: "doctor"' git -C "$sandbox/report-env/bare" grep doctor HEAD
   expect "검수 진단 ERROR" 3 "SDK없음" env_review
   vf=$(ls -t "$sandbox/envst/verdicts/RW1/"*.json | head -1)
   expect "진단 기록·오류 끝줄 보존" 0 true jq -e '.gates.doctor.exit == 2 and .gates.check == null and (.error | contains("SDK없음"))' "$vf"
@@ -213,7 +216,7 @@ t_ap-config() {
   # --table: spec_rows 하나에서 키 표를 낸다(저장소 밖에서도). 모든 키가 한 줄씩 있고 칸 안의 |는 \|
   expect "--table은 저장소 밖에서도 exit 0" 0 "| 키 | 필수 | 값 형식 | 예 |" env -C "$sandbox" "$cfg" --table
   local k n=0 pat
-  for k in "계획 파일" 검사 "전체 검사" "실행자 시험" "기준선 시험" "통합 필요" "사전 점검" 브랜치 병합 "도장 확인" "상태 기록" "기준선 축소" "보호 원칙" 주의사항 "의도 diff" "T1 경로" "리뷰 강도" "시간 한도" 병렬 "절전 방지" "미리보기 준비" "환경 준비" "환경 진단" "검수 환경"; do
+  for k in "계획 파일" 검사 "전체 검사" "실행자 시험" "기준선 시험" "통합 필요" "사전 점검" 브랜치 병합 "도장 확인" "상태 기록" "기준선 축소" "보호 원칙" 주의사항 "의도 diff" "T1 경로" "리뷰 강도" "시간 한도" 병렬 "절전 방지" "미리보기 준비" "환경 준비" "환경 진단" "검수 환경" "리포트"; do
     pat=$(printf '| \140%s\140 |' "$k")
     if "$cfg" --table | grep -qF -e "$pat"; then n=$((n+1)); else echo "FAIL --table에 키 $k 줄이 없다"; fails=$((fails+1)); fi
   done
@@ -2794,6 +2797,65 @@ t_merge-shrink() {
 # ab_orphan <명령...>: 명령을 고아로 띄워(부모가 곧 끝나 init이 거둔다) pid를 낸다
 ab_orphan() { ( "$@" </dev/null >/dev/null 2>&1 & echo $! ); }
 
+report_box() {
+  local home="$1"
+  mkdir -p "$home/.config/alice"
+  git init -q --bare -b main "$home/bare"
+  git init -q -b main "$home/seed"
+  git -C "$home/seed" commit -qm init --allow-empty
+  git -C "$home/seed" push -q "$home/bare" main
+  printf 'repo=%s/bare\ndir=~/reports\n' "$home" > "$home/.config/alice/reports.conf"
+}
+report_on() {
+  sed -i.bak '/^## autopilot$/a\
+- `리포트`: `켜기`
+' "$1/CLAUDE.md"
+}
+t_report() {
+  local home="$sandbox/report" d="$sandbox/report/seed" out
+  local -a run
+  export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+  run=(env HOME="$home" "$here/ap-report.sh" --root "$d" --kind ops-mistake --row R1)
+  out=$("${run[@]}" 2>&1)
+  expect "기계 설정 없으면 조용히 성공" 0 "" test "$?:$out" = "0:"
+  report_box "$home"
+  good_md > "$d/CLAUDE.md"
+  expect "키 생략" 0 "" "${run[@]}"
+  expect "키 생략이면 clone도 없다" 0 "" test ! -d "$home/reports"
+  report_on "$d"
+  sed -i.bak 's/켜기/끄기/' "$d/CLAUDE.md"
+  expect "끄기" 0 "" "${run[@]}"
+  expect "끄기면 clone도 없다" 0 "" test ! -d "$home/reports"
+  mv "$d/CLAUDE.md.bak" "$d/CLAUDE.md"
+  expect "기존 기계 설정으로 clone" 0 "/report/reports" env HOME="$home" "$here/ap-report.sh" --setup
+  git -C "$d" remote add origin "$home/demo.git"
+  printf 'a\nb\nc\nFAIL token=short123\nd\ne\nf\n' > "$home/log"
+  expect "켜기" 0 "" "${run[@]}" --summary 'ghp_1234567890abcdef' --body-file "$home/log"
+  expect "원격에 가린 사건" 0 "REDACTED" git -C "$home/bare" grep REDACTED HEAD
+  expect "비밀값 없음" 1 "" git -C "$home/bare" grep -E 'short123|1234567890abcdef' HEAD
+  printf '#!/bin/sh\nexit 1\n' > "$home/bare/hooks/pre-receive"
+  chmod +x "$home/bare/hooks/pre-receive"
+  expect "push 거부는 경고만" 0 "경고" "${run[@]}" --summary queued
+  expect "로컬 대기열" 0 queued grep -r queued "$home/.local/share/alice/reports-queue"
+  rm "$home/bare/hooks/pre-receive"
+  expect "다음 사건" 0 "" "${run[@]}" --summary next
+  expect "세 사건 원격 반영" 0 3 sh -c 'git -C "$1" ls-tree -r HEAD events | wc -l' _ "$home/bare"
+  expect "회고용 pull" 0 "/report/reports" env HOME="$home" "$here/ap-report.sh" --pull
+  expect "회고 집계 프로젝트 선택" 0 '"ops-mistake": 3' python3 -IB "$here/../../retro/scripts/events.py" "$home/reports" --project demo
+  expect "대기열 비움" 1 "" grep -r queued "$home/.local/share/alice/reports-queue"
+  # dispatch의 가짜 실행자가 실제로 쓰는 HOME만 켠다.
+  local sandbox="$home/executor"
+  mkdir -p "$sandbox"
+  dp_box || { fails=$((fails+1)); return; }
+  report_box "$sandbox/home"
+  report_on "$sandbox/dp"
+  rm "$sandbox/dp/CLAUDE.md.bak"
+  git -C "$sandbox/dp" commit -qam reports
+  FAKE_OUT=deny expect "권한 거부 보고 뒤에도 exit 1" 1 "권한 거부" dp R5 --skip codex --skip grok --quota-json "$(quota agy)"
+  expect "실행자 거부 기록" 0 "권한 거부" git -C "$sandbox/home/bare" grep 거부 HEAD
+  expect "계획 등급" 0 'grade: "상"' git -C "$sandbox/home/bare" grep grade HEAD
+}
+
 # row-check: 행 worktree에서 설정 검사를 잠금 안에서 돌리고, 연속 실패를 세어 2회면 차단기(exit 12)
 t_row-check() {
   local d="$sandbox/rc" st="$sandbox/rcst" sd="$sandbox/rcst/rows" rck="$here/row-check.sh" rsh="$here/rowstate.sh --state-dir $sandbox/rcst/rows" pid out
@@ -2804,7 +2866,11 @@ t_row-check() {
   expect "통과하면 check_fails=0" 0 "0" $rsh get R1 check_fails
   expect "검사 기록(ap-run exit 파일)" 0 "통과" sh -c "cat '$st/runs/R1/'*-check-*/exit"
   echo x > "$d-R1/FAIL"
-  expect "첫 실패 → exit 1과 수정 지시" 1 "연속 1 회" "$rck" --root "$d" --state-dir "$sd" R1
+  report_box "$sandbox/report-rc"
+  report_on "$d"
+  expect "첫 실패 → exit 1과 수정 지시" 1 "연속 1 회" env HOME="$sandbox/report-rc" "$rck" --root "$d" --state-dir "$sd" R1
+  mv "$d/CLAUDE.md.bak" "$d/CLAUDE.md"
+  expect "자동 기록 rc" 0 "gate-fail" git -C "$sandbox/report-rc"/bare grep -e "gate-fail" HEAD
   expect "둘째 연속 실패 → 차단기 exit 12" 12 "abort-row.sh R1 --park" "$rck" --root "$d" --state-dir "$sd" R1
   rm -f "$d-R1/FAIL"
   expect "다시 통과하면 카운트를 지운다" 0 "" sh -c '"$1" --root "$2" --state-dir "$3" R1 >/dev/null && test "$($4 get R1 check_fails)" = 0' _ "$rck" "$d" "$sd" "$rsh"
@@ -3101,6 +3167,7 @@ MD
 - [ ] Q2 다음 — 인수: true — 의존: P5, P6 — 영역: Q2.txt
 MD
   printf '.autopilot/\n' > "$d/.gitignore"
+  if [ "${3:-}" = reports ]; then report_on "$d"; rm "$d/CLAUDE.md.bak"; fi
   git init -q -b main "$d" && git -C "$d" add -A && git -C "$d" commit -q -m base &&
     git init -q --bare -b main "$o" && git -C "$d" remote add origin "$o" && git -C "$d" push -q origin main
 }
@@ -3140,7 +3207,10 @@ SH
   chmod +x "$FAKE_GH/bin/gh"
   local PATH="$FAKE_GH/bin:$PATH"
   rsh="$here/rowstate.sh --state-dir $sd"
-  pr_box "$d" "$o" || { echo "FAIL PR 모래상자"; fails=$((fails+1)); return; }
+  local HOME="$sandbox/report-pr"
+  export HOME
+  report_box "$HOME"
+  pr_box "$d" "$o" reports || { echo "FAIL PR 모래상자"; fails=$((fails+1)); return; }
   printf '바꾼 것: 행 파일\n인수: 통과\n남긴 것: 없음\n' > "$rep"
   expect "설정 검수 환경 github-pr" 0 "" "$here/ap-config.sh" --root "$d" --check
   sed 's/`github-pr`/`깃허브`/' "$d/CLAUDE.md" > "$sandbox/bad.md"; mkdir -p "$sandbox/badcfg"; cp "$sandbox/bad.md" "$sandbox/badcfg/CLAUDE.md"
@@ -3177,7 +3247,10 @@ SH
 
   # FAIL: 지적 파일, 진행으로, 같은 세션에 --fix. 재작업 뒤 다시 FAIL이면 차단기
   pr_view OPEN "$tip" "[$(vc C1 FAIL "$tip" none '| S1 | spec | 예 | 인수 미달 |')]"
+  $rsh set P1 rework_count=2
   expect "wait FAIL exit 1과 --fix 안내" 1 "dispatch.sh P1 --fix" "$p" --root "$d" --state-dir "$sd" wait P1 --interval 0
+  expect "재작업 횟수" 0 "rework_count: 2" git -C "$HOME/bare" grep rework_count HEAD
+  expect "자동 기록 pr" 0 "인수 미달" git -C "$HOME/bare" grep -e "인수 미달" HEAD
   expect "FAIL 뒤 행 상태 진행·review_fails 1" 0 "진행 1" sh -c "$rsh get P1 status | tr '\n' ' '; $rsh get P1 review_fails"
   f=$(ls "$sandbox/prst/runs/P1/"*-fail.md 2>/dev/null | head -1)
   expect "지적 파일에 코멘트 본문" 0 "인수 미달" cat "${f:-/dev/null}"
@@ -3272,6 +3345,7 @@ SH
   m=$(gh_merge "$o" ap-P5) || { echo "FAIL P5 원격 병합"; fails=$((fails+1)); return; }
   pr_view MERGED "$tip" "[$(vc C7 PASS "$tip" merged)]" "$m"
   expect "wait: job이 병합한 PASS는 완료(0)" 0 "행 P5 완료" "$p" --root "$d" --state-dir "$sd" wait P5 --interval 0
+  expect "자동 기록 pass" 0 "merged" git -C "$HOME/bare" grep -e "merged" HEAD
   tip=$(git -C "$d-P6" rev-parse HEAD)
   pr_view OPEN "$tip" "[$(vc C8 PASS "$tip" held-base)]"
   expect "PASS인데 대상이 움직여 병합 안 됨: 갱신 필요(4)" 4 "update P6" "$p" --root "$d" --state-dir "$sd" wait P6 --interval 0

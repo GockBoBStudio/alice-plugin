@@ -212,6 +212,24 @@ case "$cmd" in
       esac
     done
     need_row "$row"
+    report_verdict() {
+      local file="${3:-}"
+      "$here/ap-report.sh" --root "$main_wt" --state-dir "$state_dir" --row "$row" --kind verdict --stage review --resolution "$1" --summary "PR #$pr $1 $2" ${file:+--evidence "$file" --body-file "$file"} || true
+    }
+    merged_wait() {
+      local head actual verdict details="$j"
+      finish "$row" "$(jq -r '.mergeCommit.oid // empty' <<< "$j")"
+      [ -f "${HOME:-}/.config/alice/reports.conf" ] && [ "$(cfg --optional 리포트)" = 켜기 ] || return 0
+      # 사람 병합 대기 중에는 코멘트를 조회하지 않는다. 병합 확정 뒤 통계용으로만 읽는다.
+      if [ "$until_merged" -eq 1 ]; then
+        details=$(gh_ pr view "$pr" --json headRefOid,comments 2>/dev/null) || return 0
+      fi
+      head=$(rs get "$row" pr_head 2>/dev/null) || return 0
+      actual=$(jq -r '.headRefOid // empty' <<< "$details")
+      [ "${actual:-$head}" = "$head" ] || return 0
+      verdict=$(latest_verdict "$head" <<< "$details" | jq -r '.value')
+      if [ "$verdict" = PASS ]; then report_verdict merged PASS; fi
+    }
     if [ "$until_merged" -eq 1 ]; then
       # 사람이 병합할 PR: 판정은 다시 보지 않고 PR 상태만 본다(시간 한도 없음)
       [ -z "$timeout" ] || die "--until-merged에는 시간 한도가 없다(--timeout 빼고 부른다)"
@@ -230,7 +248,7 @@ case "$cmd" in
           hb=$(printf '%s' "$j" | jq -r '.headRefName // ""')
           [ -z "$hb" ] || [ "$hb" = "$branch" ] || die "PR #$pr 의 head 브랜치 '$hb' 가 행 브랜치 $branch 가 아니다: 건드리지 않는다"
           case "$(printf '%s' "$j" | jq -r '.state // ""')" in
-            MERGED) finish "$row" "$(printf '%s' "$j" | jq -r '.mergeCommit.oid // empty')"; exit 0 ;;
+            MERGED) merged_wait; exit 0 ;;
             CLOSED) echo "pr-row: PR #$pr 이 병합 없이 닫혔다: 사용자에게 알린다(행 기록 $st 그대로)" >&2; exit 2 ;;
           esac
         fi
@@ -251,6 +269,7 @@ case "$cmd" in
     error_out() { # <id> <사유>: ERROR 처리(세고 3 또는 13)
       local n; n=$(( $(num review_errors) + 1 ))
       rs set "$row" pr_verdict=ERROR pr_comment="$1" review_errors="$n" || exit 2
+      report_verdict ERROR "$2" "${3:-}"
       if [ "$n" -ge 2 ]; then
         rs set "$row" status=보류-막힘 || exit 2
         echo "ERROR 연속 ${n}회: $2. 행을 보류-막힘(검수 환경)으로 둔다"; exit 13
@@ -262,7 +281,7 @@ case "$cmd" in
       if [ -n "$j" ]; then
         state=$(printf '%s' "$j" | jq -r '.state // ""')
         case "$state" in
-          MERGED) finish "$row" "$(printf '%s' "$j" | jq -r '.mergeCommit.oid // empty')"; exit 0 ;;
+          MERGED) merged_wait; exit 0 ;;
           CLOSED) die "PR #$pr 이 병합 없이 닫혔다: 사람이 닫았는지 확인한다(행은 PR 대기 그대로)" ;;
         esac
         rh=$(printf '%s' "$j" | jq -r '.headRefOid // ""')
@@ -285,20 +304,23 @@ case "$cmd" in
                 n=$(( $(num review_fails) + 1 ))
                 f=$(save fail "$body")
                 rs set "$row" pr_verdict=FAIL pr_comment="$cid" review_fails="$n" review_errors=0 status=진행 || exit 2
+                report_verdict FAIL "" "$f"
                 if [ "$n" -ge 2 ]; then echo "FAIL 연속 ${n}회: 차단기(SKILL §4). 지적 $f"; exit 12; fi
                 echo "FAIL: 지적을 dispatch.sh $row --fix $f 로 보낸다(같은 실행자 세션)"; exit 1 ;;
               ESCALATE)
                 f=$(save escalate "$body")
                 rs set "$row" pr_verdict=ESCALATE pr_comment="$cid" review_errors=0 status=보류-결정 || exit 2
+                report_verdict ESCALATE "" "$f"
                 echo "ESCALATE: 행을 보류-결정으로 둔다. 병합은 사람이 한다(PR #$pr, 라벨 alice:결정-필요). 사유 $f. 질문을 사용자에게 알리고 pr-row.sh wait $row --until-merged 를 백그라운드로"; exit 10 ;;
               ERROR)
                 f=$(save error "$body")
                 if ! printf '%s' "$body" | grep -q '^- 게이트 오류:' &&
                    printf '%s' "$body" | grep -Eiq 'usage limit|rate limit|limit reached|사용량 한도|사용 한도'; then
                   rs set "$row" pr_verdict=ERROR pr_comment="$cid" || exit 2
+                  report_verdict ERROR "사용량 한도" "$f"
                   echo "ERROR: 검수자(claude) 사용량 한도로 보인다. 세지 않는다: 잔량이 돌아온 뒤 pr-row.sh rerun $row. 코멘트 $f"; exit 30
                 fi
-                error_out "$cid" "검수 job이 판정을 끝내지 못했다(코멘트 $f)" ;;
+                error_out "$cid" "검수 job이 판정을 끝내지 못했다(코멘트 $f)" "$f" ;;
               *) die "모르는 판정 $val (코멘트 $cid)" ;;
             esac
           fi
