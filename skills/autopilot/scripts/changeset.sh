@@ -17,6 +17,8 @@
 #   3. 계획 파일의 그 행 "영역:" glob 밖의 파일. 계획 파일·설정은 대상 브랜치에 선 본 worktree에서 읽는다(행 worktree는
 #      갈라진 뒤 메인이 대상에 고친 영역을 모른다).
 #   4. 상태 파일이 있는 다른 행(.status가 "완료"가 아닌 것)의 영역에 든 파일.
+#   2'. --head와 행이 있으면(검수): 기준 계획에서 그 행 블록과 그 행에 대한 의존만 지운 글(plan-row.sh record)이
+#       끝의 글과 같으면 파일 목록에서 빼고 row_record에 넣는다. 그 밖의 계획 파일 변경은 영역 점검을 받는다.
 #   5. T1 후보 = 설정 "T1 경로"(또는 --t1-paths) glob에 걸린 파일, 그리고 설정 "의도 diff" 명령
 #      (<기준 커밋>을 기준으로 바꿔 돌림)의 비어 있지 않은 출력. 의도 diff 명령이 실패해도 판단 사유다.
 # glob 형식: ** 여러 디렉터리, * 한 이름 안, ? 한 글자, [..], {a,b}, 끝 / 는 그 디렉터리 아래 전부,
@@ -179,6 +181,25 @@ else
   files=$({ g diff --no-renames --name-only "$base_c"; g ls-files --others --exclude-standard; } | sort -u)
 fi
 
+# ---- 2'. PR 모드 완료 기록(행 블록·의존 삭제만)
+record=""
+if [ -n "$head_arg" ] && [ -n "$row" ] && [ -n "$files" ]; then
+  pglob=$("$here/ap-config.sh" --root "$main_wt" "계획 파일") || exit 2
+  pfiles=$(printf '%s\n' "$files" | gfilter match "$pglob")
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    old_text=$(g show "$base_c:$f" 2>/dev/null && printf x) || continue
+    want=$(printf '%s' "${old_text%x}" | "$here/plan-row.sh" record "$row" 2>/dev/null && printf x) || continue
+    got=$(g show "$head:$f" 2>/dev/null && printf x) || continue
+    [ "$want" != "$old_text" ] || continue
+    [ "$want" != "$got" ] || record="$record$f"$'\n'
+  done <<EOF2
+$pfiles
+EOF2
+  record=$(printf '%s' "$record" | sed '/^$/d')
+  [ -z "$record" ] || files=$(printf '%s\n' "$files" | grep -vxF -- "$record" || true)
+fi
+
 # ---- 3·4. 영역·겹침
 area=""; outside=""; overlap='{}'
 if [ -n "$row" ]; then
@@ -230,12 +251,12 @@ jq -n \
   --argjson head_moved "$head_moved" --argjson folded "$folded" \
   --argjson commits "$(jl "$commits")" --argjson files "$(jl "$files")" \
   --argjson area "$(jl "$area")" --argjson outside "$(jl "$outside")" \
-  --argjson overlap "$overlap" --argjson t1 "$(jl "$t1")" \
+  --argjson overlap "$overlap" --argjson t1 "$(jl "$t1")" --argjson record "$(jl "$record")" \
   --arg intent_cmd "$intent_cmd" --arg intent_out "$intent_out" --argjson intent_rc "$intent_rc" \
   --argjson needs "$needs" '
   {row: (if $row == "" then null else $row end), base: $base, head: $head,
    head_moved: $head_moved, folded: $folded, folded_commits: $commits,
-   file_count: ($files | length), files: $files,
+   file_count: ($files | length), files: $files, row_record: $record,
    area: (if $row == "" then null else $area end),
    outside_area: $outside, overlap: $overlap,
    t1_candidates: $t1, t1_count: ($t1 | length),

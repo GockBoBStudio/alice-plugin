@@ -25,7 +25,7 @@
 #                        Claude 차례(exit 20) 뒤 메인이 실제로 보냈음을 적는다: 그 실행의 브리프를 "지난 발송"(재개 때 새 주의사항
 #                        차이의 기준)으로 삼고, --session이 있으면 세션(agent id)을 적는다. 셸 실행자는 dispatch.sh가 띄운 뒤 스스로 적는다
 # 새 위임(인계 포함)은 행이 시작할 수 있어야 한다(ap-status.sh --can-start: 열린 행, 보류 접두 없음, 의존 칸이 있고 의존한 행이
-#   모두 닫힘). 설정 "병렬"이 끔이면 다른 행이 진행·병합 대기인 동안 새 위임을 미룬다(exit 31). 재개·수정은 이 둘을 보지 않는다.
+#   모두 닫힘). 설정 "병렬"이 끔이면 다른 행이 진행·병합 대기·PR 대기인 동안 새 위임을 미룬다(exit 31). 재개·수정은 이 둘을 보지 않는다.
 # 설정 "사전 점검"이 있으면 실행자를 띄우기 전에(미리보기 제외) 행 worktree(--start면 본 worktree)에서 돌리고 실패하면 거부한다(exit 2).
 # 프롬프트: 브리프 전문. 재개면 앞에 "다시 읽어라" 머리를, 뒤에 지난 발송 뒤 생긴 유효 주의사항을 붙이고, --fix면 그 지시를 붙인다.
 #   보내기 전 brief.sh --check를 통과해야 한다.
@@ -160,7 +160,7 @@ check_can_start() {
 # --start: 대상 브랜치 끝에서 행 브랜치·worktree를 만든다
 if [ -n "$start_dir" ]; then
   check_can_start
-  case "$(rs get "$row" status 2>/dev/null || true)" in 진행|"병합 대기") die "행 $row 은 이미 $(rs get "$row" status) 다: 기록된 worktree에서 --root로 부른다" ;; esac
+  case "$(rs get "$row" status 2>/dev/null || true)" in 진행|"병합 대기"|"PR 대기") die "행 $row 은 이미 $(rs get "$row" status) 다: 기록된 worktree에서 --root로 부른다" ;; esac
   pattern=$(cfg "브랜치") || exit 2
   want="${pattern//\{행\}/$row}"
   target=$(git -C "$main_wt" symbolic-ref --short -q HEAD) || die "본 worktree $main_wt 가 브랜치에 서 있지 않다(대상 브랜치에 둔다)"
@@ -314,7 +314,7 @@ if [ "$mode" = new ] && [ "$(cfg --optional "병렬")" = 끔 ]; then
     [ "$r" != "$row" ] || continue
     s=$(rs get "$r" status 2>/dev/null || true)
     case "$s" in
-      진행|"병합 대기")
+      진행|"병합 대기"|"PR 대기")
         if [ "$dry" -eq 1 ]; then why="${why}병렬 끔: 행 $r 이 $s"$'\n'
         else echo "dispatch: 병렬 끔: 행 $r 이 $s 다. 그 행이 끝나면 다시 부른다(가로채지 않는다)"; exit 31; fi ;;
     esac

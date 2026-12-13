@@ -1,0 +1,348 @@
+#!/bin/bash
+# pr-row.sh: PR 모드(설정 "검수 환경" github-pr)에서 메인이 행을 GitHub PR로 내고 PR 검수 job의 판정을 따르는 한 경로(SKILL §3b).
+#   로컬 검수(review 스킬)와 로컬 병합(merge-row.sh)을 대신한다. 검수와 병합은 PR 검수 job(review/github/gh-review.sh --merge-on-pass)이 한다.
+#   pr-row.sh [--root <dir>] [--state-dir <dir>] <명령> ...
+#     submit <행> --report <파일>   검사(row-check.sh)를 통과해 커밋한 행을 낸다:
+#        ① 행 상태가 진행(또는 같은 끝을 낸 PR 대기)이고, 행 worktree가 깨끗하고 행 브랜치("브랜치" 규칙, 대상 아님)에 서 있다.
+#           인수가 명령인 행은 행 상태 red가 끝의 조상이어야 한다(merge-row.sh와 같은 요구).
+#        ② 완료 기록: 행 브랜치의 계획 파일에 그 행 블록(행 줄과 하위 줄)이 남아 있으면 블록을 지우고 모든 계획의 의존 목록에서 그 ID를 뺀다.
+#           커밋 "완료 기록: <행>"(트레일러 Row: <행>)을 행 worktree에 더한다. 실행자는 계획 파일을 고치지 않는다(이 커밋은 메인만 만든다).
+#           PR이 병합되면 이 커밋이 대상에서 행 줄을 지우고 Row: 트레일러가 ap-status.sh의 완료 판정이 된다. 검수(changeset.sh)는
+#           계획 파일 변경이 꼭 이 블록과 의존 삭제뿐일 때만 영역 밖으로 세지 않는다.
+#        ③ git push origin refs/heads/<브랜치>:refs/heads/<브랜치>(force 없음, 대상 브랜치에는 push하지 않는다).
+#        ④ 열린 PR이 없으면 gh pr create --base <대상> --head <브랜치>, 있으면 gh pr edit로 본문을 새로 쓴다.
+#           본문: "Row: <행>", (red가 있으면) "Accept-Red: <커밋>", 빈 줄, 제출 보고 파일(바꾼 것·인수 결과·남긴 것).
+#        ⑤ 행 상태 status="PR 대기" pr=<번호> pr_head=<끝> head=<끝>.
+#     wait <행> [--timeout <초>] [--interval <초>]   PR 대기 행의 검수 판정·병합을 기다린다(기본: 설정 "시간 한도", 30초 간격).
+#        판정은 gh-review.sh 코멘트의 표지 "<!-- alice-verdict value=… head=<pr_head> … merge=… -->"에서 읽고, 처리한 코멘트 id를
+#        pr_comment에 적어 두 번 세지 않는다(압축·재시작 뒤 다시 불러도 같은 판정을 다시 세지 않는다).
+#     update <행>     대상 반영(병렬 행): origin/<대상>을 받아 행 worktree에서 git merge --no-ff(rebase·force push 없음).
+#        계획 파일은 대상 쪽 글에서 이 행 블록과 이 행에 대한 의존만 지운 글로 맞춘다(다른 행 PR의 완료 기록과 겹쳐도 풀린다). 그 밖의 충돌이면 되돌리고 exit 3.
+#        반영 커밋 뒤 행 상태는 진행: 메인이 row-check.sh 뒤 submit을 다시 한다(push가 PR 검수를 다시 부른다).
+#     rerun <행>      판정 ERROR 뒤 재작업 없이 그 끝의 검수 job을 다시 돌린다(gh run rerun).
+#     sync            본 worktree의 대상 브랜치를 origin/<대상>으로 fast-forward하고, PR이 있는 행(PR 대기·보류-*) 가운데 GitHub에서
+#                     병합된 것(PR head 브랜치가 그 행 브랜치인 것만)을 완료로 적는다(사람이 병합한 ESCALATE 행 포함). 다음 행을 고르기 전과 재시작 뒤에 부른다.
+#   병합을 확인하면(wait·sync): 본 worktree를 origin/<대상>으로 fast-forward(본 worktree가 대상 브랜치에 서 있어야 한다),
+#   행 상태 status=완료 pr_merged=<병합 커밋>, 행 worktree를 지우고(--force 없음) 브랜치를 git branch -d로 지운다.
+#   본 worktree는 원격 대상과 갈라지면 안 된다(PR 모드에서 메인은 대상 브랜치에 커밋하지 않는다): fast-forward가 안 되면 exit 2.
+# 원격은 origin, gh는 본 worktree에서 부른다(저장소를 origin에서 안다).
+# exit (submit·update·rerun·sync) 0 됨  2 거부·쓰는 법·환경 오류  3 update 충돌(병합을 되돌림)
+# exit (wait) 0  병합됨(완료를 적음)
+#             1  FAIL(연속 1회): 출력의 지적 파일을 dispatch.sh <행> --fix <파일>로 같은 실행자 세션에 보낸다. 행 상태는 진행
+#             12 FAIL 연속 2회: 차단기(SKILL §4). 행을 보류-막힘으로 두고 abort-row.sh <행> --park
+#             10 ESCALATE(비가역·T1·사람·비용 인수의 승인 필요, 또는 --merge-on-pass 없는 PASS): 행 상태 보류-결정. 병합은 사람이 한다
+#             4  갱신 필요: PASS였지만 검수 뒤 대상이 움직였거나(merge=held-base) 병합에 실패했거나 PR이 대상과 충돌한다. update
+#             3  ERROR(연속 1회, 판정 없이 끝난 job·응답 없음 포함): 재작업 없이 rerun 뒤 다시 wait
+#             13 ERROR 연속 2회: 행 상태 보류-막힘. 메인이 보류-막힘(검수 환경)으로 보고한다
+#             30 ERROR가 검수자 사용량 한도 탓이다: 세지 않는다. claude 잔량이 돌아온 뒤 rerun
+#             2  거부·환경 오류(PR이 병합 없이 닫힘, PR 끝이 기록과 다름 등)
+main() {
+set -u
+here=$(cd "$(dirname "$0")" && pwd)
+die() { echo "pr-row: $*" >&2; exit 2; }
+say() { echo "pr-row: $*"; }
+command -v jq >/dev/null || die "jq가 필요하다"
+
+root=""; state_dir=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --root) [ $# -ge 2 ] || die "--root에 디렉터리가 필요하다"; root="$2"; shift 2 ;;
+    --state-dir) [ $# -ge 2 ] || die "--state-dir에 디렉터리가 필요하다"; state_dir="$2"; shift 2 ;;
+    *) break ;;
+  esac
+done
+[ $# -ge 1 ] || die "사용: pr-row.sh [--root <dir>] [--state-dir <dir>] submit|wait|update|rerun|sync ..."
+cmd="$1"; shift
+main_wt=$(git -C "${root:-.}" worktree list --porcelain 2>/dev/null | awk '/^worktree /{ print substr($0, 10); exit }')
+[ -n "$main_wt" ] || die "git 저장소 밖이다: --root <dir>"
+main_wt=$(cd "$main_wt" && pwd -P) || die "본 worktree로 갈 수 없다"
+rs() { "$here/rowstate.sh" --root "$main_wt" ${state_dir:+--state-dir "$state_dir"} "$@"; }
+cfg() { "$here/ap-config.sh" --root "$main_wt" "$@"; }
+[ -n "$state_dir" ] || state_dir=$(rs dir) || exit 2
+[ "$(cfg --optional "검수 환경")" = github-pr ] || die "설정 \"검수 환경\"이 github-pr이 아니다: 로컬 모드는 review 스킬과 merge-row.sh를 쓴다"
+command -v gh >/dev/null || die "gh가 필요하다"
+target=$(git -C "$main_wt" symbolic-ref --short -q HEAD) || die "본 worktree $main_wt 가 브랜치에 서 있지 않다(대상 브랜치에 둔다)"
+pattern=$(cfg "브랜치") || exit 2
+pglob=$(cfg "계획 파일") || exit 2
+gh_() { (cd "$main_wt" && gh "$@"); }
+review_wf() {
+  local f; f=$(grep -l 'gh-review\.sh' "$main_wt"/.github/workflows/*.yml "$main_wt"/.github/workflows/*.yaml 2>/dev/null | head -1)
+  basename "${f:-alice-review.yml}"
+}
+
+# plan_has <디렉터리> <행>: 그 트리의 계획 파일 가운데 행 블록이 있는 파일(루트 기준)을 낸다
+plan_has() {
+  local f
+  for f in $(cd "$1" && for g in $pglob; do [ -f "$g" ] && printf '%s\n' "$g"; done); do
+    "$here/plan-row.sh" strip "$2" < "$1/$f" >/dev/null 2>&1 && { printf '%s\n' "$f"; return 0; }
+  done
+  return 1
+}
+# 깨끗한 행 worktree에서 바뀐 계획만 함께 커밋한다. 실패하면 인덱스와 파일을 모두 복원한다.
+commit_record() (
+  cd "$wt" || exit 1
+  local f tmp
+  local -a changed
+  changed=()
+  tmp=$(mktemp .pr-row.XXXXXX) || exit 1
+  trap 'rm -f "$tmp"; if [ "${#changed[@]}" -gt 0 ]; then git checkout -q HEAD -- "${changed[@]}"; fi' EXIT
+  for f in $pglob; do
+    [ -f "$f" ] || continue
+    "$here/plan-row.sh" record "$row" < "$f" > "$tmp" || exit 1
+    cmp -s "$tmp" "$f" && continue
+    changed+=("$f")
+    cat "$tmp" > "$f" || exit 1
+  done
+  [ "${#changed[@]}" -gt 0 ] || exit 1
+  rm -f "$tmp"
+  git commit -q -m "완료 기록: $row" -m "Row: $row" -- "${changed[@]}" || exit 1
+  trap - EXIT
+)
+is_plan_path() { local g; for g in $pglob; do case "$1" in $g) return 0 ;; esac; done; return 1; }
+need_row() {
+  [ -n "${1:-}" ] || die "행이 필요하다"
+  rs exists "$1" || die "행 $1 의 상태 파일이 없다(dispatch.sh로 시작한 행만)"
+}
+# ff_target: 본 worktree의 대상 브랜치를 origin/<대상>으로 fast-forward
+ff_target() {
+  git -C "$main_wt" fetch -q origin "refs/heads/$target:refs/remotes/origin/$target" || die "git fetch origin $target 실패"
+  git -C "$main_wt" merge-base --is-ancestor "refs/remotes/origin/$target" HEAD && return 0
+  git -C "$main_wt" merge -q --ff-only "refs/remotes/origin/$target" >/dev/null ||
+    die "본 worktree의 $target 이 origin/$target 으로 fast-forward되지 않는다: PR 모드에서 대상 브랜치에 직접 쓴 커밋이 있거나 본 worktree가 깨끗하지 않다. 사람이 확인한다"
+}
+# finish <행> <병합 커밋>: 병합된 PR의 행을 완료로 적고 정리한다
+finish() {
+  local r="$1" mc="$2" wt br ph
+  ff_target
+  wt=$(rs get "$r" worktree 2>/dev/null || true); br=$(rs get "$r" branch 2>/dev/null || true); ph=$(rs get "$r" pr_head 2>/dev/null || true)
+  rs set "$r" status=완료 ${mc:+pr_merged="$mc"} || exit 2
+  rs unset "$r" pid pid_start >/dev/null 2>&1 || true
+  if [ -n "$ph" ] && ! git -C "$main_wt" merge-base --is-ancestor "$ph" HEAD 2>/dev/null; then
+    say "행 $r: PR은 병합됐지만 끝 ${ph:0:12} 이 $target 에 없다(squash·rebase 병합?): worktree·브랜치를 남긴다. Row: 트레일러도 없을 수 있다"
+    return 0
+  fi
+  if [ -n "$wt" ] && [ -d "$wt" ]; then git -C "$main_wt" worktree remove "$wt" || say "행 $r worktree $wt 를 지우지 못했다(깨끗하지 않다): 남긴다"; fi
+  if [ -n "$br" ] && git -C "$main_wt" rev-parse -q --verify "refs/heads/$br" >/dev/null; then git -C "$main_wt" branch -q -d "$br" || say "브랜치 $br 를 지우지 못했다"; fi
+  say "행 $r 완료: PR #$(rs get "$r" pr 2>/dev/null || echo ?) 병합 ${mc:0:12}"
+}
+
+case "$cmd" in
+  submit)
+    row="${1:-}"; shift || true; report=""
+    while [ $# -gt 0 ]; do
+      case "$1" in --report) [ $# -ge 2 ] || die "--report에 파일이 필요하다"; report="$2"; shift 2 ;; *) die "알 수 없는 인자 $1" ;; esac
+    done
+    need_row "$row"
+    [ -n "$report" ] && [ -s "$report" ] || die "제출 보고 파일이 필요하다(--report <파일>: 바꾼 것·인수 결과·남긴 것)"
+    st=$(rs get "$row" status 2>/dev/null || true)
+    wt=$(rs get "$row" worktree) || die "행 $row 에 worktree 기록이 없다"
+    branch=$(rs get "$row" branch) || die "행 $row 에 branch 기록이 없다"
+    base=$(rs get "$row" base) || die "행 $row 에 base 기록이 없다"
+    [ "$branch" = "${pattern//\{행\}/$row}" ] || die "행 브랜치 $branch 가 설정 \"브랜치\" 규칙과 다르다"
+    [ "$branch" != "$target" ] || die "행 브랜치가 대상 브랜치 $target 이다: 대상에는 push하지 않는다"
+    [ -d "$wt" ] || die "행 worktree $wt 가 없다"
+    [ "$(git -C "$wt" symbolic-ref --short -q HEAD)" = "$branch" ] || die "행 worktree가 $branch 에 서 있지 않다"
+    [ -z "$(git -C "$wt" status --porcelain)" ] || die "행 worktree $wt 가 깨끗하지 않다: 검사를 통과한 트리를 커밋한 뒤 낸다"
+    tip=$(git -C "$wt" rev-parse HEAD)
+    case "$st" in
+      진행) ;;
+      "PR 대기") [ "$(rs get "$row" pr_head 2>/dev/null)" != "$tip" ] || { say "행 $row 은 이미 끝 ${tip:0:12} 을 PR #$(rs get "$row" pr)로 냈다: pr-row.sh wait $row"; exit 0; } ;;
+      *) die "행 $row 은 $st 다(진행인 행만 낸다)" ;;
+    esac
+    [ "$tip" != "$(git -C "$wt" rev-parse "$base")" ] || die "행 브랜치에 기준 뒤 커밋이 없다: 검사를 통과한 트리를 커밋한 뒤 낸다"
+    kind=$("$here/ap-status.sh" --root "$main_wt" ${state_dir:+--state-dir "$state_dir"} --accept-kind "$row") || die "행 $row 이 대상 계획에 열린 행으로 없다"
+    red=$(rs get "$row" red 2>/dev/null || true)
+    case "$kind" in
+      명령) [ -n "$red" ] && git -C "$wt" merge-base --is-ancestor "$red" "$tip" || die "인수가 명령인 행은 rowstate.sh set $row red=<커밋>(끝의 조상)이 있어야 낸다" ;;
+      없음) die "행 $row 에 인수 칸이 없다" ;;
+    esac
+    # ② 완료 기록
+    if pf=$(plan_has "$wt" "$row"); then
+      commit_record || die "완료 기록 커밋을 만들지 못했다(hook 거부 등, 위 출력)"
+      tip=$(git -C "$wt" rev-parse HEAD)
+      say "완료 기록 커밋 ${tip:0:12}: $pf 에서 행 $row 블록을 지우고 계획의 의존 목록에서 뺐다"
+    else
+      [ -n "$(git -C "$wt" log --format='%(trailers:key=Row,valueonly)' "$base..HEAD" | grep -Fx -- "$row")" ] ||
+        die "행 브랜치의 계획 파일에 행 $row 이 없는데 완료 기록 커밋(Row: $row)도 없다: 행 브랜치가 계획 파일을 고쳤다"
+    fi
+    # ③ push(행 브랜치만, force 없음)
+    git -C "$wt" push -q origin "refs/heads/$branch:refs/heads/$branch" ||
+      die "push가 거부됐다(force push는 하지 않는다): origin/$branch 가 이 끝의 조상이 아니면 사람이 확인한다"
+    # ④ PR
+    tmp=$(mktemp -d "${TMPDIR:-/tmp}/pr-row.XXXXXX") || die "임시 디렉터리를 만들 수 없다"
+    trap 'rm -rf "$tmp"' EXIT
+    { printf 'Row: %s\n' "$row"; [ -z "$red" ] || printf 'Accept-Red: %s\n' "$red"; printf '\n'; cat "$report"; } > "$tmp/body.md"
+    pr=$(rs get "$row" pr 2>/dev/null || true)
+    [ -n "$pr" ] || pr=$(gh_ pr list --head "$branch" --state open --json number --jq '.[0].number // empty' 2>/dev/null || true)
+    if [ -z "$pr" ]; then
+      goal=$(cd "$main_wt" && for g in $pglob; do [ -f "$g" ] && grep -hF -- " $row " "$g"; done | grep -m1 -E '^- \[ \] ' | sed -e 's/^- \[ \] //' -e 's/ — .*//')
+      url=$(gh_ pr create --base "$target" --head "$branch" --title "${goal:-$row}" --body-file "$tmp/body.md") || die "gh pr create 실패"
+      pr=$(printf '%s\n' "$url" | tail -1 | sed -E 's#.*/pull/([0-9]+).*#\1#')
+      printf '%s' "$pr" | grep -Eq '^[0-9]+$' || die "PR 번호를 읽지 못했다: $url"
+      say "PR #$pr 를 열었다: $(printf '%s\n' "$url" | tail -1)"
+    else
+      gh_ pr edit "$pr" --body-file "$tmp/body.md" >/dev/null || say "PR #$pr 본문을 고치지 못했다(push는 됐다)"
+      say "PR #$pr 에 끝 ${tip:0:12} 을 push했다(다시 검수한다)"
+    fi
+    rs set "$row" status="PR 대기" pr="$pr" pr_head="$tip" head="$tip" || exit 2
+    say "다음: pr-row.sh wait $row"
+    ;;
+
+  wait)
+    row="${1:-}"; shift || true; timeout=""; interval=30
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --timeout) [ $# -ge 2 ] || die "--timeout에 초가 필요하다"; timeout="$2"; shift 2 ;;
+        --interval) [ $# -ge 2 ] || die "--interval에 초가 필요하다"; interval="$2"; shift 2 ;;
+        *) die "알 수 없는 인자 $1" ;;
+      esac
+    done
+    need_row "$row"
+    [ -n "$timeout" ] || timeout=$(cfg "시간 한도") || exit 2
+    [ "$(rs get "$row" status 2>/dev/null)" = "PR 대기" ] || die "행 $row 은 PR 대기가 아니다($(rs get "$row" status 2>/dev/null || echo 기록 없음))"
+    pr=$(rs get "$row" pr) || die "행 $row 에 pr 기록이 없다"
+    ph=$(rs get "$row" pr_head) || die "행 $row 에 pr_head 기록이 없다"
+    branch=$(rs get "$row" branch) || die "행 $row 에 branch 기록이 없다"
+    runs="$(dirname "$state_dir")/runs/$row"; mkdir -p "$runs" || die "$runs 를 만들 수 없다"
+    deadline=$(( $(date +%s) + timeout ))
+    handled=$(rs get "$row" pr_comment 2>/dev/null || true)
+    num() { rs get "$row" "$1" 2>/dev/null || echo 0; }
+    save() { local f="$runs/$(date -u +%Y%m%dT%H%M%SZ)-pr$pr-$1.md"; printf '%s\n' "$2" > "$f" && printf '%s' "$f"; }
+    error_out() { # <id> <사유>: ERROR 처리(세고 3 또는 13)
+      local n; n=$(( $(num review_errors) + 1 ))
+      rs set "$row" pr_verdict=ERROR pr_comment="$1" review_errors="$n" || exit 2
+      if [ "$n" -ge 2 ]; then
+        rs set "$row" status=보류-막힘 || exit 2
+        echo "ERROR 연속 ${n}회: $2. 행을 보류-막힘(검수 환경)으로 둔다"; exit 13
+      fi
+      echo "ERROR(연속 ${n}회): $2. 재작업 없이 pr-row.sh rerun $row 뒤 다시 wait"; exit 3
+    }
+    while :; do
+      j=$(gh_ pr view "$pr" --json state,headRefOid,mergeCommit,mergeable,comments 2>/dev/null) || j=""
+      if [ -n "$j" ]; then
+        state=$(printf '%s' "$j" | jq -r '.state // ""')
+        case "$state" in
+          MERGED) finish "$row" "$(printf '%s' "$j" | jq -r '.mergeCommit.oid // empty')"; exit 0 ;;
+          CLOSED) die "PR #$pr 이 병합 없이 닫혔다: 사람이 닫았는지 확인한다(행은 PR 대기 그대로)" ;;
+        esac
+        rh=$(printf '%s' "$j" | jq -r '.headRefOid // ""')
+        [ -z "$rh" ] || [ "$rh" = "$ph" ] || die "PR #$pr 의 끝 ${rh:0:12} 이 기록한 pr_head ${ph:0:12} 와 다르다: 누가 push했는지 확인한다"
+        v=$(printf '%s' "$j" | jq -r --arg h "$ph" '[.comments[]? | select(.body | test("<!-- alice-verdict value=[A-Z]+ head=" + $h + " "))] | last
+          | if . == null then empty else "\(.id)\t" + (.body | capture("value=(?<v>[A-Z]+) head=[0-9a-f]+ base=[0-9a-f]+ merge=(?<m>[a-z-]+)") | "\(.v)\t\(.m)") end' 2>/dev/null)
+        if [ -n "$v" ]; then
+          cid=$(printf '%s' "$v" | cut -f1); val=$(printf '%s' "$v" | cut -f2); ms=$(printf '%s' "$v" | cut -f3)
+          body=$(printf '%s' "$j" | jq -r --arg id "$cid" '.comments[] | select((.id | tostring) == $id) | .body')
+          if [ "$cid" != "$handled" ]; then
+            case "$val" in
+              PASS)
+                rs set "$row" pr_verdict=PASS pr_comment="$cid" review_fails=0 review_errors=0 || exit 2; handled="$cid"
+                case "$ms" in
+                  merged) say "PASS: job이 병합했다. 병합을 확인한다" ;;
+                  off) rs set "$row" status=보류-결정 || exit 2
+                       echo "PASS지만 job이 병합하지 않는다(--merge-on-pass 없음): 사람이 병합한다. 행을 보류-결정으로 둔다. 코멘트 $(save pass "$body")"; exit 10 ;;
+                  *) echo "PASS지만 병합하지 않았다(merge=$ms): 검수 뒤 대상이 움직였다. pr-row.sh update $row 뒤 검사·submit. 코멘트 $(save pass "$body")"; exit 4 ;;
+                esac ;;
+              FAIL)
+                n=$(( $(num review_fails) + 1 ))
+                f=$(save fail "$body")
+                rs set "$row" pr_verdict=FAIL pr_comment="$cid" review_fails="$n" review_errors=0 status=진행 || exit 2
+                if [ "$n" -ge 2 ]; then echo "FAIL 연속 ${n}회: 차단기(SKILL §4). 지적 $f"; exit 12; fi
+                echo "FAIL: 지적을 dispatch.sh $row --fix $f 로 보낸다(같은 실행자 세션)"; exit 1 ;;
+              ESCALATE)
+                f=$(save escalate "$body")
+                rs set "$row" pr_verdict=ESCALATE pr_comment="$cid" review_errors=0 status=보류-결정 || exit 2
+                echo "ESCALATE: 행을 보류-결정으로 둔다. 병합은 사람이 한다(PR #$pr, 라벨 alice:결정-필요). 사유 $f"; exit 10 ;;
+              ERROR)
+                f=$(save error "$body")
+                if printf '%s' "$body" | grep -Eiq 'usage limit|rate limit|limit reached|사용량 한도|사용 한도'; then
+                  rs set "$row" pr_verdict=ERROR pr_comment="$cid" || exit 2
+                  echo "ERROR: 검수자(claude) 사용량 한도로 보인다. 세지 않는다: 잔량이 돌아온 뒤 pr-row.sh rerun $row. 코멘트 $f"; exit 30
+                fi
+                error_out "$cid" "검수 job이 판정을 끝내지 못했다(코멘트 $f)" ;;
+              *) die "모르는 판정 $val (코멘트 $cid)" ;;
+            esac
+          fi
+        else
+          if [ "$(printf '%s' "$j" | jq -r '.mergeable // ""')" = CONFLICTING ]; then
+            echo "PR #$pr 이 대상과 충돌한다: pr-row.sh update $row 뒤 검사·submit"; exit 4
+          fi
+          # 판정 코멘트 없이 끝난 검수 job(runner 오류 등)
+          rj=$(gh_ run list --workflow "$(review_wf)" --branch "$branch" --json databaseId,attempt,headSha,status,conclusion --limit 20 2>/dev/null) || rj=""
+          done_run=$(printf '%s' "$rj" | jq -r --arg h "$ph" '[.[]? | select(.headSha == $h and .status == "completed" and .conclusion != "success")] | first
+            | if . == null then empty else "run-\(.databaseId)-\(.attempt // 1)\t\(.conclusion)" end' 2>/dev/null)
+          if [ -n "$done_run" ] && [ "$(printf '%s' "$done_run" | cut -f1)" != "$handled" ]; then
+            error_out "$(printf '%s' "$done_run" | cut -f1)" "검수 job이 판정 코멘트 없이 끝났다($(printf '%s' "$done_run" | cut -f2))"
+          fi
+        fi
+      fi
+      if [ "$(date +%s)" -ge "$deadline" ]; then error_out "${handled:-none}" "${timeout}초 안에 판정·병합이 없다(runner가 꺼졌는지 본다)"; fi
+      sleep "$interval"
+    done ;;
+
+  update)
+    row="${1:-}"; need_row "$row"
+    st=$(rs get "$row" status 2>/dev/null || true)
+    case "$st" in 진행|"PR 대기") ;; *) die "행 $row 은 $st 다(진행·PR 대기인 행만 갱신한다)" ;; esac
+    wt=$(rs get "$row" worktree) || die "행 $row 에 worktree 기록이 없다"
+    [ -z "$(git -C "$wt" status --porcelain)" ] || die "행 worktree $wt 가 깨끗하지 않다"
+    ff_target
+    ot="refs/remotes/origin/$target"
+    if git -C "$wt" merge-base --is-ancestor "$ot" HEAD; then say "행 $row 은 이미 origin/$target 을 담고 있다"; exit 0; fi
+    git -C "$wt" merge -q --no-ff --no-commit "$ot" >/dev/null 2>&1 || true
+    git -C "$wt" rev-parse -q --verify MERGE_HEAD >/dev/null || die "origin/$target 병합을 시작하지 못했다"
+    # 계획 파일: 대상 쪽 글에서 이 행 블록과 이 행에 대한 의존만 지운 글
+    for f in $( { git -C "$wt" ls-tree -r --name-only "$ot"; git -C "$wt" diff --name-only --diff-filter=U; } | sort -u); do
+      is_plan_path "$f" || continue
+      if git -C "$wt" cat-file -e "$ot:$f" 2>/dev/null; then
+        if ! (set -o pipefail; git -C "$wt" show "$ot:$f" | "$here/plan-row.sh" record "$row" > "$wt/$f.pr-row.tmp" &&
+              mv "$wt/$f.pr-row.tmp" "$wt/$f" && git -C "$wt" add -- "$f"); then
+          rm -f "$wt/$f.pr-row.tmp"
+          git -C "$wt" merge --abort
+          die "대상 쪽 $f 에 완료 기록을 반영하지 못했다"
+        fi
+      fi
+    done
+    left=$(git -C "$wt" diff --name-only --diff-filter=U)
+    if [ -n "$left" ]; then
+      git -C "$wt" merge --abort
+      echo "pr-row: origin/$target 과 충돌한다(되돌렸다): $(echo $left). 한 번 풀어 볼지(dispatch.sh --fix) 보류-막힘으로 둘지 메인이 정한다" >&2
+      exit 3
+    fi
+    git -C "$wt" commit -q --no-edit -m "대상 반영: origin/$target" || { git -C "$wt" merge --abort; die "반영 커밋을 만들지 못했다(hook 거부 등)"; }
+    rs set "$row" status=진행 || exit 2
+    say "행 $row 에 origin/$target($(git -C "$wt" rev-parse --short "$ot"))을 반영했다. 다음: row-check.sh $row 뒤 pr-row.sh submit $row --report <파일>"
+    ;;
+
+  rerun)
+    row="${1:-}"; need_row "$row"
+    [ "$(rs get "$row" status 2>/dev/null)" = "PR 대기" ] || die "행 $row 은 PR 대기가 아니다"
+    ph=$(rs get "$row" pr_head) || die "pr_head 기록이 없다"; branch=$(rs get "$row" branch) || die "branch 기록이 없다"
+    id=$(gh_ run list --workflow "$(review_wf)" --branch "$branch" --json databaseId,headSha --limit 20 | jq -r --arg h "$ph" '[.[] | select(.headSha == $h)] | first | .databaseId // empty') ||
+      die "검수 job 목록을 읽지 못했다"
+    [ -n "$id" ] || die "끝 ${ph:0:12} 의 검수 job이 없다"
+    gh_ run rerun "$id" >/dev/null || die "gh run rerun $id 실패"
+    say "검수 job $id 을 다시 돌린다. 다음: pr-row.sh wait $row" ;;
+
+  sync)
+    ff_target
+    n=0
+    for r in $(rs rows); do
+      pr=$(rs get "$r" pr 2>/dev/null) || continue
+      st=$(rs get "$r" status 2>/dev/null || true)
+      case "$st" in "PR 대기"|보류-*) ;; *) continue ;; esac
+      j=$(gh_ pr view "$pr" --json state,mergeCommit,headRefName 2>/dev/null) || { say "행 $r: PR #$pr 을 읽지 못했다"; continue; }
+      hb=$(printf '%s' "$j" | jq -r '.headRefName // ""')
+      if [ "$hb" != "$(rs get "$r" branch 2>/dev/null)" ]; then say "행 $r: PR #$pr 의 head 브랜치 '$hb' 가 행 브랜치가 아니다: 건드리지 않는다"; continue; fi
+      case "$(printf '%s' "$j" | jq -r '.state // ""')" in
+        MERGED) finish "$r" "$(printf '%s' "$j" | jq -r '.mergeCommit.oid // empty')"; n=$((n+1)) ;;
+        CLOSED) say "행 $r: PR #$pr 이 병합 없이 닫혔다(기록 $st 그대로)" ;;
+        *) say "행 $r: PR #$pr 열림($st)" ;;
+      esac
+    done
+    say "동기화: $target = $(git -C "$main_wt" rev-parse --short HEAD), 새로 완료 $n 행" ;;
+
+  *) die "알 수 없는 명령 $cmd" ;;
+esac
+}
+
+main "$@"; exit

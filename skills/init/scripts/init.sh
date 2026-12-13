@@ -1,5 +1,5 @@
 #!/bin/sh
-# init.sh [--root DIR] [--apply] [--name NAME] [--check-cmd CMD] [--executor-tests PREFIXES]
+# init.sh [--root DIR] [--apply] [--name NAME] [--check-cmd CMD] [--executor-tests PREFIXES] [--review-env 로컬|github-pr]
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 stage=$(mktemp -d)
@@ -26,6 +26,7 @@ parser.add_argument("--merge", default="--no-ff")
 parser.add_argument("--timeout", default="7200")
 parser.add_argument("--guard-title", default="서브에이전트 브리프에 항상 넣을 규칙")
 parser.add_argument("--cautions", default="docs/plans/cautions.md")
+parser.add_argument("--review-env", choices=["로컬", "github-pr"])
 parser.add_argument("--rule", action="append", default=[], metavar="'| 규칙과 의도 | 검사 |'")
 parser.add_argument("--row", action="append", nargs=2, default=[], metavar=("ROW", "WHY"))
 args = parser.parse_args(sys.argv[3:])
@@ -74,7 +75,7 @@ check = args.check_cmd if args.check_cmd is not None else config["check_cmd"]
 prefixes = args.executor_tests if args.executor_tests is not None else config["executor_tests"]
 settings = {"계획 파일": "docs/plans/plan_*.md", "검사": check, "실행자 시험": prefixes,
             "브랜치": args.branch, "병합": args.merge, "시간 한도": args.timeout,
-            "보호 원칙": args.guard_title, "주의사항": args.cautions}
+            "보호 원칙": args.guard_title, "주의사항": args.cautions, "검수 환경": args.review_env}
 
 
 def missing(body):
@@ -82,7 +83,7 @@ def missing(body):
     for key, value in settings.items():
         if re.search(r"^- `" + key + r"`", body, re.M):
             continue
-        if key == "실행자 시험" and not value:
+        if key in ("실행자 시험", "검수 환경") and not value:
             continue
         if not value or any(c in value for c in "\r\n`"):
             parser.error(f"{key}: 한 줄 값을 지정하세요 (--check-cmd 등)")
