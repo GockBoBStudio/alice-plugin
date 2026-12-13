@@ -143,6 +143,9 @@ on_exit() {
   rm -rf "$tmp"
 }
 trap on_exit EXIT
+report_executor() {
+  "$here/ap-report.sh" --root "$main_wt" --state-dir "$state_dir" --kind executor --row "$row" --stage orchestration --summary "$1" --exit "$2" --evidence "$out" || true
+}
 # 신호를 받으면 ap-run.sh에 넘겨(그룹 전체를 멈춘다) 끝나기를 기다린 뒤 128+신호로 끝난다
 on_signal() {
   local s=""
@@ -153,6 +156,7 @@ on_signal() {
     rs set "$row" interrupted="신호 $1 $(date -u +%Y-%m-%dT%H:%M:%SZ) 실행 $out" >/dev/null 2>&1 || true
     s=$(read_session)
     if [ -n "$s" ]; then rs set "$row" session="$s" >/dev/null 2>&1 || true; fi
+    report_executor "신호 $1 끊김, --fix 인계 필요" "$2"
     echo "dispatch: 행 $row 끊김: dispatch.sh $row --fix <지시 파일>로 이어 간다${s:+(세션 $s)}" >&2
   fi
   echo "dispatch: 신호 $1 을 받아 멈췄다${apr:+(ap-run pid $apr 정리)}" >&2
@@ -528,10 +532,20 @@ out="$runs/$(date -u +%Y%m%dT%H%M%SZ)-$executor"
 mkdir -p "$out" || die "$out 을 만들 수 없다"
 cp "$prompt" "$out/prompt.md"
 cp "$tmp/brief.md" "$out/brief.md"
+reworks=$(st rework_count)
+reworks=${reworks:-0}
+if [ -n "$fix" ]; then
+  reworks=$((reworks + 1))
+  if [ -n "$st_pid" ]; then report_executor "실행자 pid 소실 뒤 인계" 1; fi
+elif [ "$mode" = new ]; then
+  reworks=0
+fi
 if [ "$mode" = new ]; then
   # 새 시도: 지난 시도의 head·red·reviews·check_fails·session·pending을 넘기지 않는다
-  rs begin "$row" status=진행 branch="$branch" worktree="$root" base="$base" executor="$executor" started_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)" || exit 2
+  rs begin "$row" status=진행 branch="$branch" worktree="$root" base="$base" executor="$executor" grade="$grade" model="$model" rework_count="$reworks" started_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)" || exit 2
   created_wt=""; created_branch=""
+else
+  rs set "$row" grade="$grade" model="$model" rework_count="$reworks" || exit 2
 fi
 
 if [ "$tpl" = "-" ]; then
@@ -624,6 +638,7 @@ case "$r_spec" in
 esac
 if [ "$rc" -eq 0 ]; then
   why=$(did_nothing) || exit 0
+  report_executor "$why" 1
   echo "dispatch: 실행자 $executor 가 exit 0으로 끝났지만 일을 하지 못했다: $why (출력 $out)"
   case "$executor" in
     agy) echo "dispatch: agy headless(-p)는 물을 수 없는 권한을 거부한다. 거부된 도구를 ~/.config/alice/executors.tsv의 agy 줄 --settings permissions.allow에 \"read_file(<경로>)\"처럼 더한다(사용자 승인 뒤, 비밀 파일은 넣지 않는다). 그 전에는 abort-row.sh $row 뒤 --skip agy 로 다음 실행자에게" ;;
@@ -631,6 +646,8 @@ if [ "$rc" -eq 0 ]; then
   esac
   exit 1
 fi
+why=$(did_nothing) || why="실행자 비정상 종료"
+report_executor "$why" "$rc"
 echo "dispatch: 실행자 $executor 가 exit $rc 로 끝났다($(sed -n 2p "$out/exit" 2>/dev/null)). 쓸 결과가 아니면 abort-row.sh 뒤 --skip $executor 로 다음 실행자에게"
 exit 1
 }
