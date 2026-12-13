@@ -1,11 +1,12 @@
 ---
-name: principle-prove-it-works
-description: "Apply after completing a task, before declaring done. Verify against the real artifact (run the feature, read the actual value, inspect the diff), not a proxy, self-report, or 'it compiles.'"
-disable-model-invocation: true
+name: prove-it-works
+description: 끝났다고 보고하기 전, 결과를 확인할 때
 ---
 
-# Prove It Works
+# 동작을 증명하기
 
-Verify every output by checking the real thing directly: run the feature, read the actual value, inspect the diff. Proxies (file mtimes, self-reports, cached output, "it compiles") do not count. When a check fails, suspect the observation method before the system.
-
-Script the check when you can. A deterministic script that reruns the comparison beats a one-time look. Keep its output where the human can see it, and commit it only when the trail must be auditable later.
+- "끝났다"는 실제 결과를 직접 보고 나서만 말한다. 인수 명령을 돌려 exit와 출력을 보고, 바뀐 값을 읽고, diff를 연다.
+- 대신하는 신호는 증거가 아니다: "컴파일된다", 파일 수정 시각, 캐시된 출력, 앞서 본 기억, 서브에이전트의 자기 보고.
+- 확인이 실패하면 시스템보다 먼저 확인 방법을 의심한다(다른 디렉터리, 옛 빌드, 잘못된 명령).
+- 한 번 눈으로 보는 것보다 다시 돌릴 수 있는 확인이 낫다. 확인을 시험이나 명령으로 남길 수 있으면 남긴다.
+- 제출 보고에는 돌린 명령과 exit를 그대로 적는다. 돌리지 못한 확인은 돌리지 못했다고 적는다.

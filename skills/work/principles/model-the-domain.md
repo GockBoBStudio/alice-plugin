@@ -1,15 +1,12 @@
 ---
-name: principle-model-the-domain
-description: "Apply when writing stateful logic, or when code branches a lot or repeats a shape assumption across files."
-disable-model-invocation: true
+name: model-the-domain
+description: 상태가 있는 로직을 쓸 때, 분기가 늘거나 같은 모양 가정이 여러 파일에 퍼질 때
 ---
 
-# Model the Domain
+# 도메인을 모델링하기
 
-Encode the domain in a data structure instead of scattering it across conditionals. The right structure makes invalid states unrepresentable and deletes branches.
-
-Reach for a state machine instead of scattered booleans or phase checks, a typed model instead of loose parameters, a map, registry, or discriminated union instead of branching spread across files, a reducer instead of ad hoc mutations, and an index, queue, or normalized collection where the access pattern calls for it.
-
-Do not force it. Keep boring code when the shape is clear, local, and unlikely to grow, and distrust an abstraction that adds indirection without removing branches or invalid states.
-
-The sign that you skipped this: a feature that grows an if/else chain by one more branch, or a second boolean that must stay in sync with the first.
+- 도메인 규칙을 조건문에 흩지 말고 자료 구조에 담는다. 맞는 구조는 잘못된 상태를 표현할 수 없게 만들고 분기를 없앤다.
+- 고를 수 있는 모양: 흩어진 불리언·단계 검사 대신 상태 기계나 전이 표, 느슨한 인자 대신 타입이 있는 모델, 여러 파일의 분기 대신 맵·등록표·구분된 유니온, 제멋대로 바꾸기 대신 한 곳의 갱신 함수.
+- 이 저장소의 보호 원칙이 표 데이터로 정하라고 한 것(전이, 권한, 파생 규칙 같은 것)은 코드 분기가 아니라 표에 넣는다.
+- 억지로 하지 않는다. 모양이 분명하고, 한 곳에 있고, 커질 일이 없으면 평범한 코드로 둔다. 간접 단계만 늘고 분기나 잘못된 상태를 줄이지 못하는 추상화는 의심한다.
+- 건너뛴 신호: 기능 하나에 if/else가 한 갈래씩 늘어난다, 서로 맞춰 둬야 하는 불리언이 둘째로 생긴다.

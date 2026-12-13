@@ -1,15 +1,12 @@
 ---
-name: principle-minimize-reader-load
-description: "Apply when reviewing or shaping code that's hard to trace. Count layers between question and answer, and hidden state in the reader's head; collapse one-caller wrappers and shrink mutable scope."
-disable-model-invocation: true
+name: minimize-reader-load
+description: 따라가기 어려운 코드를 고치거나 새로 짤 때
 ---
 
-# Minimize Reader Load
+# 읽는 사람의 부담 줄이기
 
-Reader load is the work a reader must do to understand code. It has two independent axes: layers to trace between the question and the answer, and hidden or mutable state to hold in their head. Guard both.
-
-- Collapse layers that only forward: wrappers with one caller, adapters with no second implementation, pass-through methods. Inline them.
-- Shrink state scope: returns over mutations, locals over fields, fields over module state, module state over globals. Derive instead of sync.
-- Name an invariant once at the boundary, not in every consumer.
-
-The test: can a new reader answer "where does X come from?" and "what can change X?" in under 30 seconds? If not, cut layers or cut state.
+- 읽는 부담은 두 축이다: 질문에서 답까지 따라가야 하는 계층 수, 머릿속에 들고 있어야 하는 숨은·바뀌는 상태. 둘 다 줄인다.
+- 전달만 하는 계층을 걷어 낸다: 호출자가 하나인 감싸기, 두 번째 구현이 없는 어댑터, 그대로 넘기는 메서드는 펼쳐 넣는다. 단, 보호 원칙이 경계로 정한 인터페이스(가짜 구현을 두라는 어댑터 같은 것)는 남긴다.
+- 상태의 범위를 좁힌다: 바꾸기보다 반환, 필드보다 지역 변수, 모듈 상태보다 필드, 전역보다 모듈 상태. 맞춰 두는 대신 계산해 낸다.
+- 불변 조건은 경계에서 한 번만 이름 붙여 확인하고, 쓰는 곳마다 다시 확인하지 않는다.
+- 시험: 처음 보는 사람이 "X는 어디서 오나", "무엇이 X를 바꾸나"에 30초 안에 답할 수 있나. 아니면 계층이나 상태를 줄인다.

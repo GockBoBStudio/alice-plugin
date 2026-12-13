@@ -1,14 +1,12 @@
 ---
-name: principle-migrate-callers-then-delete-legacy-apis
-description: "Apply when introducing a new internal API while old callers still exist. Migrate callers and delete the old API in the same wave instead of preserving compatibility layers."
-disable-model-invocation: true
+name: migrate-callers-then-delete-legacy-apis
+description: 옛 호출자가 남아 있는 채 새 내부 API를 들일 때
 ---
 
-# Migrate Callers Then Delete Legacy APIs
+# 호출자를 옮기고 옛 API를 지우기
 
-- Update tests to assert the new contract, and delete tests that only protect pre-refactor implementation details
-
-**When this applies:**
-- No external users depend on backward compatibility
-- The project can absorb coordinated breaking changes
-- The new API is part of a simplification or refactor initiative
+- 새 내부 API를 들이면 같은 행 안에서 호출자를 모두 옮기고 옛 API를 지운다. 호환 계층·별칭·폐기 예정 표시를 남기지 않는다.
+- 호출자는 검색으로 빠짐없이 찾고, 옮긴 뒤 옛 이름이 저장소에 남지 않았는지 다시 검색해 제출 보고에 적는다.
+- 시험은 새 계약을 단언하게 고친다. 옛 구현의 세부만 지키던 시험은 지운다.
+- 적용 조건: 밖에서 하위 호환에 기대는 사용자가 없고, 한 번에 깨는 변경을 받아들일 수 있고, 단순화·리팩터의 일부일 때.
+- 조건이 맞지 않으면(계약·공개 스키마처럼 다른 쪽이 기대는 겉면) 이 원칙을 쓰지 않는다. 호출자가 영역 밖에 있어 한 행에서 다 옮길 수 없으면 구현을 멈추고 제출 보고에 적는다.

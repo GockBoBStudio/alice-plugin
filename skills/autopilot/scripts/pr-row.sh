@@ -71,6 +71,8 @@ target=$(git -C "$main_wt" symbolic-ref --short -q HEAD) || die "본 worktree $m
 pattern=$(cfg "브랜치") || exit 2
 pglob=$(cfg "계획 파일") || exit 2
 gh_() { (cd "$main_wt" && gh "$@"); }
+# pr_title <글>: PR 제목. GitHub는 256자를 넘는 제목을 거부하므로 200자(문자 수)를 넘으면 199자 + "…"로 자른다
+pr_title() { python3 -c 'import sys; t = sys.argv[1]; print(t if len(t) <= 200 else t[:199] + "…")' "$1"; }
 # wait와 rerun은 같은 끝에 달린 마지막 판정 코멘트의 첫 줄만 표지로 읽는다.
 latest_verdict() {
   jq -c --arg h "$1" '[.comments[]? | {id, body} +
@@ -110,7 +112,8 @@ commit_record() (
   git commit -q -m "완료 기록: $row" -m "Row: $row" -- "${changed[@]}" || exit 1
   trap - EXIT
 )
-is_plan_path() { local g; for g in $pglob; do case "$1" in $g) return 0 ;; esac; done; return 1; }
+# is_plan_path <경로>: 계획 파일 패턴에 맞는지. 패턴을 파일 이름으로 펼치지 않게 set -f(현재 디렉터리에 계획 파일이 있으면 패턴이 그 이름들로 바뀐다)
+is_plan_path() ( set -f; for g in $pglob; do case "$1" in $g) exit 0 ;; esac; done; exit 1 )
 need_row() {
   [ -n "${1:-}" ] || die "행이 필요하다"
   rs exists "$1" || die "행 $1 의 상태 파일이 없다(dispatch.sh로 시작한 행만)"
@@ -188,7 +191,7 @@ case "$cmd" in
     [ -n "$pr" ] || pr=$(gh_ pr list --head "$branch" --state open --json number --jq '.[0].number // empty' 2>/dev/null || true)
     if [ -z "$pr" ]; then
       goal=$(cd "$main_wt" && for g in $pglob; do [ -f "$g" ] && grep -hF -- " $row " "$g"; done | grep -m1 -E '^- \[ \] ' | sed -e 's/^- \[ \] //' -e 's/ — .*//')
-      url=$(gh_ pr create --base "$target" --head "$branch" --title "${goal:-$row}" --body-file "$tmp/body.md") || die "gh pr create 실패"
+      url=$(gh_ pr create --base "$target" --head "$branch" --title "$(pr_title "${goal:-$row}")" --body-file "$tmp/body.md") || die "gh pr create 실패"
       pr=$(printf '%s\n' "$url" | tail -1 | sed -E 's#.*/pull/([0-9]+).*#\1#')
       printf '%s' "$pr" | grep -Eq '^[0-9]+$' || die "PR 번호를 읽지 못했다: $url"
       say "PR #$pr 를 열었다: $(printf '%s\n' "$url" | tail -1)"

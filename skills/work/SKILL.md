@@ -25,10 +25,9 @@ Codex·OpenCode 같은 실행자는 스킬을 부를 수 없으므로, 실행자
 ## 원칙 묶음
 
 [principles.tsv](principles.tsv)가 행의 `종류:`(기능·버그·리팩터·운영, 없으면 기본)마다 어느 원칙을 실을지 정한다.
-"공통"(laziness-protocol, sequence-verifiable-units, prove-it-works)은 늘 싣는다. 원문은 [principles/](principles/README.md)
-(pstack 사본, MIT)이고 고치지 않는다.
+"공통"(laziness-protocol, sequence-verifiable-units, prove-it-works)은 늘 싣는다. 본문은 [principles/](principles/README.md)에 있다.
 
 ## 자기 리뷰와 검수의 경계
 
 - 자기 리뷰는 작업의 일부다: 두 갈래(Spec·Standards)를 새 문맥 서브에이전트로 돌릴 수 있으면 돌리고, 아니면 체크리스트로 본다.
-- 비싼 독립 리뷰(Codex 적대적 리뷰, 주석 점검)와 병합 미리보기 검사는 검수 몫이다. 작업 쪽에서 되풀이하지 않는다.
+- 비싼 독립 리뷰(다른 계열 모델의 적대적 리뷰, 주석 점검)와 병합 미리보기 검사는 검수 몫이다. 작업 쪽에서 되풀이하지 않는다.

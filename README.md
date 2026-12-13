@@ -14,6 +14,14 @@ git clone https://github.com/GockBoBStudio/alice-plugin.git ~/.claude/skills/ali
 
 세 환경은 작업·검수 스킬, 게이트 코어(`review-gates.sh`), 판정 형식을 같이 쓰고 시작과 기록만 다르다. `/alice:init`이 환경을 묻는다. 상태줄과 실행자 설정은 [도입 안내](skills/autopilot/SETUP.md)를 참고한다.
 
+## 모델 표
+
+어떤 도구(claude·codex·agy·cursor-agent 등)를 어떤 모델로 쓸지는 사람·기계마다 다르므로 플러그인에 박지 않고 `~/.config/alice/models.tsv`에 둔다(`도구 상 중 자문`). 표가 없으면 claude만 쓴다. 실행자는 주간 남은 사용량(%)이 가장 많은 도구부터 쓴다(같으면 줄 순서). `/alice:init`이 이 기계의 CLI를 감지해 표를 제안하고, 표에 켠 도구만 실행자·자문에 쓴다. 상·중은 행 등급별 실행자 모델, 자문은 [consult 스킬](skills/consult/SKILL.md)(여러 모델 의견 종합)과 검수의 적대적 갈래가 쓰는 모델이다.
+
+## 플러그인 개발
+
+설치본(`~/.claude/skills/alice`)은 main만 따라가고 병합 뒤 `git pull`만 한다. 고치는 일은 별도 clone에서 브랜치·PR로 한다(설치본을 고치면 그 기계에서 도는 autopilot이 고치는 중인 스크립트를 읽는다). 시험은 `skills/autopilot/scripts/selftest.sh <이름>`, 전체는 PR의 selftest CI가 돈다.
+
 ## 리포트 깔때기
 
 `/alice:init`에서 프로젝트별로 켜면 메인이 게이트 실패·실행자 이상·PR 판정과 PASS 병합을 여러 프로젝트가 공유하는 비공개 Git 저장소에 모은다. 운영 실수와 병합 뒤 발견된 버그는 메인이 원인과 함께 기록한다. 기본은 꺼짐이다. [기계 설정과 기록 범위](skills/autopilot/SETUP.md#리포트-깔때기)를 먼저 확인한다.

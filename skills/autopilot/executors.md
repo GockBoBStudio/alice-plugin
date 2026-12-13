@@ -7,8 +7,9 @@
 - 실행자가 쓸 결과를 못 내면(exit 1) `abort-row.sh <행>` 뒤 `dispatch.sh <행> --skip <실행자>`로 다음 실행자에게 한 번씩 맡기고, 모두 실패하면 `보류-막힘`. 앞 실행자의 작업이 쓸 만한데 그 실행자를 이어 쓸 수 없으면 초기화하지 않고 `--fix`(필요하면 `--skip`)로 인계한다.
 - 점유(exit 31)는 대기다: 행을 포기·보류하지 않고 다른 작업의 완료 알림이 오면 다시 부른다. 점유는 실행자가 실제로 도는 동안뿐이다(SKILL §4).
 - exit 0인데 실행자가 일을 못 했으면(빈 출력, headless 권한 거부) dispatch.sh가 exit 1과 거부된 도구를 낸다. agy면 그 도구를 `~/.config/alice/executors.tsv`의 agy 줄 허용 규칙에 더할지 사용자에게 묻고(비밀 파일 읽기는 넣지 않는다), 그 전에는 `--skip agy`.
-- 검수가 dispatch.sh 밖에서 실행자를 부르는 동안(검수의 Codex 적대적 갈래) 다른 행을 띄우면 그 실행자를 `--skip`으로 뺀다.
-- Claude 실행자(exit 20)에게는 Agent의 `isolation: "worktree"`를 쓰지 않는다(다른 worktree를 새로 만든다). 작업 디렉터리는 dispatch.sh가 프롬프트에 싣는다.
+- 검수가 dispatch.sh 밖에서 도구를 부르는 동안(검수의 적대적 갈래, consult의 `ask.sh`) 다른 행을 띄우면 그 도구를 `--skip`으로 뺀다.
+- Claude 실행자(exit 20)는 dispatch.sh가 낸 model·effort를 Agent의 `model`·`effort`로 그대로 넘긴다(모델 표의 값). `isolation: "worktree"`는 쓰지 않는다(다른 worktree를 새로 만든다). 작업 디렉터리는 dispatch.sh가 프롬프트에 싣는다.
+- 실행자·자문에 쓸 도구와 모델은 모델 표(`scripts/models.sh table`)가 정한다. 표에 없는 도구는 쓰지 않고, 모델을 바꿔야 하면 사용자에게 묻고 사용자가 표를 고친다.
 - 새 실행자 CLI는 dispatch.sh가 넣는 환경(커밋 차단)을 자기 셸에 넘기는지 실측한다(가짜 실행 파일 시험으로는 알 수 없다).
 - 시험 명령 권한은 프로젝트 설정 `실행자 시험`·`기준선 시험` 하나에서 나온다(`scripts/exec-tests.sh`): agy는 `{allow_tests}` 허용 목록, codex는 띄우기 직전에 다시 쓰는 `${CODEX_HOME:-~/.codex}/rules/alice-<저장소>-<해시>.rules`(그 명령만 샌드박스 밖이라 포트·브라우저 시험이 된다). 셸 메타문자가 남는 명령은 codex 규칙에서 빠지고 경고가 난다. 실행자가 포트 EPERM·브라우저 실행 실패로 막히면 그 시험 명령을 설정에 넣을지 사용자에게 묻는다.
 - agy는 `--sandbox`를 쓰지 않는다: 샌드박스 밖 요청이 허용 목록 밖 명령까지 승인되어 쓰기 범위를 가둘 수 없다(executors.tsv 주석의 실측). 기본 허용은 언어와 무관한 읽기·탐색 명령, deny는 커밋·푸시·되돌리기·`rm -rf`·`sudo`다. `~/.config/alice/executors.tsv`에 agy 줄을 둔 사용자는 그 줄이 기본 줄을 통째로 덮는다.

@@ -471,15 +471,15 @@ t_brief() {
   expect "작업 절차: 진입을 가른다" 0 "" grep -qF "진입을 먼저 가른다" "$out"
   expect "작업 절차·원칙 표는 출처" 0 "" grep -qE "^<!-- 출처: .*/skills/work/principles.tsv sha256:" "$out"
   expect "종류가 없으면 기본 묶음" 0 "" grep -qxF "## 원칙 (종류: 기본)" "$out"
-  expect "공통 원칙은 늘 싣는다" 0 "" grep -qxF "### Laziness Protocol" "$out"
+  expect "공통 원칙은 늘 싣는다" 0 "" grep -qxF "### 최소 변경" "$out"
   expect "원칙 파일 머리는 싣지 않는다" 1 "" grep -qF "disable-model-invocation" "$out"
   expect "실은 원칙 파일은 출처" 0 "" grep -qE "^<!-- 출처: .*/skills/work/principles/prove-it-works.md sha256:" "$out"
-  expect "기본 묶음에 버그 원칙은 없다" 1 "" grep -qxF "### Fix Root Causes" "$out"
+  expect "기본 묶음에 버그 원칙은 없다" 1 "" grep -qxF "### 근본 원인을 고치기" "$out"
   sed -i.bak 's/^- \[ \] R6 다른 일/- [ ] R6 다른 일 — 종류: 버그/' "$sandbox/docs/plans/plan_a.md"
   brief R6 > "$out" 2>&1
   expect "종류: 버그면 버그 묶음" 0 "" grep -qxF "## 원칙 (종류: 버그)" "$out"
-  expect "버그 묶음: 근본 원인" 0 "" grep -qxF "### Fix Root Causes" "$out"
-  expect "같은 원칙은 한 번" 0 "1" sh -c 'grep -cxF "### Prove It Works" "$1"' _ "$out"
+  expect "버그 묶음: 근본 원인" 0 "" grep -qxF "### 근본 원인을 고치기" "$out"
+  expect "같은 원칙은 한 번" 0 "1" sh -c 'grep -cxF "### 동작을 증명하기" "$1"' _ "$out"
   expect "--check는 작업 절차·원칙 절을 본다" 0 "" brief --check "$out"
   sed '/^## 작업 절차$/d' "$out" > "$sandbox/out2.md"
   expect "--check: 작업 절차 절이 빠지면 exit 2" 2 "작업 절차 절" brief --check "$sandbox/out2.md"
@@ -520,6 +520,15 @@ t_brief-sources() {
   sed -i.bak -e '/^- `기준선 시험`/d' "$sandbox/CLAUDE.md"; rm -f "$sandbox/CLAUDE.md.bak"
   brief R5 > "$sandbox/out.md" 2>&1
   expect "기준선 시험 키가 없으면 그 줄도 없다" 1 "" grep -qF "끝내기 전에 늘 돌린다" "$sandbox/out.md"
+  # 설명용 표의 첫 칸이 행 ID로 시작해도 같은 ID의 체크리스트 행이 있으면 그 행을 고른다
+  printf -- '| R5 설명 | R9 |\n| R7 표만 있는 행 | 남음 |\n' >> "$sandbox/docs/plans/plan_b.md"
+  expect "체크리스트 행이 있으면 다른 파일의 표 행은 후보가 아니다" 0 "R5 빠진 경로 재건" brief R5
+  expect "체크리스트 행이 없으면 표 행을 쓴다" 0 "R7 표만 있는 행" brief R7
+  # 코드 펜스 안의 예시 줄과 "## 행" 절 밖의 줄은 행이 아니다(ap-status.sh·plan-row.sh와 같은 규칙)
+  printf -- '\n```\n- [ ] R5 예시 줄\n```\n' >> "$sandbox/docs/plans/plan_b.md"
+  expect "펜스 안의 예시 줄은 행이 아니다" 0 "R5 빠진 경로 재건" brief R5
+  printf -- '\n## 메모\n- [ ] R5 절 밖의 줄\n## 행\n' >> "$sandbox/docs/plans/plan_b.md"
+  expect "## 행 절 밖의 줄은 행이 아니다" 0 "R5 빠진 경로 재건" brief R5
   printf -- '- [ ] R5 같은 ID\n' >> "$sandbox/docs/plans/plan_b.md"
   expect "두 곳에 있는 행" 2 "행 R5 가 여러 곳에 있다" brief R5
 }
@@ -529,11 +538,13 @@ t_skill-text() {
   expect "autopilot은 검수 스킬을 부른다" 0 "" grep -qF '../review/SKILL.md' "$ap"
   expect "autopilot은 작업 스킬을 가리킨다" 0 "" grep -qF '../work/SKILL.md' "$ap"
   expect "검수는 작업 대화를 받지 않는다" 0 "" grep -qF '작업 세션의 대화는 받지 않는다' "$skill"
-  expect "검수에서 고치는 스킬을 쓰지 않는다" 0 "" grep -qF '지적을 고치는 스킬(`adversarial-fix-loop`)은 검수에서 쓰지 않는다' "$skill"
-  expect "comment-sicko 서브에이전트" 0 "" grep -qF 'pstack:comment-sicko' "$skill"
-  expect "읽기 전용" 0 "" grep -qF '파일을 고치지 말고 지울 주석·MUST KILL 목록만 보고' "$skill"
+  expect "검수는 코드를 고치지 않는다" 0 "" grep -qF '코드 수정·커밋·push' "$skill"
+  expect "주석 점검 지시" 0 "" grep -qF 'comment-audit.md' "$skill"
+  expect "적대적 갈래는 모델 표의 자문 도구" 0 "" grep -qF 'ask.sh --panel' "$skill"
+  expect "주석 점검은 읽기 전용" 0 "" grep -qF '파일을 고치지 않고 보고만 한다' "$here/../../review/comment-audit.md"
+  expect "적대적 갈래도 읽기 전용" 0 "" grep -qF '파일을 고치지 않고' "$here/../../review/adversarial.md"
   expect "행 worktree 절대 경로" 0 "" grep -qF '행 worktree 절대 경로' "$skill"
-  expect "diff 범위" 0 "" grep -qF 'diff 범위는 기준 커밋..끝' "$skill"
+  expect "diff 범위" 0 "" grep -qF 'diff 범위 기준 커밋..끝' "$skill"
   # 메인 턴 규칙: 긴 스크립트는 백그라운드로 띄우고 턴을 끝낸다, 한 단계씩, 루프로 묶지 않는다
   expect "턴 규칙: 백그라운드로 띄우고 턴을 끝낸다" 0 "" grep -qF '반드시 백그라운드 작업으로 띄우고' "$ap"
   expect "턴 규칙: 다음 한 단계만" 0 "" grep -qF '다음 한 단계만 정해 다시 백그라운드로 띄운다' "$ap"
@@ -833,15 +844,31 @@ t_start() {
   cs_repo || { echo "FAIL 모래상자 저장소를 못 만듦"; fails=$((fails+1)); return; }
   rm -rf "$sd"
   seen_now
+  # 모델 표는 모래상자(XDG_CONFIG_HOME)에, 켠 도구의 명령은 가짜(true)로 PATH 앞에 둔다
+  export XDG_CONFIG_HOME="$sandbox/xdg-start"; mkdir -p "$XDG_CONFIG_HOME/alice" "$sandbox/startbin"
+  models_fixture > "$XDG_CONFIG_HOME/alice/models.tsv"
+  for i in agy cursor-agent codex; do ln -sf "$(command -v true)" "$sandbox/startbin/$i"; done
+  local oldpath="$PATH"; PATH="$sandbox/startbin:$PATH"
   cat > "$q" <<'JSON'
 {"codex":{"eligible":false,"reason":"주간 사용 89% > 허용 85.7%","five_hour_used_pct":0,"weekly_used_pct":89,"weekly_allowed_used_pct":85.7},
  "agy":{"eligible":true,"reason":"통과","five_hour_remaining_pct":98,"weekly_used_pct":10,"weekly_allowed_used_pct":42.9},
  "claude":{"eligible":true,"reason":"통과","five_hour_used_pct":5,"weekly_used_pct":47,"weekly_allowed_used_pct":57.1}}
 JSON
   out=$("$as" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd" 2>&1)
-  [ "$(printf '%s\n' "$out" | grep -cE '^(agy|grok|codex|claude) ')" = 4 ] && echo "ok   잔량 표는 실행자 4행" || { echo "FAIL 잔량 표 행 수: $out"; fails=$((fails+1)); }
+  [ "$(printf '%s\n' "$out" | awk '/^== 실행자 잔량/ { on = 1; next } /^==/ { on = 0 } on' | grep -cE '^(agy|grok|codex|claude) ')" = 4 ] && echo "ok   잔량 표는 실행자 4행" || { echo "FAIL 잔량 표 행 수: $out"; fails=$((fails+1)); }
   case "$out" in *"grok"*"조회 실패"*) echo "ok   응답에 없는 실행자는 조회 실패 행" ;; *) echo "FAIL grok 조회 실패 행 없음: $out"; fails=$((fails+1)) ;; esac
   expect "잔량 판정 불가" 0 "불가" "$as" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd"
+  expect "모델 표를 보인다" 0 "gpt-6.3-astra@medium" "$as" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd"
+  # 켠 도구의 명령이 없으면 기다리지 않고 exit 2
+  rm -f "$sandbox/startbin/agy"
+  PATH="$sandbox/startbin:/usr/bin:/bin:$(dirname "$(command -v jq)")" expect "켠 도구의 명령이 없으면 exit 2" 2 "명령 agy 이 PATH에 없다" "$as" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd"
+  ln -sf "$(command -v true)" "$sandbox/startbin/agy"
+  # 모델 표가 없으면 claude만
+  mv "$XDG_CONFIG_HOME/alice/models.tsv" "$XDG_CONFIG_HOME/alice/models.off"
+  out=$("$as" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd" 2>&1)
+  [ "$(printf '%s\n' "$out" | awk '/^== 실행자 잔량/ { on = 1; next } /^==/ { on = 0 } on' | grep -cE '^(agy|grok|codex|claude) ')" = 1 ] && case "$out" in *"models.default.tsv"*) true ;; *) false ;; esac \
+    && echo "ok   모델 표가 없으면 기본 표(claude만)" || { echo "FAIL 기본 표: $out"; fails=$((fails+1)); }
+  mv "$XDG_CONFIG_HOME/alice/models.off" "$XDG_CONFIG_HOME/alice/models.tsv"
 
   # 도장 hook
   mkdir -p "$d/scripts/git-hooks"
@@ -856,7 +883,7 @@ JSON
   seen_now
   expect "claude-hook 등록됨 → exit 0" 0 "등록됨(Bash·Agent·SendMessage)" env HOME="$sandbox/nohome" "$as" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd"
   local pc="$sandbox/plug" pas="$sandbox/plug/skills/autopilot/scripts/ap-start.sh"
-  rm -rf "$pc"; mkdir -p "$pc/skills/autopilot" && cp -R "$here" "$pc/skills/autopilot/scripts"
+  rm -rf "$pc"; mkdir -p "$pc/skills/autopilot" && cp -R "$here" "$pc/skills/autopilot/scripts" && cp "$here/../executors.tsv" "$here/../models.default.tsv" "$pc/skills/autopilot/"
   sed -i.bak -e 's/Bash|Agent|SendMessage/Bash/' "$d/.claude/settings.json" && rm -f "$d/.claude/settings.json.bak"
   expect "matcher가 Bash뿐(플러그인 밖) → exit 10과 고칠 줄" 10 "받지 않는 도구: Agent SendMessage" env HOME="$sandbox/nohome" "$pas" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd"
   rm -f "$d/.claude/settings.json"
@@ -911,6 +938,7 @@ JSON
   sleep 60 & sleeper=$!
   expect "설정의 절전 방지 명령을 따른다" 0 "걸었다: caffeinate -ims -w $sleeper" "$as" --root "$d" --quota-json "$q" --session-pid "$sleeper" --state-dir "$sd"
   kill "$sleeper" 2>/dev/null; wait "$sleeper" 2>/dev/null
+  PATH="$oldpath"; unset XDG_CONFIG_HOME
 }
 
 t_ap-run() {
@@ -1068,6 +1096,15 @@ exit "${FAKE_EXIT:-0}"
 SH
   chmod +x "$fb/fake-executor"
   for n in agy cursor-agent codex; do ln -s fake-executor "$fb/$n"; done
+  mkdir -p "$sandbox/home/.config/alice" && models_fixture > "$sandbox/home/.config/alice/models.tsv"
+}
+# models_fixture: 시험용 모델 표(도구 넷, 지금까지의 우선순위). 실행자 시험은 이 표를 전제로 한다
+models_fixture() {
+  printf '도구\t상\t중\t자문\n'
+  printf 'codex\tgpt-6.3-astra@medium\tgpt-6.2-sol@medium\tgpt-6.3-astra@low\n'
+  printf 'grok\tgrok-4.7-xhigh\tgrok-4.7-high\t-\n'
+  printf 'claude\topus@medium\tsonnet@medium\topus@high\n'
+  printf 'agy\tGemini 4 Neon (Medium)\tGemini 4 Carbon (Medium)\tGemini 4 Neon (Low)\n'
 }
 # quota <eligible 실행자...>: 그 실행자만 eligible인 잔량 JSON 파일 경로를 낸다
 quota() {
@@ -1202,6 +1239,13 @@ t_dispatch() {
   expect "--skip grok이면 Claude" 0 "실행자: claude  모델: opus" dp --dry-run R5 --skip grok --quota-json "$(quota agy grok claude)"
   expect "셋 다 미달이면 agy" 0 "실행자: agy  모델: Gemini 4 Neon (Medium)" dp --dry-run R5 --quota-json "$(quota agy)"
   expect "건너뛴 사유를 보인다" 0 "codex: 잔량 미달(시험 codex)" dp --dry-run R5 --quota-json "$(quota agy)"
+  printf '%s' '{"codex":{"eligible":true,"weekly_remaining_pct":20},"grok":{"eligible":true,"weekly_remaining_pct":55.5},"claude":{"eligible":true,"weekly_remaining_pct":30},"agy":{"eligible":true,"weekly_remaining_pct":80}}' > "$sandbox/q-rem.json"
+  expect "주간 남은 %가 가장 많은 실행자(agy 80)" 0 "실행자: agy " dp --dry-run R5 --quota-json "$sandbox/q-rem.json"
+  expect "그 실행자를 빼면 다음으로 많은 grok(55.5)" 0 "실행자: grok " dp --dry-run R5 --skip agy --quota-json "$sandbox/q-rem.json"
+  expect "줄 순서가 앞인 codex(20)보다 claude(30)" 0 "실행자: claude " dp --dry-run R5 --skip agy --skip grok --quota-json "$sandbox/q-rem.json"
+  printf '%s' '{"codex":{"eligible":false,"reason":"시험","weekly_remaining_pct":90},"grok":{"eligible":true,"unmetered":true},"claude":{"eligible":true,"weekly_remaining_pct":10},"agy":{"eligible":true,"weekly_remaining_pct":10}}' > "$sandbox/q-rem2.json"
+  expect "남은 %가 많아도 잔량 미달이면 건너뛰고, 같으면 줄 순서(claude 먼저)" 0 "실행자: claude " dp --dry-run R5 --quota-json "$sandbox/q-rem2.json"
+  expect "잔량 값이 없는 도구는 맨 뒤" 0 "실행자: grok " dp --dry-run R5 --skip claude --skip agy --quota-json "$sandbox/q-rem2.json"
   expect "Claude 미리보기 프롬프트에 행 worktree 경로" 0 "행 worktree: $(cd "$d" && pwd -P)" dp --dry-run R5 --quota-json "$(quota claude)"
   expect "Claude 인계 미리보기: 인계 머리 바로 뒤에 행 worktree 경로" 0 "# 인계: 행 R5
 
@@ -1327,11 +1371,16 @@ t_dispatch() {
   expect "한도 뒤 pid는 지운다" 1 "" "$here/rowstate.sh" --state-dir "$st" get R5 pid
   # 점유와 중복
   dpreset
-  ( FAKE_SLEEP=3 dp R5 --skip codex --quota-json "$(quota grok)" >/dev/null 2>&1 ) & bg=$!
+  # 가짜 실행자는 시간 한도(4초) 안에서만 돈다: 점유가 필요한 시험을 pid가 잡힌 직후에 몰아 둔다
+  ( FAKE_SLEEP=3.5 dp R5 --skip codex --quota-json "$(quota grok)" >/dev/null 2>&1 ) & bg=$!
   for l in 1 2 3 4 5 6 7 8 9 10; do "$here/rowstate.sh" --state-dir "$st" get R5 pid >/dev/null 2>&1 && break; sleep 0.2; done
-  expect "같은 행을 두 번 띄우지 않는다" 2 "이미 실행 중" dp R5 --fix "$fx" --quota-json "$(quota grok)"
-  expect "다른 행은 점유된 실행자를 건너뛴다" 0 "grok: 행 R5 이 점유" dp --dry-run R6 --grade 중 --quota-json "$(quota grok claude)"
   expect "통과한 실행자가 모두 점유면 exit 31" 31 "점유" dp R6 --grade 중 --quota-json "$(quota grok)"
+  expect "같은 행을 두 번 띄우지 않는다" 2 "이미 실행 중" dp R5 --fix "$fx" --quota-json "$(quota grok)"
+  wait "$bg"
+  dpreset
+  ( FAKE_SLEEP=3.5 dp R5 --skip codex --quota-json "$(quota grok)" >/dev/null 2>&1 ) & bg=$!
+  for l in 1 2 3 4 5 6 7 8 9 10; do "$here/rowstate.sh" --state-dir "$st" get R5 pid >/dev/null 2>&1 && break; sleep 0.2; done
+  expect "다른 행은 점유된 실행자를 건너뛴다" 0 "grok: 행 R5 이 점유" dp --dry-run R6 --grade 중 --quota-json "$(quota grok claude)"
   wait "$bg"
   expect "끝난 진행 행(검사·검수·FAIL 수정 대기)은 실행자를 놓는다" 0 "실행자: grok" dp --dry-run R6 --grade 중 --quota-json "$(quota grok claude)"
   expect "통과한 실행자가 없으면 exit 30과 recheck_at" 30 "claude.recheck_at 1796725200" dp R6 --grade 중 --quota-json "$(quota)"
@@ -1380,7 +1429,7 @@ t_dispatch() {
   # Claude 차례: 메인이 Agent로
   "$here/rowstate.sh" --state-dir "$st" set R5 status=완료
   git -C "$d" checkout -q -b srd-R6 "$base"; dpreset
-  expect "Claude가 고르면 exit 20과 프롬프트 경로·모델" 20 "Agent 도구(model: sonnet)" dp R6 --grade 중 --quota-json "$(quota claude)"
+  expect "Claude가 고르면 exit 20과 프롬프트 경로·모델" 20 "Agent 도구(model: sonnet, effort: medium)" dp R6 --grade 중 --quota-json "$(quota claude)"
   expect "Claude 발송도 상태를 쓴다" 0 "claude" "$here/rowstate.sh" --state-dir "$st" get R6 executor
   expect "Claude 프롬프트 파일" 0 "" sh -c 'ls "$1"/*-claude/prompt.md' _ "$sandbox/runs/R6"
   expect "Claude 새 위임 프롬프트에 행 worktree 절대 경로" 0 "행 worktree: $(cd "$d" && pwd -P)" cat "$(ls -d "$sandbox/runs/R6"/*-claude | tail -1)/prompt.md"
@@ -1412,20 +1461,59 @@ t_dispatch() {
   expect "tsv의 빈 칸은 줄 번호와 함께 거부" 2 "3번째 칸이 비었다" env PATH="$sandbox/fakebin:$sandbox/toolbin:/usr/bin:/bin" HOME="$sandbox/home" \
     "$sandbox/skillcopy/scripts/dispatch.sh" --root "$d" --state-dir "$st" --dry-run R5 --quota-json "$(quota grok)"
   mkdir -p "$sandbox/home/.config/alice"
-  awk -F'\t' -v OFS='\t' '$1 == "grok" { $2 = "grok-user-override"; $3 = "grok-user-override"; print }' "$here/../executors.tsv" > "$sandbox/home/.config/alice/executors.tsv"
-  expect "~/.config/alice/executors.tsv의 줄이 같은 이름 기본 줄을 덮어쓴다" 0 "grok-user-override" dp R5 --dry-run --quota-json "$(quota grok)"
-  expect "덮어쓰지 않은 실행자는 기본 표 그대로" 0 "$(awk -F'\t' '$1 == "agy" { print $2 }' "$here/../executors.tsv")" dp R5 --dry-run --quota-json "$(quota agy)"
-  printf 'newx\ta\tb\techo {prompt}\techo {session}\tjson:.s\tjson:.\n' >> "$sandbox/home/.config/alice/executors.tsv"
+  local mt="$sandbox/home/.config/alice/models.tsv"
+  # 모델은 모델 표에서 읽는다
+  awk -F'\t' -v OFS='\t' '$1 == "grok" { $2 = "grok-user-model" } { print }' "$mt" > "$mt.new" && mv "$mt.new" "$mt"
+  expect "실행자 모델은 모델 표의 칸" 0 "--model grok-user-model" dp R5 --dry-run --quota-json "$(quota grok)"
+  models_fixture > "$mt"
+  # 사용자 실행자 표는 명령 틀만 덮어쓴다
+  awk -F'\t' -v OFS='\t' '$1 == "grok" { sub(/--trust/, "--trust --user-override", $2); print }' "$here/../executors.tsv" > "$sandbox/home/.config/alice/executors.tsv"
+  expect "~/.config/alice/executors.tsv의 줄이 같은 이름 기본 줄을 덮어쓴다" 0 "--user-override" dp R5 --dry-run --quota-json "$(quota grok)"
+  expect "덮어쓰지 않은 실행자는 기본 표 그대로" 0 "모델: Gemini 4 Neon (Medium)" dp R5 --dry-run --quota-json "$(quota agy)"
+  # 새 도구는 실행자 표에 정의하고 모델 표에 켠다. 모델 표에 없는 도구는 쓰지 않는다
+  printf 'newx\techo {prompt}\techo {session}\tjson:.s\tjson:.\t-\t-\n' >> "$sandbox/home/.config/alice/executors.tsv"
   printf '{"agy":{"eligible":false,"reason":"r"},"grok":{"eligible":false,"reason":"r"},"codex":{"eligible":false,"reason":"r"},"claude":{"eligible":false,"reason":"r"},"newx":{"eligible":true,"reason":"r"}}\n' > "$sandbox/q-newx.json"
-  expect "새 실행자는 기본 표 뒤(기본 실행자를 모두 건너뛴 뒤)" 0 "- agy: 잔량 미달(r)
+  expect "모델 표에 없는 도구는 쓰지 않는다" 30 "잔량 게이트를 통과한 실행자가 없다" dp R5 --quota-json "$sandbox/q-newx.json"
+  printf 'newx\ta\tb\t-\n' >> "$mt"
+  expect "모델 표에 켠 새 도구는 그 순서대로(기본 실행자를 모두 건너뛴 뒤)" 0 "- agy: 잔량 미달(r)
 실행자: newx" dp R5 --dry-run --quota-json "$sandbox/q-newx.json"
+  printf 'nox\techo {prompt}\t-\t-\t-\t-\t-\n' >> "$sandbox/home/.config/alice/executors.tsv"
+  printf 'nox\ta\tb\t-\n' >> "$mt"
+  sed -i.bak 's/^nox\techo /nox\tno-such-cli-x /' "$sandbox/home/.config/alice/executors.tsv" && rm -f "$sandbox/home/.config/alice/executors.tsv.bak"
+  expect "켠 도구의 명령이 PATH에 없으면 거부" 2 "명령 no-such-cli-x 이 PATH에 없다" dp R5 --dry-run --quota-json "$sandbox/q-newx.json"
+  printf 'ghost\ta\tb\t-\n' >> "$mt"
+  expect "실행자 표에 정의가 없는 도구를 켜면 거부" 2 "ghost: 실행자 표에 정의가 없다" dp R5 --dry-run --quota-json "$sandbox/q-newx.json"
+  models_fixture > "$mt"
   printf 'bad\tonly\n' >> "$sandbox/home/.config/alice/executors.tsv"
   expect "사용자 표 형식 오류는 그 파일 이름과 함께 거부" 2 ".config/alice/executors.tsv 형식 오류" dp R5 --dry-run --quota-json "$(quota grok)"
   rm -f "$sandbox/home/.config/alice/executors.tsv"
-  expect "덮어쓰기가 없으면 플러그인 기본값" 0 "$(awk -F'\t' '$1 == "grok" { print $2 }' "$here/../executors.tsv")" dp R5 --dry-run --quota-json "$(quota grok)"
+  # 옛 형식(상·중 칸이 있는 7칸) 사용자 표는 크게 거부한다
+  printf 'grok\tgrok-4.7-xhigh\tgrok-4.7-high\tcursor-agent -p {prompt}\t-\tjson:.s\tjson:.\n' > "$sandbox/home/.config/alice/executors.tsv"
+  expect "옛 형식 사용자 실행자 표는 거부" 2 "시작 칸에 {prompt}가 없다" dp R5 --dry-run --quota-json "$(quota grok)"
+  rm -f "$sandbox/home/.config/alice/executors.tsv"
+  expect "덮어쓰기가 없으면 플러그인 기본 틀" 0 "--workspace $(cd "$d" && pwd -P) --model grok-4.7-xhigh" dp R5 --dry-run --quota-json "$(quota grok)"
+  # 모델 표가 없으면 claude만
+  mv "$mt" "$mt.off"
+  expect "모델 표가 없으면 claude만 고른다" 0 "실행자: claude  모델: opus" dp R5 --dry-run --quota-json "$(quota agy grok codex claude)"
+  mv "$mt.off" "$mt"
   printf '{"min_5h": 75}\n' > "$sandbox/home/.config/alice/quota.json"
   expect "~/.config/alice/quota.json의 min_5h가 잔량 기준 기본값" 0 "75.0" env HOME="$sandbox/home" python3 -I -B -c 'import importlib.util, sys; s = importlib.util.spec_from_file_location("q", sys.argv[1]); m = importlib.util.module_from_spec(s); s.loader.exec_module(m); print(m.user_min_5h())' "$here/agent-quota.py"
   rm -f "$sandbox/home/.config/alice/quota.json"
+  # ask.sh: 모델 표의 자문 칸과 실행자 표의 자문 틀로 한 번 묻는다
+  local ak="$sandbox/askroot"; rm -rf "$ak"; mkdir -p "$ak"; printf '질문\n' > "$sandbox/ask-q.md"
+  askx() { env PATH="$sandbox/fakebin:$sandbox/toolbin:/usr/bin:/bin" HOME="$sandbox/home" FAKE_LOG="$sandbox/fakelog" "$here/ask.sh" "$@"; }
+  expect "ask: 패널은 자문 칸이 있는 도구와 부르는 법" 0 "codex	gpt-6.3-astra@low	셸" askx --panel
+  expect "ask: 자문 칸이 -인 도구는 거부" 2 "자문 칸이 -다" askx --root "$ak" grok "$sandbox/ask-q.md"
+  expect "ask: claude는 메인이 Agent로(exit 20과 model·effort)" 20 "effort: high" askx --root "$ak" claude "$sandbox/ask-q.md"
+  expect "ask: 셸 도구의 답(자문결과 칸)" 0 "가짜 codex 마지막 메시지" askx --root "$ak" codex "$sandbox/ask-q.md"
+  expect "ask: 자문 틀은 읽기 전용 모드" 0 "arg=read-only" cat "$(lastlog codex)"
+  expect "ask: json 자문결과" 0 "가짜 agy" askx --root "$ak" agy "$sandbox/ask-q.md"
+  FAKE_OUT=empty expect "ask: 답이 비면 exit 1" 1 "답 없음" askx --root "$ak" agy "$sandbox/ask-q.md"
+  # 잔량 조회: 켠 도구만 보고, 명령이 없는 도구는 그 도구만 불가, 상태줄 캐시가 없는 claude는 막지 않는다
+  env PATH="$sandbox/toolbin:/usr/bin:/bin" HOME="$sandbox/home" python3 -I "$here/agent-quota.py" > "$sandbox/aq.json" 2>&1
+  expect "잔량: 명령이 없는 도구는 그 도구만 불가" 0 "true" jq -e '.codex.eligible == false and (.codex.reason | test("PATH에 없다")) and .agy.eligible == false' "$sandbox/aq.json"
+  expect "잔량: 상태줄 캐시가 없는 claude는 조회 없이 가능" 0 "true" jq -e '.claude.eligible == true and .claude.unmetered == true' "$sandbox/aq.json"
+  expect "잔량: 모델 표에 있는 도구만 본다" 0 "true" jq -e '(keys - ["checked_at"] | sort) == (["agy","claude","codex","grok"])' "$sandbox/aq.json"
   expect "잔량 기준 덮어쓰기가 없으면 90" 0 "90" env HOME="$sandbox/home" python3 -I -B -c 'import importlib.util, sys; s = importlib.util.spec_from_file_location("q", sys.argv[1]); m = importlib.util.module_from_spec(s); s.loader.exec_module(m); print(m.user_min_5h())' "$here/agent-quota.py"
   # --start: 대상 브랜치 끝에서 행 브랜치·worktree를 만들고 거기서 위임한다
   dpreset; git -C "$d" checkout -q main
@@ -3252,7 +3340,7 @@ MD
   왜: 시험
 - [ ] P2 둘째 행 — 인수: test -f P2.txt — 의존: 없음 — 영역: P2.txt
 - [ ] P3 P2 뒤 — 인수: true — 의존: P2 — 영역: P3.txt
-- [ ] P4 사람 인수 — 인수: 사람: 화면을 본다 — 의존: 없음 — 영역: P4.txt
+- [ ] P4 사람 인수 긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표 — 인수: 사람: 화면을 본다 — 의존: 없음 — 영역: P4.txt
 - [ ] P5 다섯 — 인수: true — 의존: 없음 — 영역: P5.txt
 - [ ] P6 여섯 — 인수: true — 의존: 없음 — 영역: P6.txt
 MD
@@ -3290,7 +3378,7 @@ t_pr-row() {
   cat > "$FAKE_GH/bin/gh" <<'SH'
 #!/bin/bash
 F="$FAKE_GH"; echo "$*" >> "$F/calls"
-body() { while [ $# -gt 0 ]; do [ "$1" != --body-file ] || cp "$2" "$F/body"; shift; done; }
+body() { while [ $# -gt 0 ]; do [ "$1" != --body-file ] || cp "$2" "$F/body"; [ "$1" != --title ] || printf '%s' "$2" > "$F/title"; shift; done; }
 case "$1 $2" in
   "pr list") cat "$F/pr-list" 2>/dev/null ;;
   "pr create") body "$@"; echo "https://github.com/o/r/pull/$(cat "$F/next-pr")" ;;
@@ -3335,6 +3423,7 @@ SH
   expect "PR 생성 호출(대상 main, 행 브랜치)" 0 "pr create --base main --head ap-P1" cat "$FAKE_GH/calls"
   expect "PR 본문: Row·Accept-Red·제출 보고" 0 "Accept-Red: $(git -C "$d" rev-parse main)" cat "$FAKE_GH/body"
   expect "PR 본문 첫 줄 Row:" 0 "Row: P1" head -1 "$FAKE_GH/body"
+  expect "PR 제목 = 행 목표" 0 "" sh -c '[ "$(cat "$1/title")" = "P1 첫 행" ]' _ "$FAKE_GH"
   expect "행 상태 PR 대기·pr 7" 0 "PR 대기 7 $tip" sh -c "$rsh get P1 status | tr '\n' ' '; $rsh get P1 pr | tr '\n' ' '; $rsh get P1 pr_head"
   expect "같은 끝을 다시 내면 할 일 없음" 0 "이미 끝" "$p" --root "$d" --state-dir "$sd" submit P1 --report "$rep"
   expect "PR 대기 행은 --next에서 빠진다" 0 "" sh -c '! "$1" --root "$2" --state-dir "$3" --next | grep -qx P1' _ "$here/ap-status.sh" "$d" "$sd"
@@ -3405,6 +3494,7 @@ SH
   pr_row "$d" "$sd" P4 || { echo "FAIL P4 준비"; fails=$((fails+1)); return; }
   echo 9 > "$FAKE_GH/next-pr"
   expect "사람 인수 행은 red 없이 낸다" 0 "PR #9" sh -c "$rsh unset P4 red && \"\$1\" --root \"\$2\" --state-dir \"\$3\" submit P4 --report \"\$4\"" _ "$p" "$d" "$sd" "$rep"
+  expect "긴 행 목표는 PR 제목을 200자로 자른다(GitHub 256자 제한)" 0 "200 …" python3 -c 'import sys; t = open(sys.argv[1]).read(); print(len(t), t[-1])' "$FAKE_GH/title"
   tip=$(git -C "$d-P4" rev-parse HEAD)
   pr_view OPEN "$tip" "[$(vc C5 ERROR "$tip" none '검수자 실행 실패: Claude usage limit reached')]"
   expect "사용량 한도 ERROR는 세지 않는다(30)" 30 "세지 않는다" "$p" --root "$d" --state-dir "$sd" wait P4 --interval 0
@@ -3444,7 +3534,7 @@ SH
   tip=$(git -C "$d-P6" rev-parse HEAD)
   pr_view OPEN "$tip" "[$(vc C8 PASS "$tip" held-base)]"
   expect "PASS인데 대상이 움직여 병합 안 됨: 갱신 필요(4)" 4 "update P6" "$p" --root "$d" --state-dir "$sd" wait P6 --interval 0
-  expect "update: 인접한 완료 기록 충돌을 풀고 반영" 0 "반영했다" "$p" --root "$d" --state-dir "$sd" update P6
+  expect "update: 인접한 완료 기록 충돌을 풀고 반영(다른 계획 파일이 있는 디렉터리에서 실행)" 0 "반영했다" sh -c 'mkdir -p "$4/docs/plans" && touch "$4/docs/plans/plan_other.md" && cd "$4" && "$1" --root "$2" --state-dir "$3" update P6' _ "$p" "$d" "$sd" "$sandbox/cwd-plan"
   expect "update 뒤 계획 = 대상 계획에서 P6 블록만 뺀 글" 0 "" sh -c 'git -C "$1" show origin/main:docs/plans/plan_p.md | "$2" strip P6 | cmp -s - "$1-P6/docs/plans/plan_p.md"' _ "$d" "$here/plan-row.sh"
   expect "update: 대상과 행 브랜치가 각각 지운 의존을 모두 뺀다" 0 "의존: 없음 — 영역: Q2.txt" cat "$d-P6/docs/plans/plan_q.md"
   expect "update는 merge 커밋(rebase 없음): 이전 끝이 조상" 0 "" git -C "$d-P6" merge-base --is-ancestor "$tip" HEAD
