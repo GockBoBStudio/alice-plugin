@@ -520,6 +520,10 @@ t_brief-sources() {
   sed -i.bak -e '/^- `기준선 시험`/d' "$sandbox/CLAUDE.md"; rm -f "$sandbox/CLAUDE.md.bak"
   brief R5 > "$sandbox/out.md" 2>&1
   expect "기준선 시험 키가 없으면 그 줄도 없다" 1 "" grep -qF "끝내기 전에 늘 돌린다" "$sandbox/out.md"
+  # 설명용 표의 첫 칸이 행 ID로 시작해도 같은 ID의 체크리스트 행이 있으면 그 행을 고른다
+  printf -- '| R5 설명 | R9 |\n| R7 표만 있는 행 | 남음 |\n' >> "$sandbox/docs/plans/plan_b.md"
+  expect "체크리스트 행이 있으면 다른 파일의 표 행은 후보가 아니다" 0 "R5 빠진 경로 재건" brief R5
+  expect "체크리스트 행이 없으면 표 행을 쓴다" 0 "R7 표만 있는 행" brief R7
   printf -- '- [ ] R5 같은 ID\n' >> "$sandbox/docs/plans/plan_b.md"
   expect "두 곳에 있는 행" 2 "행 R5 가 여러 곳에 있다" brief R5
 }

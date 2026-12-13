@@ -189,7 +189,9 @@ EOF
   exit 2
 fi
 
-# 행 찾기: "- [ ] 행", "- [ ] **행", "| 행", "| **행" 다음이 공백·.·:·|·* 인 줄
+# 행 찾기: "- [ ] 행", "- [ ] **행"(체크리스트 행, 보류 접두 포함), "| 행", "| **행"(표 행) 다음이 공백·.·:·|·* 인 줄.
+#   같은 ID의 체크리스트 행이 어느 계획 파일에든 있으면 표 행은 후보에서 뺀다(설명용 표의 첫 칸이 우연히 행 ID로 시작해도 잡히지 않게).
+#   표 행은 체크리스트 행이 없을 때만 쓴다(표 형식 계획). ap-status.sh·plan-row.sh는 체크리스트 행만 읽으므로 같은 규칙이다.
 row="$arg"
 glob=$(cfg "계획 파일") || err "CLAUDE.md ## autopilot의 계획 파일 키가 없다"
 plan_files=""
@@ -203,18 +205,23 @@ if [ -n "$plan_files" ]; then
     awk -v id="$row" '
       function rowmatch(s,   c) {
         if (substr(s, 1, 3) == "- [" && substr(s, 5, 2) == "] ") {
-          s = substr(s, 7)
+          kind = "c"; s = substr(s, 7)
           if (match(s, /^보류-[^ (]+(\([^)]*\))? /)) s = substr(s, RLENGTH + 1)
         }
-        else if (substr(s, 1, 2) == "| ") s = substr(s, 3)
+        else if (substr(s, 1, 2) == "| ") { kind = "t"; s = substr(s, 3) }
         else return 0
         if (substr(s, 1, 2) == "**") s = substr(s, 3)
         if (index(s, id) != 1) return 0
         c = substr(s, length(id) + 1, 1)
         return c == "" || c == " " || c == "." || c == ":" || c == "|" || c == "*"
       }
-      rowmatch($0) { print FILENAME "\t" FNR }' "$f"
+      rowmatch($0) { print FILENAME "\t" FNR "\t" kind }' "$f"
   done)
+  if printf '%s\n' "$hits" | awk -F'\t' '$3 == "c" { f = 1 } END { exit !f }'; then
+    hits=$(printf '%s\n' "$hits" | awk -F'\t' -v OFS='\t' '$3 == "c" { print $1, $2 }')
+  else
+    hits=$(printf '%s\n' "$hits" | awk -F'\t' -v OFS='\t' 'NF { print $1, $2 }')
+  fi
 fi
 nhits=$(printf '%s' "$hits" | grep -c .)
 plan_file=""; row_line=""
