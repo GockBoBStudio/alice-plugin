@@ -30,8 +30,11 @@
 # 프롬프트: 브리프 전문. 재개면 앞에 "다시 읽어라" 머리를, 뒤에 지난 발송 뒤 생긴 유효 주의사항을 붙이고, --fix면 그 지시를 붙인다.
 #   보내기 전 brief.sh --check를 통과해야 한다.
 # 실행자 고르기(새 위임): executors.tsv의 줄 순서(우선순위)대로, 잔량 eligible이고 다른 행이 점유하지 않은 첫 실행자.
-#   점유: 다른 행 상태 파일의 실행자 가운데 그 행 상태가 "진행"(구현·리뷰·재개·수정을 기다리는 동안 모두)이거나 pid가 살아 있는
-#   dispatch.sh·ap-run.sh인 것. 고르기부터 점유 기록(상태·자기 pid)까지는 전역 잠금(<상태 디렉터리 옆>/dispatch.lock) 안에서 한다.
+#   점유: 실행자가 실제로 일하는 동안만이다. 다른 행 상태 파일의 실행자 가운데 그 행의 pid가 살아 있는 dispatch.sh·ap-run.sh이거나
+#   (셸 실행자), 상태 진행이고 pending(발송 대기)·agent_at(보낸 뒤 row-check.sh 전)이 있는 것(Claude 실행자, 보낸 지 "시간 한도"가 지나면
+#   서브에이전트가 끊긴 것으로 보고 놓는다). 상태 "진행"만으로는 점유하지 않는다:
+#   검사·검수·FAIL 수정 대기·PR 대기 중인 행과 끊긴 행(pid가 죽음)은 실행자를 놓고, FAIL 지적을 받은 행은 수정 위임(--fix) 때 다시 잡는다.
+#   고르기부터 점유 기록(상태·자기 pid)까지는 전역 잠금(<상태 디렉터리 옆>/dispatch.lock) 안에서 한다.
 # 셸 실행자는 ap-run.sh(시간 한도 = 설정 "시간 한도")로 감싸 행 worktree에서 띄우고 끝날 때까지 기다린다.
 #   환경에 GIT_CONFIG_PARAMETERS로 core.hooksPath=<스킬>/executor-githooks를 더해 커밋·병합·푸시를 막는다(E2).
 #   hook은 AUTOPILOT_GIT_COMMON_DIR(이 저장소의 git common dir)인 저장소만 지킨다(시험이 만드는 임시 저장소는 그대로 둔다).
@@ -39,12 +42,15 @@
 #   (pushurl이 따로 있는 원격은 insteadOf)도 함께 넣는다. 이 장치들은 우발적인 커밋·푸시를 막을 뿐, 일부러 끄는 길은 changeset.sh와
 #   merge-row 도장 확인이 잡는다.
 #   GIT_CONFIG_COUNT/KEY/VALUE는 쓰지 않는다: Codex는 이름에 KEY가 든 환경 변수를 지우고, 그러면 git이 모든 명령에서 멈춘다.
-#   dispatch.sh가 TERM·INT·HUP을 받으면 ap-run.sh(와 그 프로세스 그룹)를 멈춘 뒤 끝난다.
+#   dispatch.sh가 TERM·INT·HUP을 받으면 ap-run.sh(와 그 프로세스 그룹)를 멈추고, 행 상태에 interrupted(신호·시각)와 그때까지 출력에서
+#   읽은 세션을 적은 뒤 끝난다. 끊긴 행은 ap-status.sh가 "끊김"으로 보이고, dispatch.sh <행> --fix <지시 파일>로 같은 세션을 잇는다.
 #   실행자 환경에는 AUTOPILOT_EXECUTOR·AUTOPILOT_ROW도 넣는다(프로젝트의 검사 스크립트가 실행자 안에서 도는 것을 거부할 수 있게).
 # 행 상태 파일(rowstate.sh)에 status·branch·worktree·base·executor·started_at, 도는 동안 pid, 끝나면 session을 쓴다.
 #   새 위임(인계·--start 포함)은 새 시도라 rowstate.sh begin으로 쓴다: 지난 시도의 head·red·reviews·check_fails·session·pending은 남지 않는다.
 #   base는 처음 한 번만 정하고 바꾸지 않는다(changeset.sh가 몰래 커밋을 잡는 기준).
-# exit 0  실행자가 exit 0으로 끝남(결과 출력)        1  실행자가 실패(시간 한도 142 포함, 사유 출력)
+# exit 0  실행자가 exit 0으로 끝남(결과 출력)
+#      1  실행자가 실패(시간 한도 142 포함, 사유 출력). exit 0이어도 일을 하지 못했으면 1이다: 출력(stdout, 결과 파일·JSON의
+#         response/result)이 비었거나 headless 권한 거부(알려진 거부 문구, JSON denied_actions가 있고 응답이 빔). 사유와 거부된 도구를 낸다
 #      2  거부·쓰는 법·설정 오류(옛 브리프, 브리프 점검 실패, 이미 실행 중, 행 브랜치 아님, 시작할 수 없는 행, 사전 점검 실패,
 #         잠금을 못 잡음 등)
 #      20 Claude 차례: 메인이 Agent 도구(재개면 SendMessage)로 프롬프트 파일을 보내고 dispatch.sh <행> --sent <실행 디렉터리>를 부른다.
@@ -52,7 +58,7 @@
 #         Agent·SendMessage 프롬프트를 이것과 대조한다. --sent가 지운다
 #      30 잔량 게이트를 통과한 실행자가 없다(대기, recheck_at 출력)
 #      31 통과한 실행자가 모두 다른 행에 점유됨(새 위임), 이어 갈 실행자가 다른 행에 점유됨(재개·수정), 또는 병렬 끔인데 다른 행이
-#         진행·병합 대기(새 위임). 비면 다시 부른다
+#         진행·병합 대기(새 위임). 대기다: 행을 포기·보류하지 않고, 다른 작업의 완료 알림이 오면 같은 명령을 다시 부른다
 #      128+신호  dispatch.sh가 신호를 받아 실행을 멈춤
 main() {
 set -u
@@ -109,6 +115,8 @@ if [ -n "$sent" ]; then
   [ -f "$sent_dir/brief.md" ] || die "$sent_dir/brief.md 가 없다: dispatch.sh가 만든 실행 디렉터리가 아니다"
   cp "$sent_dir/brief.md" "$runs/sent.md" || die "$runs/sent.md 에 쓰지 못했다"
   if [ -n "$sent_sess" ]; then rs set "$row" session="$sent_sess" || exit 2; fi
+  # 보낸 서브에이전트가 도는 동안 Claude를 점유한다(row-check.sh가 지운다)
+  rs set "$row" agent_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)" || exit 2
   rs unset "$row" pending pending_sha >/dev/null 2>&1 || true
   echo "dispatch: 행 $row 발송 기록: $sent_dir${sent_sess:+, 세션 $sent_sess}"
   exit 0
@@ -137,8 +145,16 @@ on_exit() {
 trap on_exit EXIT
 # 신호를 받으면 ap-run.sh에 넘겨(그룹 전체를 멈춘다) 끝나기를 기다린 뒤 128+신호로 끝난다
 on_signal() {
+  local s=""
   trap '' TERM INT HUP
-  if [ -n "$apr" ]; then kill -TERM "$apr" 2>/dev/null; wait "$apr" 2>/dev/null; rs unset "$row" pid pid_start >/dev/null 2>&1 || true; fi
+  if [ -n "$apr" ]; then
+    kill -TERM "$apr" 2>/dev/null; wait "$apr" 2>/dev/null; rs unset "$row" pid pid_start >/dev/null 2>&1 || true
+    # 끊김 표지와 그때까지 출력에서 읽은 세션(같은 세션을 --fix로 잇는다)
+    rs set "$row" interrupted="신호 $1 $(date -u +%Y-%m-%dT%H:%M:%SZ) 실행 $out" >/dev/null 2>&1 || true
+    s=$(read_session)
+    if [ -n "$s" ]; then rs set "$row" session="$s" >/dev/null 2>&1 || true; fi
+    echo "dispatch: 행 $row 끊김: dispatch.sh $row --fix <지시 파일>로 이어 간다${s:+(세션 $s)}" >&2
+  fi
   echo "dispatch: 신호 $1 을 받아 멈췄다${apr:+(ap-run pid $apr 정리)}" >&2
   exit "$2"
 }
@@ -286,15 +302,27 @@ for f in "$tsv" ${user_tsv:+"$user_tsv"}; do
 done
 tsv_rows() { grep -hv '^#' "$tsv" ${user_tsv:+"$user_tsv"} | awk -F'\t' 'NF != 7 || $1 == "실행자" { next } !($1 in o) { ord[++n] = $1 } { o[$1] = $0 } END { for (i = 1; i <= n; i++) print o[ord[i]] }'; }
 tsv_names() { tsv_rows | cut -f1; }
-busy_by() { # <실행자>: 점유한 다른 행 ID(상태가 진행이거나 pid가 살아 있는 행)
+# claude_stale <행>: 그 행의 Claude 발송(agent_at, 없으면 started_at)이 시간 한도보다 오래됐으면 0
+claude_stale() {
+  local t lim
+  t=$(rs get "$1" agent_at 2>/dev/null || rs get "$1" started_at 2>/dev/null) || return 1
+  lim=$(cfg "시간 한도" 2>/dev/null) || return 1
+  jq -en --arg t "$t" --argjson lim "$lim" '(now - ($t | fromdateiso8601)) > $lim' >/dev/null 2>&1
+}
+busy_by() { # <실행자>: 점유한 다른 행 ID(실행자가 실제로 일하는 행: pid가 살아 있거나, Claude 발송 대기·보낸 뒤 검사 전)
   local r e p
   for r in $(rs rows); do
     [ "$r" != "$row" ] || continue
     e=$(rs get "$r" executor 2>/dev/null) || continue
     [ "$e" = "$1" ] || continue
-    if [ "$(rs get "$r" status 2>/dev/null || true)" = 진행 ]; then echo "$r"; return 0; fi
     p=$(rs get "$r" pid 2>/dev/null || true)
     if alive "$p"; then echo "$r"; return 0; fi
+    # Claude 실행자: 진행 중인 행의 발송 대기·보낸 뒤 검사 전(다른 상태로 옮긴 행은 서브에이전트가 끝났다).
+    #   보낸 지(agent_at, 없으면 started_at) 설정 "시간 한도"가 지났으면 서브에이전트가 끊긴 것으로 보고 점유하지 않는다(중단으로 함께 죽은 경우)
+    [ "$(rs get "$r" status 2>/dev/null || true)" = 진행 ] || continue
+    if rs get "$r" pending >/dev/null 2>&1 || rs get "$r" agent_at >/dev/null 2>&1; then
+      claude_stale "$r" || { echo "$r"; return 0; }
+    fi
   done
   return 1
 }
@@ -519,6 +547,46 @@ if [ "$tpl" = "-" ]; then
 fi
 
 build_argv "$tpl" "$out"
+# read_session: 이 실행의 출력에서 세션 ID(executors.tsv 세션 칸). 끊긴 실행의 앞부분 출력에서도 읽는다
+read_session() {
+  case "$s_spec" in
+    json:*) jq -r "${s_spec#json:} // empty" "$out/output" 2>/dev/null | head -1 ;;
+    log:*) cat "$out/output" "$out/stderr" 2>/dev/null | awk -v p="${s_spec#log:}" '{ i = index($0, p); if (i) { s = substr($0, i + length(p)); sub(/^[ \t]+/, "", s); split(s, a, /[ \t]/); if (a[1] != "") { print a[1]; exit } } }' ;;
+  esac
+  return 0
+}
+# did_nothing: exit 0으로 끝난 실행자가 일을 하지 못했으면 사유를 내고 0, 했으면 1.
+#   판정은 결과가 비었는지로만 한다: JSON 출력이면 response·result, 결과 칸이 file:이면 그 파일(과 stdout), 아니면 stdout.
+#   거부 문구(stderr·stdout)와 JSON denied_actions는 사유에만 덧붙인다(문구만으로 실패로 보지 않는다: 시험 로그·읽은 소스에 같은 글이 나올 수 있다)
+deny_phrases='headless mode cannot prompt
+no output produced
+cannot prompt for permission'
+did_nothing() {
+  local f p d resp empty="" why=""
+  if jq -e 'type == "object" and (has("response") or has("result"))' "$out/output" >/dev/null 2>&1; then
+    resp=$(jq -r '(.response // .result // "") | tostring' "$out/output" 2>/dev/null | tr -d '[:space:]')
+    [ -n "$resp" ] || empty="응답(response·result)이 비었다"
+  else
+    case "$r_spec" in
+      file:*) [ -n "$(tr -d '[:space:]' < "$out/${r_spec#file:}" 2>/dev/null)" ] || [ -n "$(tr -d '[:space:]' < "$out/output" 2>/dev/null)" ] || empty="출력과 결과 파일(${r_spec#file:})이 비었다" ;;
+      *) [ -n "$(tr -d '[:space:]' < "$out/output" 2>/dev/null)" ] || empty="출력(stdout)이 비었다" ;;
+    esac
+  fi
+  [ -n "$empty" ] || return 1
+  d=$(jq -r 'if type == "object" then [(.denied_actions // [])[] | (.action // .display_name // tostring)] | join(", ") else "" end' "$out/output" 2>/dev/null || true)
+  [ -z "$d" ] || why="권한 거부(denied_actions: $d)"
+  for f in "$out/stderr" "$out/output"; do
+    [ -f "$f" ] && [ -z "$why" ] || continue
+    while IFS= read -r p; do
+      [ -n "$p" ] || continue
+      if grep -qiF -- "$p" "$f"; then why="권한 거부($(basename "$f"): $(grep -iF -m1 -- "$p" "$f" | cut -c1-300))"; break; fi
+    done <<EOF
+$deny_phrases
+EOF
+  done
+  printf '%s%s' "$empty" "${why:+, $why}"
+  return 0
+}
 # set_pid <pid>: pid와 그 시작 시각(abort-row.sh가 pid 재사용을 가린다)을 함께 적는다
 set_pid() {
   local s
@@ -527,6 +595,7 @@ set_pid() {
 }
 set_pid "$$" || exit 2
 claimed=1
+rs unset "$row" interrupted >/dev/null 2>&1 || true
 release_lock
 (
   cd "$root" || exit 2
@@ -542,11 +611,7 @@ apr=""
 rs unset "$row" pid pid_start || true
 cat "$out/ap-run.txt"
 
-new_sess=""
-case "$s_spec" in
-  json:*) new_sess=$(jq -r "${s_spec#json:} // empty" "$out/output" 2>/dev/null | head -1) ;;
-  log:*) new_sess=$(cat "$out/output" "$out/stderr" 2>/dev/null | awk -v p="${s_spec#log:}" '{ i = index($0, p); if (i) { s = substr($0, i + length(p)); sub(/^[ \t]+/, "", s); split(s, a, /[ \t]/); if (a[1] != "") { print a[1]; exit } } }') ;;
-esac
+new_sess=$(read_session)
 if [ -n "$new_sess" ]; then
   rs set "$row" session="$new_sess" && echo "세션: $new_sess"
 else
@@ -557,7 +622,15 @@ case "$r_spec" in
   json:*) jq "${r_spec#json:}" "$out/output" 2>/dev/null || echo "(stdout이 JSON이 아니다: $out/output)" ;;
   file:*) cat "$out/${r_spec#file:}" 2>/dev/null || echo "(결과 파일 $out/${r_spec#file:} 없음)" ;;
 esac
-[ "$rc" -eq 0 ] && exit 0
+if [ "$rc" -eq 0 ]; then
+  why=$(did_nothing) || exit 0
+  echo "dispatch: 실행자 $executor 가 exit 0으로 끝났지만 일을 하지 못했다: $why (출력 $out)"
+  case "$executor" in
+    agy) echo "dispatch: agy headless(-p)는 물을 수 없는 권한을 거부한다. 거부된 도구를 ~/.config/alice/executors.tsv의 agy 줄 --settings permissions.allow에 \"read_file(<경로>)\"처럼 더한다(사용자 승인 뒤, 비밀 파일은 넣지 않는다). 그 전에는 abort-row.sh $row 뒤 --skip agy 로 다음 실행자에게" ;;
+    *) echo "dispatch: 그 실행자의 권한·로그인을 확인한다. 쓸 결과가 아니면 abort-row.sh $row 뒤 --skip $executor 로 다음 실행자에게" ;;
+  esac
+  exit 1
+fi
 echo "dispatch: 실행자 $executor 가 exit $rc 로 끝났다($(sed -n 2p "$out/exit" 2>/dev/null)). 쓸 결과가 아니면 abort-row.sh 뒤 --skip $executor 로 다음 실행자에게"
 exit 1
 }

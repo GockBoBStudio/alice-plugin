@@ -19,6 +19,8 @@
 #   기록 진행·병합 대기 → 보류 접두 없는 열린 행 / 기록 완료·취소 → 행 줄 없음 / 기록 보류-* → 같은 보류 접두
 # PR 모드(설정 "검수 환경" github-pr): 메인은 대상 브랜치에 직접 쓰지 않으므로(SKILL §4) 보류는 행 상태 기록에만 둔다. 그래서 기록 보류-*에
 #   보류 접두 없는 열린 행 줄도 짝이 맞고, --next는 기록이 보류-*·PR 대기인 행을 고르지 않는다. 기록 PR 대기 → 보류 접두 없는 열린 행.
+# 끊김: 기록 진행인데 dispatch.sh가 신호로 멈췄다고 적었거나(interrupted) 기록된 pid가 살아 있는 dispatch.sh·ap-run.sh가 아니다.
+#   판정 칸 "끊김"과 이어 가는 길(dispatch.sh <행> --fix <지시 파일>, 기록된 세션을 잇는다)을 어긋남으로 낸다(exit 10). 끊긴 행은 실행자를 점유하지 않는다.
 # 표에는 상태 파일이나 행 브랜치가 있는 행만 나온다. 기록 없는 행 브랜치는 참고로만 보인다(상태 파일은 dispatch.sh부터 쓴다).
 # 대상 브랜치 기본값은 본 저장소 worktree가 가리키는 브랜치다.
 main() {
@@ -180,6 +182,8 @@ branch_rows() { # 규칙에 맞는 행 브랜치의 행 ID
 ids=$( { printf '%s\n' "$state_rows"; branch_rows; } | sort -u | grep -v '^$' )
 
 rows_out=""; problems=""; nprob=0; probs=""
+# alive <pid>: 그 pid가 살아 있는 dispatch.sh·ap-run.sh인가(dispatch.sh의 점유 판정과 같다: pid 재사용을 살아 있음으로 읽지 않는다)
+alive() { [ -n "$1" ] && kill -0 "$1" 2>/dev/null && ps -o command= -p "$1" 2>/dev/null | grep -qE '(ap-run|dispatch)\.sh'; }
 add() { if [ -n "$probs" ]; then probs="$probs; $1"; else probs="$1"; fi; }
 while IFS= read -r id; do
   [ -n "$id" ] || continue
@@ -198,7 +202,7 @@ while IFS= read -r id; do
       else bstate="병합됨"; fi
     fi
   fi
-  wt=""; pidcol="-"; own=""; probs=""
+  wt=""; pidcol="-"; own=""; probs=""; cut=""
   if [ "$have" = true ]; then
     rec=$(rs get "$id" status 2>/dev/null || true)
     sp=$(rs check "$id" 2>&1) || while IFS= read -r l; do if [ -n "$l" ]; then add "기록: $l"; fi; done <<EOF
@@ -207,7 +211,9 @@ EOF
     wt=$(rs get "$id" worktree 2>/dev/null || true)
     pid=$(rs get "$id" pid 2>/dev/null || true)
     if [ -n "$pid" ]; then
-      if kill -0 "$pid" 2>/dev/null; then pidcol="$pid 살아 있음"; else pidcol="$pid 없음"; fi
+      if alive "$pid"; then pidcol="$pid 살아 있음"; else pidcol="$pid 없음"; fi
+    elif at=$(rs get "$id" agent_at 2>/dev/null); then pidcol="Claude 보냄 $at"
+    elif rs get "$id" pending >/dev/null 2>&1; then pidcol="Claude 발송 대기"
     fi
     case "$rec" in
       진행|"병합 대기"|"PR 대기") okp="열림" ;;
@@ -236,7 +242,15 @@ EOF
             printf '%s\n' "$wt_list" | grep -Fxq "$wtreal" || add "worktree($wt)가 git에 등록돼 있지 않다"
           fi
         fi
-        if [ -n "$pid" ] && [ "$rec" = "진행" ] && ! kill -0 "$pid" 2>/dev/null; then add "진행인데 pid $pid 가 없다: 끝났는지 죽었는지 확인"; fi
+        if [ "$rec" = "진행" ]; then
+          intr=$(rs get "$id" interrupted 2>/dev/null || true)
+          if [ -n "$pid" ] && ! alive "$pid"; then cut="pid $pid 가 살아 있지 않다"
+          elif [ -n "$intr" ] && ! alive "$pid"; then cut="$intr"; fi
+          if [ -n "$cut" ]; then
+            sess=$(rs get "$id" session 2>/dev/null || true)
+            add "끊김($cut): 실행자 $(rs get "$id" executor 2>/dev/null || echo ?)의 실행이 끝나지 않았다. 실행자는 점유하지 않는다. 이어 가려면 '끊긴 작업을 이어 끝낸다' 수정 지시 파일로 dispatch.sh $id --fix <파일>$(if [ -n "$sess" ]; then echo "(세션 $sess 를 잇는다)"; else echo "(세션 기록이 없어 남은 작업을 새 실행자에게 인계한다)"; fi)"
+          fi
+        fi
         ;;
     esac
     if [ "$rec" = "병합 대기" ] && [ -n "$tip" ]; then
@@ -252,7 +266,7 @@ EOF
   fi
   tshort="-"; if [ -n "$tip" ]; then tshort="${tip:0:8}"; fi
   verdict="ok"
-  if [ -n "$probs" ]; then verdict="어긋남"; nprob=$((nprob+1)); problems="$problems$id: $probs"$'\n'
+  if [ -n "$probs" ]; then verdict="어긋남"; [ -z "$cut" ] || verdict="끊김"; nprob=$((nprob+1)); problems="$problems$id: $probs"$'\n'
   elif [ -n "$own" ]; then verdict="$own"; fi
   rows_out="$rows_out$id"$'\t'"$plst"$'\t'"${rec:--}"$'\t'"$bstate"$'\t'"$tshort"$'\t'"${wt:--}"$'\t'"$pidcol"$'\t'"$verdict"$'\n'
 done <<EOF

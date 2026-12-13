@@ -154,7 +154,7 @@ if [ -n "$left" ]; then
   for p in $left; do alive "$p" && [ -n "$(lstart "$p")" ] && die "자손 $p 가 멈추지 않았다: 확인한 뒤 다시 부른다"; done
 fi
 commits_guard
-rs unset "$row" pid pid_start session || exit 2
+rs unset "$row" pid pid_start session agent_at interrupted || exit 2
 
 # ② 보존: --keep은 기준 뒤 커밋까지(부모 HEAD), --park는 미커밋분만(브랜치가 그대로라 HEAD 위의 차이)
 head=$(git -C "$top" rev-parse HEAD) || die "HEAD를 읽을 수 없다"

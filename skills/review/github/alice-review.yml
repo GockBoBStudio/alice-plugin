@@ -47,7 +47,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           d="${ALICE_PLUGIN_DIR:-$HOME/.claude/skills/alice}"
-          "$d/skills/review/github/gh-review.sh" --dir . --out "$RUNNER_TEMP/alice-review"
+          rc=0
+          "$d/skills/review/github/gh-review.sh" --dir . --out "$RUNNER_TEMP/alice-review" || rc=$?
+          # ESCALATE(10)는 실패가 아니다: 사람 결정은 라벨 alice:결정-필요와 판정 코멘트로 알리고 job은 성공(초록)으로 끝낸다.
+          # 빨간불은 FAIL(1)·ERROR(3)·환경 오류(2)뿐이다. ESCALATE는 병합하지 않는다(--merge-on-pass는 PASS만 병합).
+          if [ "$rc" -eq 10 ]; then echo "::notice title=alice 검수::ESCALATE: 사람 결정이 필요하다(라벨 alice:결정-필요, PR 코멘트). 병합은 사람이 한다"; exit 0; fi
+          exit "$rc"
       - name: 검수 기록
         if: always()
         uses: actions/upload-artifact@v4

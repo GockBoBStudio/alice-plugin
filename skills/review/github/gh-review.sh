@@ -22,7 +22,9 @@
 #      코멘트 첫 줄은 기계용 표지 "<!-- alice-verdict value=<판정> head=<끝> base=<검수한 대상> merge=<merged|held-base|failed|off|none> -->"
 #      (autopilot PR 모드의 pr-row.sh wait가 읽는다).
 #   기록(초안·확정 판정·게이트 실행 기록·검수자 지시)은 --out(없으면 임시, 끝나면 지움) 아래에 남는다. Actions는 이것을 artifact로 올린다.
-# exit 0 PASS  1 FAIL·ESCALATE(check 실패)  3 ERROR  2 쓰는 법·환경 오류
+#   ESCALATE면 PR에 GitHub 자동 병합(auto-merge)이 켜져 있어도 끈다(gh pr merge --disable-auto): ESCALATE job은 성공으로 끝나
+#   필수 check를 통과하므로, 누가 켜 둔 자동 병합이 사람 결정 없이 병합하지 않게 한다. 이 스크립트는 PASS일 때만 병합한다.
+# exit 0 PASS  10 ESCALATE(사람 결정: 라벨·코멘트로 알린다. workflow는 이것을 성공으로 끝낸다)  1 FAIL  3 ERROR  2 쓰는 법·환경 오류
 main() {
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
@@ -241,12 +243,14 @@ else
   if [ "$value" = ESCALATE ]; then
     gh label create "alice:결정-필요" --color D93F0B --description "검수가 사람 결정을 요청했다(비가역·T1·계획과 어긋남)" --force >/dev/null 2>&1 || true
     gh pr edit "$pr" --add-label "alice:결정-필요" >&2 || say "라벨을 붙이지 못했다"
+    # 켜져 있던 자동 병합을 끈다(켜져 있지 않으면 gh가 실패한다: 무시)
+    gh pr merge "$pr" --disable-auto >/dev/null 2>&1 || true
   else
     gh pr edit "$pr" --remove-label "alice:결정-필요" >/dev/null 2>&1 || true
   fi
 fi
 say "판정 $value (병합 $mstate)"
-case "$value" in PASS) exit 0 ;; ERROR) exit 3 ;; *) exit 1 ;; esac
+case "$value" in PASS) exit 0 ;; ESCALATE) exit 10 ;; ERROR) exit 3 ;; *) exit 1 ;; esac
 }
 
 main "$@"; exit
