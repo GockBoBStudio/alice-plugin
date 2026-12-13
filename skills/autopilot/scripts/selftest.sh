@@ -1239,6 +1239,13 @@ t_dispatch() {
   expect "--skip grok이면 Claude" 0 "실행자: claude  모델: opus" dp --dry-run R5 --skip grok --quota-json "$(quota agy grok claude)"
   expect "셋 다 미달이면 agy" 0 "실행자: agy  모델: Gemini 4 Neon (Medium)" dp --dry-run R5 --quota-json "$(quota agy)"
   expect "건너뛴 사유를 보인다" 0 "codex: 잔량 미달(시험 codex)" dp --dry-run R5 --quota-json "$(quota agy)"
+  printf '%s' '{"codex":{"eligible":true,"weekly_remaining_pct":20},"grok":{"eligible":true,"weekly_remaining_pct":55.5},"claude":{"eligible":true,"weekly_remaining_pct":30},"agy":{"eligible":true,"weekly_remaining_pct":80}}' > "$sandbox/q-rem.json"
+  expect "주간 남은 %가 가장 많은 실행자(agy 80)" 0 "실행자: agy " dp --dry-run R5 --quota-json "$sandbox/q-rem.json"
+  expect "그 실행자를 빼면 다음으로 많은 grok(55.5)" 0 "실행자: grok " dp --dry-run R5 --skip agy --quota-json "$sandbox/q-rem.json"
+  expect "줄 순서가 앞인 codex(20)보다 claude(30)" 0 "실행자: claude " dp --dry-run R5 --skip agy --skip grok --quota-json "$sandbox/q-rem.json"
+  printf '%s' '{"codex":{"eligible":false,"reason":"시험","weekly_remaining_pct":90},"grok":{"eligible":true,"unmetered":true},"claude":{"eligible":true,"weekly_remaining_pct":10},"agy":{"eligible":true,"weekly_remaining_pct":10}}' > "$sandbox/q-rem2.json"
+  expect "남은 %가 많아도 잔량 미달이면 건너뛰고, 같으면 줄 순서(claude 먼저)" 0 "실행자: claude " dp --dry-run R5 --quota-json "$sandbox/q-rem2.json"
+  expect "잔량 값이 없는 도구는 맨 뒤" 0 "실행자: grok " dp --dry-run R5 --skip claude --skip agy --quota-json "$sandbox/q-rem2.json"
   expect "Claude 미리보기 프롬프트에 행 worktree 경로" 0 "행 worktree: $(cd "$d" && pwd -P)" dp --dry-run R5 --quota-json "$(quota claude)"
   expect "Claude 인계 미리보기: 인계 머리 바로 뒤에 행 worktree 경로" 0 "# 인계: 행 R5
 

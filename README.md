@@ -16,7 +16,7 @@ git clone https://github.com/GockBoBStudio/alice-plugin.git ~/.claude/skills/ali
 
 ## 모델 표
 
-어떤 도구(claude·codex·agy·cursor-agent 등)를 어떤 모델로 쓸지는 사람·기계마다 다르므로 플러그인에 박지 않고 `~/.config/alice/models.tsv`에 둔다(`도구 상 중 자문`, 줄 순서가 우선순위). 표가 없으면 claude만 쓴다. `/alice:init`이 이 기계의 CLI를 감지해 표를 제안하고, 표에 켠 도구만 실행자·자문에 쓴다. 상·중은 행 등급별 실행자 모델, 자문은 [consult 스킬](skills/consult/SKILL.md)(여러 모델 의견 종합)과 검수의 적대적 갈래가 쓰는 모델이다.
+어떤 도구(claude·codex·agy·cursor-agent 등)를 어떤 모델로 쓸지는 사람·기계마다 다르므로 플러그인에 박지 않고 `~/.config/alice/models.tsv`에 둔다(`도구 상 중 자문`). 표가 없으면 claude만 쓴다. 실행자는 주간 남은 사용량(%)이 가장 많은 도구부터 쓴다(같으면 줄 순서). `/alice:init`이 이 기계의 CLI를 감지해 표를 제안하고, 표에 켠 도구만 실행자·자문에 쓴다. 상·중은 행 등급별 실행자 모델, 자문은 [consult 스킬](skills/consult/SKILL.md)(여러 모델 의견 종합)과 검수의 적대적 갈래가 쓰는 모델이다.
 
 ## 플러그인 개발
 

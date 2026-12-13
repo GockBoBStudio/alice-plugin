@@ -12,6 +12,7 @@ Claude(Max 요금제)는 5시간 창도 주간처럼 '창 시작 뒤 지난 시�
 Codex는 주간 창만 판정한다(5시간 창 값은 표시용으로만 남긴다).
 
 출력: JSON 한 덩어리(stdout). 종료코드는 항상 0.
+weekly_remaining_pct: 도구 사이 비교용 주간 남은 %(grok은 결제 주기 남은 %). dispatch.sh가 이 값이 큰 실행자부터 쓴다.
 조회할 도구는 모델 표(models.sh list)의 켜진 도구다. 명령이 PATH에 없으면 불가, 조회기가 없는 도구는 통과(unmetered)로 본다.
 한 도구의 조회 예외는 그 도구만 불가로 만든다.
 사용: agent-quota.py [--min-5h 90(agy만)] [--only <도구> ...]"""
@@ -44,7 +45,7 @@ def max_plan(used5, reset5, usedw, resetw, now, weekly_only=False):
         "five_hour_remaining_pct": round(100 - u5, 1),  # 상태줄 표시용
         "five_hour_resets_at": reset5,
         "weekly_used_pct": uw, "weekly_allowed_used_pct": aw,
-        "weekly_reset_epoch": resetw,
+        "weekly_reset_epoch": resetw, "weekly_remaining_pct": round(100 - uw, 1),
         "ok_5h": ok5, "ok_weekly": okw, "eligible": bool(okw if weekly_only else ok5 and okw),
     }
     why = []
@@ -89,6 +90,7 @@ def decide(five_remaining_pct, weekly_used_pct, weekly_reset_epoch, min_5h, now)
     out["five_hour_remaining_pct"] = five_remaining_pct
     out["weekly_used_pct"] = weekly_used_pct
     out["weekly_reset_epoch"] = weekly_reset_epoch
+    out["weekly_remaining_pct"] = round(100 - weekly_used_pct, 1)
     elapsed = max(0.0, now - (weekly_reset_epoch - WEEK))
     day_no = min(7, int(elapsed // 86400) + 1)  # 오늘이 이번 주 몇 일째인가(1~7)
     allowed = round(day_no / 7 * 100, 1)
@@ -219,7 +221,8 @@ def grok_quota(now):
         out = {
             "cycle_used_pct": round(used, 1), "cycle_allowed_used_pct": allowed,
             "api_pct_used": plan.get("apiPercentUsed"), "auto_pct_used": plan.get("autoPercentUsed"),
-            "cycle_reset_epoch": end, "ok_cycle": ok, "eligible": bool(ok),
+            "cycle_reset_epoch": end, "weekly_remaining_pct": round(100 - used, 1),  # 주간 창이 없어 결제 주기 잔량으로 비교한다
+            "ok_cycle": ok, "eligible": bool(ok),
             "reason": "통과" if ok else f"결제 주기 사용 {round(used, 1)}% > 허용 {allowed}%",
         }
         if not ok:

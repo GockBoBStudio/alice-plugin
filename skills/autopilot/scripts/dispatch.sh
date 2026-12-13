@@ -29,7 +29,8 @@
 # 설정 "사전 점검"이 있으면 실행자를 띄우기 전에(미리보기 제외) 행 worktree(--start면 본 worktree)에서 돌리고 실패하면 거부한다(exit 2).
 # 프롬프트: 브리프 전문. 재개면 앞에 "다시 읽어라" 머리를, 뒤에 지난 발송 뒤 생긴 유효 주의사항을 붙이고, --fix면 그 지시를 붙인다.
 #   보내기 전 brief.sh --check를 통과해야 한다.
-# 실행자 고르기(새 위임): 모델 표(models.sh)에서 상·중이 있는 도구를 줄 순서(우선순위)대로 보고, 잔량 eligible이고 다른 행이 점유하지 않은 첫 실행자.
+# 실행자 고르기(새 위임): 모델 표(models.sh)에서 상·중이 있는 도구를 잔량 JSON의 weekly_remaining_pct(주간 남은 %)가 큰 순서로 보고,
+#   잔량 eligible이고 다른 행이 점유하지 않은 첫 실행자. 같으면 모델 표 줄 순서, 잔량 값이 없는 도구(조회기 없음 등)는 맨 뒤.
 #   점유: 실행자가 실제로 일하는 동안만이다. 다른 행 상태 파일의 실행자 가운데 그 행의 pid가 살아 있는 dispatch.sh·ap-run.sh이거나
 #   (셸 실행자), 상태 진행이고 pending(발송 대기)·agent_at(보낸 뒤 row-check.sh 전)이 있는 것(Claude 실행자, 보낸 지 "시간 한도"가 지나면
 #   서브에이전트가 끊긴 것으로 보고 놓는다). 상태 "진행"만으로는 점유하지 않는다:
@@ -296,7 +297,7 @@ if [ "$dry" -eq 0 ]; then
   fi
 fi
 
-# 4. 모델 표·실행자 표(models.sh가 해석한다): 형식, 켜진 도구의 정의·명령 존재. 실행자 후보는 모델 표에서 상·중이 -가 아닌 도구(줄 순서가 우선순위)
+# 4. 모델 표·실행자 표(models.sh가 해석한다): 형식, 켜진 도구의 정의·명령 존재. 실행자 후보는 모델 표에서 상·중이 -가 아닌 도구(고르는 순서는 주간 남은 %)
 models() { "$here/models.sh" "$@"; }
 models check >&2 || die "모델 표·실행자 표 문제(위 줄). 모델 표: $(models file)"
 tsv_names() { models list --role 상; }
@@ -348,7 +349,11 @@ if [ "$mode" = new ] && [ "$(cfg --optional "병렬")" = 끔 ]; then
 fi
 if [ "$mode" = new ]; then
   any_ok=0
-  for n in $(tsv_names); do
+  # 주간 남은 %가 큰 순서(같으면 모델 표 줄 순서, 값 없음은 -1로 맨 뒤)
+  by_remaining=$(i=0; for n in $(tsv_names); do
+      printf '%s\t%s\t%s\n' "$(printf '%s' "$q" | jq -r --arg n "$n" '.[$n].weekly_remaining_pct // -1 | tostring')" "$i" "$n"; i=$((i+1))
+    done | sort -t$'\t' -k1,1gr -k2,2n | cut -f3)
+  for n in $by_remaining; do
     case "$skips" in *" $n "*) why="$why$n: --skip"$'\n'; continue ;; esac
     ok=$(printf '%s' "$q" | jq -r --arg n "$n" '.[$n].eligible // false')
     if [ "$ok" != true ]; then

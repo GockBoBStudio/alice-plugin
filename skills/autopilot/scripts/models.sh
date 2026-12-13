@@ -1,6 +1,6 @@
 #!/bin/bash
 # models.sh: 어떤 도구를 어떤 모델로 쓰는지(모델 표)와 도구를 부르는 법(실행자 표)을 읽는다. 둘 다 이 스크립트 하나가 해석한다.
-#   models.sh list                     켜진 도구 이름(우선순위 순, 한 줄에 하나)
+#   models.sh list                     켜진 도구 이름(모델 표 줄 순서, 한 줄에 하나)
 #   models.sh list --role 상|중|자문     그 역할 칸이 -가 아닌 도구만
 #   models.sh get <도구> <상|중|자문>     칸 값(모델 또는 모델@effort, 또는 -). 표에 없는 도구면 exit 1
 #   models.sh def <도구>                실행자 표의 그 도구 줄(탭 7칸). 없으면 exit 1
@@ -11,7 +11,7 @@
 #   models.sh detect                    이 기계에 있는 도구 CLI로 만든 모델 표 제안(init용, 아무것도 쓰지 않는다)
 # 모델 표: ${XDG_CONFIG_HOME:-~/.config}/alice/models.tsv, 없으면 플러그인 models.default.tsv(claude만).
 #   칸은 탭으로 나눈 4개: 도구 상 중 자문. #으로 시작하는 줄과 첫 칸이 "도구"인 머리 줄은 설명이다.
-#   줄이 있는 도구만 쓰고 줄 순서가 실행자 우선순위다. 칸 값은 모델 또는 모델@effort, 쓰지 않을 역할은 -.
+#   줄이 있는 도구만 쓴다. 실행자는 주간 남은 사용량(%)이 가장 많은 도구부터 쓰고, 줄 순서는 같을 때만 본다. 칸 값은 모델 또는 모델@effort, 쓰지 않을 역할은 -.
 #   상·중은 행 등급별 실행자 모델이고 둘 다 쓰거나 둘 다 -다. 자문은 consult 스킬과 검수의 적대적 갈래가 쓰는 모델이다.
 #   claude는 메인이 Agent 도구로 부르므로 모델은 Agent model 별칭(opus·sonnet·haiku 등)이고 effort는 Agent effort로 넘어간다.
 # 실행자 표: 플러그인 executors.tsv 위에 ${XDG_CONFIG_HOME:-~/.config}/alice/executors.tsv의 같은 이름 줄을 덮어쓰고, 새 이름은 끝에 붙인다.

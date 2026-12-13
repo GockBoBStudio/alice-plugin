@@ -3,7 +3,7 @@
 - [ ] 설치: 플러그인 저장소를 `~/.claude/skills/alice`에 clone한다(`alice@skills-dir`로 자동 로드). 설치·갱신 뒤에는 새 세션을 연다(hook·스킬은 세션 시작에 로드된다). 스킬은 `/alice:autopilot`.
 - [ ] 상태줄(선택): `~/.claude/settings.json`의 `statusLine`을 `{"type":"command","command":"$HOME/.claude/skills/alice/skills/autopilot/scripts/statusline-tee.sh"}`로 둔다. Claude 잔량은 이 스크립트가 남기는 상태줄 입력 캐시에서 읽는다. 캐시가 없으면 claude는 잔량을 보지 않고 쓴다(조회 없음).
 - [ ] 계획 파일: 행 형식은 `scripts/ap-config.sh --table`의 `계획 파일` 줄이고, 줄 끝에 `— 영역: <glob> — 등급: 상|중`을 더한다(`changeset.sh`가 영역, `dispatch.sh`가 등급을 읽는다). 등급이 없으면 `dispatch.sh`가 거부한다(계획 형식 검사가 없는 프로젝트만 `--grade 상|중`). 형식 검사는 프로젝트 `검사`에 넣는다.
-- [ ] 모델 표: `~/.config/alice/models.tsv`에 쓸 도구와 모델을 적는다(`/alice:init`이 이 기계의 CLI를 감지해 제안한다). 칸은 탭으로 나눈 `도구 상 중 자문`이고 줄 순서가 실행자 우선순위, 쓰지 않을 역할은 `-`. 예:
+- [ ] 모델 표: `~/.config/alice/models.tsv`에 쓸 도구와 모델을 적는다(`/alice:init`이 이 기계의 CLI를 감지해 제안한다). 칸은 탭으로 나눈 `도구 상 중 자문`이고 쓰지 않을 역할은 `-`. 실행자는 주간 남은 사용량(%)이 가장 많은 도구부터 쓴다(같으면 줄 순서, 잔량 조회가 없는 도구는 맨 뒤). 예:
 
   ```
   도구	상	중	자문
