@@ -19,7 +19,8 @@
 #     none(환경 2·3): 규칙 검사와 확정 파일만. 행 상태를 보지도 쓰지도 않고, 기록(PR 코멘트·서버)은 부른 어댑터가 한다.
 #     none의 종료 코드: PASS 0, FAIL 1, ESCALATE 10, ERROR 3(차단기 12는 없다)
 # exit 0  PASS 확정      1  FAIL 확정(연속 1회): 지적을 재작업 지시로 보낸다
-#      12 차단기: 검수 FAIL이 연속 2회. 행을 보류-막힘(<원인>)으로 두고 abort-row.sh <행> --park
+#      12 차단기: 검수 FAIL이 같은 문제로 두 번(막는 지적의 축·파일이 직전 FAIL과 겹침, fail-sig.sh) 또는 연속 상한(5).
+#         행을 보류-막힘(<원인>)으로 두고 abort-row.sh <행> --park
 #      10 ESCALATE 확정: 행을 보류-결정(<질문>)으로 두고 사용자에게 묻는다
 #      3  ERROR 확정: 검수만 다시 시도한다(재작업 아님)
 #      2  거부·쓰는 법 오류(초안 없음·이미 확정·끝이 움직임·규칙 위반)
@@ -130,8 +131,15 @@ case "$cmd" in
       PASS) rs set "$row" review_fails=0 || exit 2; echo "verdict: 행 $row PASS 확정($final)"; exit 0 ;;
       FAIL)
         n=$((n + 1)); rs set "$row" review_fails="$n" || exit 2
-        if [ "$n" -ge 2 ]; then
-          echo "verdict: 차단기: 행 $row 의 검수가 연속 $n 회 FAIL이다($final). 행을 보류-막힘(<원인>)으로 두고 abort-row.sh $row --park" >&2
+        # 차단기: 같은 문제(막는 지적의 축·파일이 직전 FAIL과 겹침)로 두 번이거나 연속 상한(fail-sig.sh judge)
+        sd_=$(rs dir) || exit 2
+        it=$(mktemp "${TMPDIR:-/tmp}/verdict-sig.XXXXXX") || exit 2
+        "$here/fail-sig.sh" findings "$final" > "$it" 2>/dev/null || : > "$it"
+        j=$("$here/fail-sig.sh" judge "$(dirname "$sd_")/runs/$row/review.sig" "$it" "$n"); jrc=$?
+        rm -f "$it"
+        if [ "$jrc" -eq 12 ] || { [ "$jrc" -ne 0 ] && [ "$n" -ge 2 ]; }; then
+          case "$j" in same*) why="같은 문제로 다시 FAIL이다(겹친 지적: ${j#same }, 연속 $n 회)" ;; *) why="연속 $n 회 FAIL이다(상한)" ;; esac
+          echo "verdict: 차단기: 행 $row 의 검수가 $why($final). 행을 보류-막힘(<원인>)으로 두고 abort-row.sh $row --park" >&2
           exit 12
         fi
         echo "verdict: 행 $row FAIL 확정(연속 $n 회, $final): 차단 지적을 재작업 지시(dispatch.sh $row --fix)로 보낸다"; exit 1 ;;

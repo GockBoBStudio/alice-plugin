@@ -40,6 +40,8 @@ T1 경로	선택	되돌리기 어려운 변경의 경로 glob(공백으로 나�
 시간 한도	필수	초 단위 양의 정수(실행자 한 번·검사 한 번, ap-run.sh)	7200
 리포트	선택	켜기 또는 끄기(기본 끄기)	켜기
 병렬	선택	켬 또는 끔(없으면 켬). 끔이면 dispatch.sh가 다른 행이 진행·병합 대기일 때 새 위임을 미룬다(exit 31)	끔
+검사 목표 시간	선택	양의 정수(초). row-check.sh가 통과한 검사가 이보다 길면 경고하고, 메인은 최종 보고에 검사 시간 줄이기 행을 제안한다(없으면 과거 통과 기준선 대비 증가만 경고)	600
+PR 직렬	선택	켬 또는 끔(없으면 켬). PR 모드에서 켬이면 pr-row.sh submit이 다른 행이 PR 대기인 동안 제출을 미룬다(exit 31): 구현·검사는 병렬, 검수 job은 한 번에 하나라 앞 PR 병합 때마다 뒤 PR이 다시 검수받지 않는다	끔
 검수 환경	선택	행 검수·병합을 어디서 하나: `로컬`(없으면 이것. 메인이 review 스킬로 검수하고 merge-row.sh로 병합) 또는 `github-pr`(행 브랜치를 push해 PR을 열고 PR 검수 job(review/github/alice-review.yml)의 판정·병합을 따른다. pr-row.sh, SKILL §3b)	github-pr
 절전 방지	선택	절전 방지 명령(옵션만). ap-start.sh가 -w <Claude 세션 pid>를 덧붙인다. -t·-d·-w가 든 값은 무시한다. 없으면 caffeinate -ims	caffeinate -ims
 EOF
@@ -53,9 +55,9 @@ valid() {
   local k="$1" v="$2" t seen=" "
   [ -n "$v" ] || return 1
   case "$k" in
-    "시간 한도") case "$v" in *[!0-9]*) return 1 ;; esac; [ "$v" -gt 0 ] ;;
+    "시간 한도"|"검사 목표 시간") case "$v" in *[!0-9]*) return 1 ;; esac; [ "$v" -gt 0 ] ;;
     "리포트") [ "$v" = "켜기" ] || [ "$v" = "끄기" ] ;;
-    "병렬")      [ "$v" = "켬" ] || [ "$v" = "끔" ] ;;
+    "병렬"|"PR 직렬") [ "$v" = "켬" ] || [ "$v" = "끔" ] ;;
     "검수 환경") [ "$v" = "로컬" ] || [ "$v" = "github-pr" ] ;;
     "브랜치")    case "$v" in *"{행}"*) return 0 ;; *) return 1 ;; esac ;;
     "상태 기록") case "$v" in *"<행>"*) return 0 ;; *) return 1 ;; esac ;;
@@ -174,6 +176,10 @@ EOF
   done <<EOF
 $ent
 EOF
+  # 통합 필요가 통합 시험을 요구하면 row-check.sh가 "전체 검사"를 돈다: 키가 없으면 그때 exit 2라 미리 알린다(형식 오류는 아니다)
+  if lookup "통합 필요" >/dev/null && ! lookup "전체 검사" >/dev/null; then
+    echo "경고: \"통합 필요\"가 있는데 \"전체 검사\"가 없다: 통합 시험이 필요한 행에서 row-check.sh가 멈춘다(검사가 통합까지 돌면 같은 명령을 적는다)" >&2
+  fi
   [ "$bad" -eq 0 ] && exit 0
   exit 2
 fi

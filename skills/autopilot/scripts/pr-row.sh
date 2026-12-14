@@ -32,9 +32,11 @@
 #   본 worktree는 원격 대상과 갈라지면 안 된다(PR 모드에서 메인은 대상 브랜치에 커밋하지 않는다): fast-forward가 안 되면 exit 2.
 # 원격은 origin, gh는 본 worktree에서 부른다(저장소를 origin에서 안다).
 # exit (submit·update·rerun·sync) 0 됨  2 거부·쓰는 법·환경 오류  3 update 충돌(병합을 되돌림)  4 rerun 대신 update 필요
+#                                   31 submit 대기: 설정 "PR 직렬"(없으면 켬)인데 다른 행이 PR 대기다. 아무것도 바꾸지 않았다
 # exit (wait) 0  병합됨(완료를 적음)
 #             1  FAIL(연속 1회): 출력의 지적 파일을 dispatch.sh <행> --fix <파일>로 같은 실행자 세션에 보낸다. 행 상태는 진행
-#             12 FAIL 연속 2회: 차단기(SKILL §4). 행을 보류-막힘으로 두고 abort-row.sh <행> --park
+#             12 FAIL이 같은 문제로 두 번(막는 지적의 축·파일이 겹침, fail-sig.sh) 또는 연속 상한(5): 차단기(SKILL §4).
+#                행을 보류-막힘으로 두고 abort-row.sh <행> --park
 #             10 ESCALATE(전제 없음·비가역·T1·사람·비용 인수의 승인 필요, 또는 --merge-on-pass 없는 PASS): 행 상태 보류-결정. 병합은 사람이 한다.
 #                질문을 사용자에게 알리고 wait <행> --until-merged를 백그라운드로 띄운다(병합 순간이 알림으로 온다)
 #             4  갱신 필요: PASS였지만 검수 뒤 대상이 움직였거나(merge=held-base) 병합에 실패했거나 PR이 대상과 충돌한다. update
@@ -125,6 +127,13 @@ ff_target() {
   git -C "$main_wt" merge -q --ff-only "refs/remotes/origin/$target" >/dev/null ||
     die "본 worktree의 $target 이 origin/$target 으로 fast-forward되지 않는다: PR 모드에서 대상 브랜치에 직접 쓴 커밋이 있거나 본 worktree가 깨끗하지 않다. 사람이 확인한다"
 }
+# landed <끝>: origin/<대상>을 받아 그 끝을 둘째 부모로 둔 병합 커밋(대상 first-parent 최근 200개 안)을 낸다. 없으면 1.
+#   검수 job의 gh pr merge가 오류를 내도 병합이 들어갔을 수 있고(PR 상태 MERGED는 몇 분 늦게 바뀐다), 끝이 원래 대상의 조상이었던 경우와 구별한다
+landed() {
+  git -C "$main_wt" fetch -q origin "refs/heads/$target:refs/remotes/origin/$target" 2>/dev/null || return 1
+  git -C "$main_wt" rev-list --first-parent --merges --parents -n 200 "refs/remotes/origin/$target" 2>/dev/null |
+    awk -v h="$1" '$3 == h { print $1; found = 1; exit } END { exit !found }'
+}
 # finish <행> <병합 커밋>: 병합된 PR의 행을 완료로 적고 정리한다
 finish() {
   local r="$1" mc="$2" wt br ph
@@ -132,6 +141,7 @@ finish() {
   wt=$(rs get "$r" worktree 2>/dev/null || true); br=$(rs get "$r" branch 2>/dev/null || true); ph=$(rs get "$r" pr_head 2>/dev/null || true)
   rs set "$r" status=완료 ${mc:+pr_merged="$mc"} || exit 2
   rs unset "$r" pid pid_start >/dev/null 2>&1 || true
+  "$here/exec-tests.sh" --root "$main_wt" ${state_dir:+--state-dir "$state_dir"} codex-rules --if-exists >/dev/null 2>&1 || true
   if [ -n "$ph" ] && ! git -C "$main_wt" merge-base --is-ancestor "$ph" HEAD 2>/dev/null; then
     say "행 $r: PR은 병합됐지만 끝 ${ph:0:12} 이 $target 에 없다(squash·rebase 병합?): worktree·브랜치를 남긴다. Row: 트레일러도 없을 수 있다"
     return 0
@@ -171,6 +181,16 @@ case "$cmd" in
       명령) [ -n "$red" ] && git -C "$wt" merge-base --is-ancestor "$red" "$tip" || die "인수가 명령인 행은 rowstate.sh set $row red=<커밋>(끝의 조상)이 있어야 낸다" ;;
       없음) die "행 $row 에 인수 칸이 없다" ;;
     esac
+    # 제출 줄 세우기(설정 "PR 직렬", 없으면 켬): 다른 행이 PR 대기면 검수 job이 한 번에 하나만 돌도록 미룬다.
+    #   앞 PR이 병합되면 그 사이 대상이 움직였으니 update → row-check → submit. 아무것도 바꾸지 않고 끝낸다(완료 기록·push 전)
+    if [ "$(cfg --optional "PR 직렬")" != 끔 ]; then
+      for r in $(rs rows); do
+        [ "$r" != "$row" ] || continue
+        [ "$(rs get "$r" status 2>/dev/null || true)" = "PR 대기" ] || continue
+        echo "pr-row: PR 직렬: 행 $r 이 PR 대기다(PR #$(rs get "$r" pr 2>/dev/null || echo ?)). 그 wait가 끝나면 pr-row.sh update $row → row-check.sh $row → submit(설정 \"PR 직렬\": 끔이면 바로 낸다)"
+        exit 31
+      done
+    fi
     # ② 완료 기록
     if pf=$(plan_has "$wt" "$row"); then
       commit_record || die "완료 기록 커밋을 만들지 못했다(hook 거부 등, 위 출력)"
@@ -201,6 +221,8 @@ case "$cmd" in
     fi
     rs set "$row" status="PR 대기" pr="$pr" pr_head="$tip" head="$tip" || exit 2
     rs unset "$row" agent_at >/dev/null 2>&1 || true
+    # 실행자 일이 끝났다: 이 행의 인수 명령을 codex 허용 규칙에서 뺀다(재작업이면 dispatch가 다시 넣는다)
+    "$here/exec-tests.sh" --root "$main_wt" ${state_dir:+--state-dir "$state_dir"} codex-rules --if-exists >/dev/null 2>&1 || true
     say "다음: pr-row.sh wait $row 를 백그라운드로 띄우고 턴을 끝낸다(종료가 PR 결과 알림이다)"
     ;;
 
@@ -279,6 +301,12 @@ case "$cmd" in
       fi
       echo "ERROR(연속 ${n}회): $2. 재작업 없이 pr-row.sh rerun $row 뒤 다시 wait"; exit 3
     }
+    # landed_finish <병합 커밋>: PR 상태가 MERGED로 바뀌기 전에 대상에서 병합을 확인한 경우
+    landed_finish() {
+      finish "$row" "$1"
+      [ -f "${HOME:-}/.config/alice/reports.conf" ] && [ "$(cfg --optional 리포트)" = 켜기 ] || return 0
+      report_verdict merged PASS
+    }
     while :; do
       j=$(gh_ pr view "$pr" --json state,headRefOid,mergeCommit,mergeable,comments 2>/dev/null) || j=""
       if [ -n "$j" ]; then
@@ -298,7 +326,15 @@ case "$cmd" in
               PASS)
                 rs set "$row" pr_verdict=PASS pr_comment="$cid" review_fails=0 review_errors=0 || exit 2; handled="$cid"
                 case "$ms" in
-                  merged) say "PASS: job이 병합했다. 병합을 확인한다" ;;
+                  merged) say "PASS: job이 병합했다. 병합을 확인한다"
+                          if mc=$(landed "$ph"); then landed_finish "$mc"; exit 0; fi ;;
+                  failed)
+                    # 병합 명령은 실패했지만 병합이 들어갔을 수 있다: 대상에서 몇 번 확인한다
+                    for k in 1 2 3; do
+                      if mc=$(landed "$ph"); then say "PASS: job은 병합 실패(merge=failed)로 적었지만 $target 에 병합 커밋 ${mc:0:12} 이 있다"; landed_finish "$mc"; exit 0; fi
+                      [ "$k" -eq 3 ] || sleep "$interval"
+                    done
+                    echo "PASS지만 job이 병합하지 못했고(merge=failed) $target 에 병합도 없다: pr-row.sh update $row 뒤 검사·submit. 코멘트 $(save pass "$body")"; exit 4 ;;
                   off) rs set "$row" status=보류-결정 || exit 2
                        echo "PASS지만 job이 병합하지 않는다(--merge-on-pass 없음): 사람이 병합한다. 행을 보류-결정으로 둔다. 코멘트 $(save pass "$body"). pr-row.sh wait $row --until-merged 를 백그라운드로"; exit 10 ;;
                   *) echo "PASS지만 병합하지 않았다(merge=$ms): 검수 뒤 대상이 움직였다. pr-row.sh update $row 뒤 검사·submit. 코멘트 $(save pass "$body")"; exit 4 ;;
@@ -308,7 +344,13 @@ case "$cmd" in
                 f=$(save fail "$body")
                 rs set "$row" pr_verdict=FAIL pr_comment="$cid" review_fails="$n" review_errors=0 status=진행 || exit 2
                 report_verdict FAIL "" "$f"
-                if [ "$n" -ge 2 ]; then echo "FAIL 연속 ${n}회: 차단기(SKILL §4). 지적 $f"; exit 12; fi
+                # 차단기: 같은 문제(막는 지적의 축·파일이 직전 FAIL과 겹침)로 두 번이거나 연속 상한(fail-sig.sh judge)
+                it="$runs/.fail-items"; "$here/fail-sig.sh" comment "$f" > "$it" 2>/dev/null || : > "$it"
+                j=$("$here/fail-sig.sh" judge "$runs/review.sig" "$it" "$n"); jrc=$?
+                if [ "$jrc" -eq 12 ] || { [ "$jrc" -ne 0 ] && [ "$n" -ge 2 ]; }; then
+                  case "$j" in same*) echo "FAIL이 같은 문제로 다시 났다(겹친 지적: ${j#same }, 연속 ${n}회): 차단기(SKILL §4). 지적 $f" ;; *) echo "FAIL 연속 ${n}회(상한): 차단기(SKILL §4). 지적 $f" ;; esac
+                  exit 12
+                fi
                 echo "FAIL: 지적을 dispatch.sh $row --fix $f 로 보낸다(같은 실행자 세션)"; exit 1 ;;
               ESCALATE)
                 f=$(save escalate "$body")

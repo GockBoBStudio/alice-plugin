@@ -217,7 +217,7 @@ t_ap-config() {
   # --table: spec_rows 하나에서 키 표를 낸다(저장소 밖에서도). 모든 키가 한 줄씩 있고 칸 안의 |는 \|
   expect "--table은 저장소 밖에서도 exit 0" 0 "| 키 | 필수 | 값 형식 | 예 |" env -C "$sandbox" "$cfg" --table
   local k n=0 pat
-  for k in "계획 파일" 검사 "전체 검사" "실행자 시험" "기준선 시험" "통합 필요" "사전 점검" 브랜치 병합 "도장 확인" "상태 기록" "기준선 축소" "보호 원칙" 주의사항 "의도 diff" "T1 경로" "코드 경로" "문서 검사" "리뷰 강도" "시간 한도" 병렬 "절전 방지" "미리보기 준비" "환경 준비" "환경 진단" "검수 환경" "리포트"; do
+  for k in "계획 파일" 검사 "전체 검사" "실행자 시험" "기준선 시험" "통합 필요" "사전 점검" 브랜치 병합 "도장 확인" "상태 기록" "기준선 축소" "보호 원칙" 주의사항 "의도 diff" "T1 경로" "코드 경로" "문서 검사" "리뷰 강도" "시간 한도" "검사 목표 시간" 병렬 "PR 직렬" "절전 방지" "미리보기 준비" "환경 준비" "환경 진단" "검수 환경" "리포트"; do
     pat=$(printf '| \140%s\140 |' "$k")
     if "$cfg" --table | grep -qF -e "$pat"; then n=$((n+1)); else echo "FAIL --table에 키 $k 줄이 없다"; fails=$((fails+1)); fi
   done
@@ -1204,6 +1204,31 @@ t_exec-tests() {
     expect "codex 없으면 건너뜀 한 줄" 0 "건너뜀(codex가 PATH에 없다)" env PATH="$nb" HOME="$b/home" CODEX_HOME="$b/ch2" "$et" --root "$b/x/app" codex-rules
     [ ! -e "$b/ch2" ] && echo "ok   codex 없으면 아무것도 만들지 않는다" || { echo "FAIL codex 없는데 $b/ch2 가 생김"; fails=$((fails+1)); }
   fi
+  # 진행 중 행의 인수 명령: codex 규칙과 agy 조각에 들어가고, 행이 진행이 아니면 다시 쓸 때 빠진다(본 worktree 계획에서 읽는다)
+  { printf '# 가짜 프로젝트\n\n## autopilot\n- `계획 파일`: `docs/plans/plan_*.md`\n- `검사`: `fake-check all`\n- `전체 검사`: `fake-full`\n- `실행자 시험`: `fake-unit run`\n'; } > "$b/x/app/CLAUDE.md"
+  mkdir -p "$b/x/app/docs/plans"
+  printf '%s\n' '## 행' '- [ ] A1 브라우저 — 인수: fake-e2e --browser — 의존: 없음' '- [ ] A2 검사 — 인수: fake-check all --x — 의존: 없음' \
+    '- [ ] A3 메타 — 인수: fake-a && fake-b — 의존: 없음' '- [ ] A4 끝남 — 인수: fake-done — 의존: 없음' '- [ ] A5 사람 — 인수: 사람: 본다 — 의존: 없음' > "$b/x/app/docs/plans/plan_a.md"
+  local asd="$b/ast/rows"; rm -rf "$b/ast"
+  for c in A1 A2 A3 A5; do "$here/rowstate.sh" --state-dir "$asd" begin "$c" status=진행 >/dev/null; done
+  "$here/rowstate.sh" --state-dir "$asd" begin A4 status="PR 대기" >/dev/null
+  etc "$b/x/app" "$b/ch1" --state-dir "$asd" codex-rules > "$b/acc.out" 2>&1
+  f=$(ls "$b/ch1/rules/"alice-app-*.rules | xargs grep -l "fake-unit" | head -1)
+  expect "인수: 진행 행의 인수 명령이 codex 규칙에" 0 'pattern=["fake-e2e", "--browser"], decision="allow", justification="alice 행 A1 인수: app"' cat "$f"
+  expect "인수: 설정 검사로 시작하는 인수는 넣지 않는다" 1 "" grep -qF '"--x"' "$f"
+  expect "인수: 검사 인수는 경고" 0 "행 A2 의 인수가 설정 \"검사\"" cat "$b/acc.out"
+  expect "인수: 메타문자 인수는 넣지 않는다" 1 "" grep -qF 'fake-a' "$f"
+  expect "인수: 진행이 아닌 행은 넣지 않는다" 1 "" grep -qF 'fake-done' "$f"
+  expect "인수: 시험 명령 규칙도 그대로" 0 'pattern=["fake-unit", "run"]' cat "$f"
+  expect "accept-allow: agy 조각" 0 ',"command(fake-e2e --browser*)"' etc "$b/x/app" "$b/ch1" --state-dir "$asd" accept-allow A1
+  expect "accept-allow: 사람 인수는 빈 출력" 0 "" etc "$b/x/app" "$b/ch1" --state-dir "$asd" accept-allow A5
+  "$here/rowstate.sh" --state-dir "$asd" set A1 status=완료 >/dev/null
+  etc "$b/x/app" "$b/ch1" --state-dir "$asd" codex-rules --if-exists >/dev/null 2>&1
+  expect "인수: 행이 끝나면 다시 쓸 때 빠진다" 1 "" grep -qF 'fake-e2e' "$f"
+  rm -rf "$b/ch4"
+  etc "$b/x/app" "$b/ch4" --state-dir "$asd" codex-rules --if-exists >/dev/null 2>&1
+  expect "--if-exists: 파일이 없으면 만들지 않는다" 0 "" test ! -e "$b/ch4/rules"
+  rm -rf "$b/x/app/docs" "$b/ast"
   # 설정 오류(따옴표)는 exit 2
   et_md "$b/x/app" 'fake-unit "q"' ""
   expect "따옴표 든 설정은 거부" 2 "JSON 문자열" etc "$b/x/app" "$b/ch1" codex-rules
@@ -1315,7 +1340,7 @@ t_dispatch() {
   expect "실행자 환경에 AUTOPILOT_EXECUTOR" 0 "AUTOPILOT_EXECUTOR=agy" cat "$l"
   expect "실행자는 행 worktree에서 돈다" 0 "cwd=$(cd "$d" && pwd -P)" cat "$l"
   expect "모델은 낱말 하나로" 0 "arg=Gemini 4 Neon (Medium)" cat "$l"
-  expect "allow 설정에 실행자 시험 명령" 0 'command(git diff*)","command(go test *)","command(dart format *)"' cat "$l"
+  expect "allow 설정에 실행자 시험 명령" 0 'command(git diff*)","read_file('"$(cd "$d" && pwd -P)"'/.git)","command(go test *)","command(dart format *)"' cat "$l"
   expect "allow 설정에 기준선 시험 명령(완전한 명령 뒤에 *)" 0 "\"command(dart format *)\",\"command(go test ./x -count=1 -run '^TestR$|^TestS$'*)\",\"command(go -C server test ./y -count=1*)\"]" cat "$l"
   expect "allow 설정에 전체 검사는 없다" 1 "" grep -qF 'make verify' "$l"
   expect "agy --settings는 올바른 JSON(읽기 허용·deny)" 0 "true" sh -c 'sed -n "/^arg=--settings$/{n;s/^arg=//;p;q;}" "$1" | jq -e "(.permissions.allow | index(\"command(ls*)\") != null) and (.permissions.deny | index(\"command(git commit*)\") != null)"' _ "$l"
@@ -2209,6 +2234,13 @@ t_verdict() {
   expect "PASS면 review_fails 0" 0 "0" $rsh get RW1 review_fails
   expect "같은 초안을 두 번 확정하지 못한다" 2 "이미 있다" "$vs" --root "$d" --state-dir "$sd" finalize "$vf" PASS
   expect "show는 확정 판정을 보인다" 0 '"value": "PASS"' "$vs" --root "$d" --state-dir "$sd" show RW1
+  # 통합 필요가 통합 시험을 요구했는데 전체 검사 키가 없으면 게이트 오류(일반 검사로 대신하지 않는다)
+  sed -i.bak '/^- `전체 검사`/d' "$d/CLAUDE.md" && rm -f "$d/CLAUDE.md.bak"
+  printf -- '- \140통합 필요\140: \140echo need\140\n' >> "$d/CLAUDE.md"
+  vf=$(draft RW1)
+  expect "게이트: 통합 필요 + 전체 검사 없음은 오류" 0 "전체 검사" jq -r '.error // ""' "$vf"
+  expect "게이트: 그때 검사를 돌리지 않는다" 0 "null" jq -c '.gates.check' "$vf"
+  git -C "$d" checkout -q -- CLAUDE.md
   # 초안 뒤 끝이 움직이면 거부
   vf=$(draft RW1)
   echo more > "$d-RW1/more.txt" && (cd "$d-RW1" && ./check.sh >/dev/null) && git -C "$d-RW1" add -A && git -C "$d-RW1" commit -qm more
@@ -2223,6 +2255,15 @@ t_verdict() {
   expect "ERROR 뒤 review_fails 그대로" 0 "1" $rsh get RW4 review_fails
   vf=$(draft RW4)
   expect "FAIL 연속 2회는 차단기 exit 12" 12 "차단기" "$vs" --root "$d" --state-dir "$sd" finalize "$vf" FAIL
+  # 막는 지적이 다른 파일이면 같은 문제가 아니다: 연속 2회여도 계속(1), 같은 파일·축이 다시 나오면 차단기
+  $rsh set RW4 review_fails=0
+  jf() { jq -n --arg w "$1" '[{id: "S1", axis: "spec", block: true, claim: "지적", where: $w, evidence: "재현"}]' > "$sandbox/vf-find.json"; }
+  jf a.go:3; vf=$(draft RW4)
+  expect "지적 FAIL 첫 번째(1)" 1 "연속 1 회" "$vs" --root "$d" --state-dir "$sd" finalize "$vf" FAIL --findings "$sandbox/vf-find.json"
+  jf b.go:9; vf=$(draft RW4)
+  expect "다른 파일의 지적이면 연속 2회여도 계속(1)" 1 "연속 2 회" "$vs" --root "$d" --state-dir "$sd" finalize "$vf" FAIL --findings "$sandbox/vf-find.json"
+  jf b.go:40; vf=$(draft RW4)
+  expect "같은 파일·축의 지적이 다시 나오면 차단기(12)" 12 "같은 문제로 다시 FAIL" "$vs" --root "$d" --state-dir "$sd" finalize "$vf" FAIL --findings "$sandbox/vf-find.json"
   # T1 초안: --t1-approved 없이는 PASS 거부, ESCALATE는 exit 10
   mr_row "$d" "$sd" RW6 || { echo "FAIL RW6 준비"; fails=$((fails+1)); return; }
   mkdir -p "$d-RW6/hooks" && echo n > "$d-RW6/hooks/n" && (cd "$d-RW6" && ./check.sh >/dev/null) && git -C "$d-RW6" add -A && git -C "$d-RW6" commit -qm "hook"
@@ -3148,11 +3189,47 @@ t_doc-check() {
 
 t_row-check() {
   local d="$sandbox/rc" st="$sandbox/rcst" sd="$sandbox/rcst/rows" rck="$here/row-check.sh" rsh="$here/rowstate.sh --state-dir $sandbox/rcst/rows" pid out
+  # fail-sig.sh: 실패 항목 뽑기와 같은 문제 판정
+  local fs="$here/fail-sig.sh" fsd="$sandbox/fsig"; rm -rf "$fsd"; mkdir -p "$fsd"
+  printf '%s\n' '--- FAIL: TestA (0.01s)' './x/y.go:12:3: undefined: foo' 'FAILED tests/t.py::test_x - assert 1 == 2' 'not ok 3 - parses input' 'see https://a.b:443: x' > "$fsd/o"
+  expect "fail-sig: Go 시험 이름" 0 "test:TestA" "$fs" check "$fsd/o"
+  expect "fail-sig: 파일:줄: 메시지(줄 번호 없음)" 0 "at:x/y.go: undefined: foo" "$fs" check "$fsd/o"
+  expect "fail-sig: pytest" 0 "test:tests/t.py::test_x" "$fs" check "$fsd/o"
+  expect "fail-sig: TAP" 0 "test:parses input" "$fs" check "$fsd/o"
+  expect "fail-sig: URL은 위치가 아니다" 1 "" grep -q '//a.b' <("$fs" check "$fsd/o")
+  printf 'test:A\n' > "$fsd/n1"; printf 'test:B\n' > "$fsd/n2"; : > "$fsd/empty"
+  expect "judge: 첫 실패는 new" 0 "new" "$fs" judge "$fsd/sig" "$fsd/n1" 1
+  expect "judge: 다른 항목이면 new" 0 "new" "$fs" judge "$fsd/sig" "$fsd/n2" 2
+  expect "judge: 겹치면 same(12)" 12 "same test:B" "$fs" judge "$fsd/sig" "$fsd/n2" 3
+  expect "judge: 항목을 못 뽑으면 같은 문제로(12)" 12 "same" "$fs" judge "$fsd/sig" "$fsd/empty" 2
+  printf 'test:C\n' > "$fsd/n3"; printf 'test:D\n' > "$fsd/n4"
+  "$fs" judge "$fsd/sig" "$fsd/n3" 1 >/dev/null
+  expect "judge: 매번 달라도 상한이면 cap(12)" 12 "cap" env ALICE_FAIL_CAP=2 "$fs" judge "$fsd/sig" "$fsd/n4" 2
+  printf '%s\n' '| id | 축 | 막음 | 지적 | 위치 |' '|---|---|---|---|---|' '| S1 | spec | 예 | 인수 미달 | a/b.go:12 |' '| S2 | standards |  | 사소 | c.go |' > "$fsd/c"
+  expect "comment: 막는 지적의 축·파일" 0 "spec a/b.go" "$fs" comment "$fsd/c"
+  expect "comment: 막지 않는 지적은 뺀다" 1 "" grep -q 'c.go' <("$fs" comment "$fsd/c")
+  jq -n '{findings: [{axis: "spec", block: true, where: "x/y.go:3"}, {axis: "gate", block: false, where: "z"}]}' > "$fsd/f.json"
+  expect "findings: 막는 지적의 축·파일" 0 "spec x/y.go" "$fs" findings "$fsd/f.json"
+  # check-time.sh: 기준선(같은 종류 최근 통과 중앙값) 대비 크게 늘면, 목표 시간을 넘으면 경고
+  local ct="$here/check-time.sh" ctf="$fsd/times.tsv"
+  expect "check-time: 기록이 적으면 경고 없음" 0 "" "$ct" record "$ctf" 검사 500 X1
+  for c in 100 110 90; do "$ct" record "$ctf" 검사 "$c" X1 >/dev/null; done
+  expect "check-time: 1.5배·60초 이상 늘면 경고" 0 "경고: 검사 시간이 늘었다(검사): 이번 300초, 기준선(최근 통과 중앙값) 105초" "$ct" record "$ctf" 검사 300 X2
+  expect "check-time: 조금 늘면 경고 없음" 0 "" "$ct" record "$ctf" 검사 150 X3
+  expect "check-time: 다른 종류(전체 검사)는 따로 센다" 0 "" "$ct" record "$ctf" "전체 검사" 900 X4
+  expect "check-time: 목표 시간을 넘으면 경고" 0 "검사 목표 시간을 넘었다" "$ct" record "$ctf" 검사 120 X5 --target 100
+  expect "check-time: 기록은 시각·종류·초·행" 0 "검사	120	X5" tail -1 "$ctf"
+  expect "check-time: 초가 숫자가 아니면 exit 2" 2 "정수" "$ct" record "$ctf" 검사 x X6
   export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
   mr_box "$d" "$st" || { echo "FAIL 모래상자 저장소를 못 만듦"; fails=$((fails+1)); return; }
   mr_row "$d" "$sd" R1 || { echo "FAIL R1 준비"; fails=$((fails+1)); return; }
   expect "통과 → exit 0" 0 "검사 통과(./check.sh)" "$rck" --root "$d" --state-dir "$sd" R1
   expect "통과하면 check_fails=0" 0 "0" $rsh get R1 check_fails
+  expect "통과한 검사 시간을 기록한다" 0 "R1" cat "$st/check-times.tsv"
+  printf -- '- \140검사 목표 시간\140: \1401\140\n' >> "$d/CLAUDE.md"
+  sed -i.bak 's#`검사`: `./check.sh`#`검사`: `./check.sh \&\& sleep 2`#' "$d/CLAUDE.md" && rm -f "$d/CLAUDE.md.bak"
+  expect "검사 목표 시간을 넘으면 통과하며 경고" 0 "row-check: 경고: 검사 목표 시간을 넘었다" "$rck" --root "$d" --state-dir "$sd" R1
+  git -C "$d" checkout -q -- CLAUDE.md
   expect "검사 기록(ap-run exit 파일)" 0 "통과" sh -c "cat '$st/runs/R1/'*-check-*/exit"
   echo x > "$d-R1/FAIL"
   report_box "$sandbox/report-rc"
@@ -3163,6 +3240,16 @@ t_row-check() {
   expect "둘째 연속 실패 → 차단기 exit 12" 12 "abort-row.sh R1 --park" "$rck" --root "$d" --state-dir "$sd" R1
   rm -f "$d-R1/FAIL"
   expect "다시 통과하면 카운트를 지운다" 0 "" sh -c '"$1" --root "$2" --state-dir "$3" R1 >/dev/null && test "$($4 get R1 check_fails)" = 0' _ "$rck" "$d" "$sd" "$rsh"
+  # 차단기는 같은 문제로 두 번 실패할 때 멈춘다: 다른 시험이 실패하면 연속 2회여도 계속(1)
+  sed -i.bak 's#`검사`: `./check.sh`#`검사`: `./check.sh; r=$?; cat FAIL 2>/dev/null; exit $r`#' "$d/CLAUDE.md" && rm -f "$d/CLAUDE.md.bak"
+  echo '--- FAIL: TestA (0.10s)' > "$d-R1/FAIL"
+  expect "다른 문제 차단기: 첫 실패(1)" 1 "연속 1 회" "$rck" --root "$d" --state-dir "$sd" R1
+  echo '--- FAIL: TestB (0.10s)' > "$d-R1/FAIL"
+  expect "다른 시험의 실패는 연속 2회여도 계속(1)" 1 "다른 문제라 계속" "$rck" --root "$d" --state-dir "$sd" R1
+  echo '--- FAIL: TestB (0.30s)' > "$d-R1/FAIL"
+  expect "같은 시험이 다시 실패하면 차단기(12)" 12 "같은 문제로 다시 실패했다(연속 3 회, 겹친 항목: test:TestB" "$rck" --root "$d" --state-dir "$sd" R1
+  rm -f "$d-R1/FAIL"; git -C "$d" checkout -q -- CLAUDE.md
+  "$rck" --root "$d" --state-dir "$sd" R1 >/dev/null 2>&1
   expect "전체 검사(--full)" 0 "검사 통과(./check.sh full)" "$rck" --root "$d" --state-dir "$sd" --full R1
   # 통합 필요: 출력이 있거나 명령이 실패하면 --full 없이도 전체 검사, 빈 출력이면 일반 검사(02-18)
   local base_r1; base_r1=$($rsh get R1 base)
@@ -3175,6 +3262,14 @@ t_row-check() {
   git -C "$d" checkout -q -- CLAUDE.md
   printf -- '- \140통합 필요\140: \140false <기준 커밋>\140\n' >> "$d/CLAUDE.md"
   expect "통합 필요 실패 → 전체 검사" 0 "검사 통과(./check.sh full)" "$rck" --root "$d" --state-dir "$sd" R1
+  git -C "$d" checkout -q -- CLAUDE.md
+  # 전체 검사 키가 없으면: --full만이면 검사로 대신, 통합 필요가 요구하면 exit 2(통합 시험 없이 통과로 보이지 않게)
+  sed -i.bak '/^- `전체 검사`/d' "$d/CLAUDE.md" && rm -f "$d/CLAUDE.md.bak"
+  expect "전체 검사 키 없음: --full은 검사로 대신하고 알린다" 0 "검사\"로 대신" "$rck" --root "$d" --state-dir "$sd" --full R1
+  expect "전체 검사 키 없음: --full이 검사 명령으로 통과" 0 "검사 통과(./check.sh)" "$rck" --root "$d" --state-dir "$sd" --full R1
+  printf -- '- \140통합 필요\140: \140echo need\140\n' >> "$d/CLAUDE.md"
+  expect "전체 검사 키 없음 + 통합 필요가 요구: exit 2" 2 "전체 검사\"가 없다" "$rck" --root "$d" --state-dir "$sd" R1
+  expect "ap-config --check가 통합 필요만 있고 전체 검사 없음을 경고" 0 "경고" sh -c '"$1" --root "$2" --check 2>&1' _ "$here/ap-config.sh" "$d"
   git -C "$d" checkout -q -- CLAUDE.md
   # 설정은 본 worktree에서 읽는다(행 브랜치가 검사 명령을 고쳐도 대상 쪽 명령으로 돈다)
   sed -i.bak -e 's#`./check.sh`#`true`#' "$d-R1/CLAUDE.md" && rm -f "$d-R1/CLAUDE.md.bak"
@@ -3439,6 +3534,7 @@ pr_box() {
 - `보호 원칙`: `규칙`
 - `시간 한도`: `20`
 - `검수 환경`: `github-pr`
+- `PR 직렬`: `끔`
 
 ## 규칙
 - 시험 규칙
@@ -3633,6 +3729,13 @@ SH
   rm -f "$d-P5/CLAUDE.md.bak"
   echo .gitignored-ready >> "$d-P5/.gitignore"
   git -C "$d-P5" commit -qam "환경 설정" || { fails=$((fails+1)); return; }
+  # PR 직렬(기본 켬): 다른 행(P1)이 PR 대기면 submit은 아무것도 바꾸지 않고 31
+  sed -i.bak '/PR 직렬/d' "$d/CLAUDE.md" && rm -f "$d/CLAUDE.md.bak"
+  : > "$FAKE_GH/calls"; f=$(git -C "$d-P5" rev-parse HEAD)
+  expect "PR 직렬: 다른 행이 PR 대기면 submit 대기(31)" 31 "행 P1 이 PR 대기" "$p" --root "$d" --state-dir "$sd" submit P5 --report "$rep"
+  expect "PR 직렬: 대기면 완료 기록 커밋·push·PR을 만들지 않는다" 0 "$f" sh -c 'git -C "$1-P5" rev-parse HEAD; grep -q "pr create" "$2/calls" && echo created; git -C "$3" rev-parse -q --verify refs/heads/ap-P5 && echo pushed; true' _ "$d" "$FAKE_GH" "$o"
+  expect "PR 직렬: 대기 뒤 행 상태 진행 그대로" 0 "진행" $rsh get P5 status
+  git -C "$d" checkout -q -- CLAUDE.md
   echo 11 > "$FAKE_GH/next-pr"; "$p" --root "$d" --state-dir "$sd" submit P5 --report "$rep" >/dev/null
   echo 12 > "$FAKE_GH/next-pr"; "$p" --root "$d" --state-dir "$sd" submit P6 --report "$rep" >/dev/null
   tip=$(git -C "$d-P5" rev-parse HEAD)
@@ -3653,6 +3756,16 @@ SH
   expect "다시 submit은 fast-forward push" 0 "PR #12 에 끝" "$p" --root "$d" --state-dir "$sd" submit P6 --report "$rep"
   expect "원격 행 브랜치 = 새 끝" 0 "$(git -C "$d-P6" rev-parse HEAD)" git -C "$o" rev-parse ap-P6
   expect "update는 행 브랜치에만 썼다: 원격 main은 P5 병합 그대로" 0 "$m" git -C "$o" rev-parse main
+  # 검수 job이 merge=failed로 적었지만: 대상에 병합이 없으면 갱신(4), 병합 커밋이 들어갔으면(PR 상태는 아직 OPEN) 완료(0)
+  tip=$(git -C "$d-P6" rev-parse HEAD)
+  pr_view OPEN "$tip" "[$(vc C10 PASS "$tip" failed)]"
+  expect "merge=failed, 대상에 병합 없음: 갱신 필요(4)" 4 "병합도 없다" "$p" --root "$d" --state-dir "$sd" wait P6 --interval 0
+  expect "merge=failed 뒤에도 PR 대기 그대로" 0 "PR 대기" $rsh get P6 status
+  m=$(gh_merge "$o" ap-P6) || { echo "FAIL P6 원격 병합"; fails=$((fails+1)); return; }
+  pr_view OPEN "$tip" "[$(vc C11 PASS "$tip" failed)]"
+  expect "merge=failed지만 대상에 병합 커밋이 있으면 완료(0)" 0 "병합 커밋" "$p" --root "$d" --state-dir "$sd" wait P6 --interval 0
+  expect "병합 확인 뒤 행 P6 완료·pr_merged" 0 "완료 $m" sh -c "$rsh get P6 status | tr '\n' ' '; $rsh get P6 pr_merged"
+  expect "병합 확인 뒤 본 worktree main = 원격 병합" 0 "$m" git -C "$d" rev-parse main
   unset FAKE_GH
 }
 
@@ -3666,7 +3779,7 @@ t_gh-review-pr() {
   (cd "$d" && ./check.sh >/dev/null) && git -C "$d" add -A && git -C "$d" commit -qm "계획 H" || { echo "FAIL ghp 계획"; fails=$((fails+1)); return; }
   printf '#!/bin/bash\ncat >/dev/null\nprintf "%%s" "$FAKE_REPLY"\n' > "$fk"; chmod +x "$fk"
   mkdir -p "$fb"
-  printf '#!/bin/bash\necho "$*" >> "%s/ghp-calls"\ncase "$1 $2" in "pr view") cat "%s/ghp-view.json" ;; "api "*) cat "%s/ghp-base" ;; esac\n' "$sandbox" "$sandbox" "$sandbox" > "$fb/gh"; chmod +x "$fb/gh"
+  printf '#!/bin/bash\necho "$*" >> "%s/ghp-calls"\ncase "$1 $2" in "pr view") cat "%s/ghp-view.json" ;; "pr merge") [ -z "$FAKE_MERGE_FAIL" ] || { echo "GraphQL: merge failed" >&2; exit 1; } ;; "api "*commits/*) cat "%s/ghp-p2" 2>/dev/null ;; "api "*) cat "%s/ghp-base" ;; esac\n' "$sandbox" "$sandbox" "$sandbox" "$sandbox" > "$fb/gh"; chmod +x "$fb/gh"
   base=$(git -C "$d" rev-parse main)
   # mkpr <행>: 행 파일과 완료 기록(행 블록 삭제) 커밋을 가진 브랜치, 그 병합 미리보기
   mkpr() {
@@ -3685,6 +3798,16 @@ t_gh-review-pr() {
   expect "코멘트 표지(value·head·merge=off)" 0 "<!-- alice-verdict value=PASS head=$head base=$base merge=off -->" grep -F "alice-verdict" "$sandbox/ghp-calls" "$o/comment.md"
   expect "--merge-on-pass: 대상 그대로면 병합" 0 "병합 merged" run --merge-on-pass
   expect "gh pr merge 호출" 0 "pr merge 5 --merge --match-head-commit $head" cat "$sandbox/ghp-calls"
+  # 병합 명령이 오류를 내면: 대상 끝의 둘째 부모가 이 끝이면 merged, 아니면 failed(오류 끝 줄을 코멘트에)
+  rm -f "$sandbox/ghp-p2"
+  FAKE_MERGE_FAIL=1 GH_REVIEW_LANDED_SLEEP=0 run --merge-on-pass >/dev/null 2>&1
+  expect "병합 명령 실패, 대상에 병합 없음: failed" 0 "merge=failed" cat "$o/comment.md"
+  expect "failed 코멘트에 병합 오류" 0 "GraphQL: merge failed" cat "$o/comment.md"
+  echo "$head" > "$sandbox/ghp-p2"
+  FAKE_MERGE_FAIL=1 GH_REVIEW_LANDED_SLEEP=0 run --merge-on-pass >/dev/null 2>&1
+  expect "병합 명령 실패지만 대상 끝이 이 끝의 병합: merged" 0 "merge=merged" cat "$o/comment.md"
+  expect "그때 코멘트에 오류를 냈지만 병합됐다고 적는다" 0 "오류를 냈지만" cat "$o/comment.md"
+  rm -f "$sandbox/ghp-p2"
   echo 1234567890123456789012345678901234567890 > "$sandbox/ghp-base"
   expect "--merge-on-pass: 검수 뒤 대상이 움직였으면 병합하지 않는다" 0 "병합 held-base" run --merge-on-pass
   expect "그때 gh pr merge를 부르지 않는다" 0 "" sh -c '! grep -q "pr merge" "$1"' _ "$sandbox/ghp-calls"

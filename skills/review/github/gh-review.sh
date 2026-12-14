@@ -18,7 +18,9 @@
 #       "승인:" 하위 줄이 있으면(plan-row.sh approval) 그대로 PASS다. 에이전트는 승인 줄을 쓰지 않는다. 사람이 확인하고 PR을 병합해도 된다.
 #   6. --merge-on-pass면 PASS(=가역·승인됨)일 때 병합한다. 단 검수한 대상(병합 ref의 첫 부모)이 지금 대상 브랜치 끝과 같을 때만
 #      (gh api …/branches/<대상>): 다른 PR이 그사이 병합됐으면 병합하지 않는다(merge=held-base). 그 행은 브랜치를 갱신해 다시 검수한다.
-#      gh pr merge --merge --match-head-commit <끝>. 그 뒤 PR 코멘트(--dry-run이거나 PR 번호가 없으면 표준 출력).
+#      gh pr merge --merge --match-head-commit <끝>. 병합 명령이 오류를 내면 대상 끝(gh api …/commits/<대상>)의 둘째 부모가 이 끝인지
+#      몇 번 다시 보고(병합은 들어갔는데 명령만 실패한 경우), 그렇으면 merged, 아니면 failed(오류 끝 줄을 코멘트에).
+#      그 뒤 PR 코멘트(--dry-run이거나 PR 번호가 없으면 표준 출력).
 #      코멘트 첫 줄은 기계용 표지 "<!-- alice-verdict value=<판정> head=<끝> base=<검수한 대상> merge=<merged|held-base|failed|off|none> -->"
 #      (autopilot PR 모드의 pr-row.sh wait가 읽는다).
 #   기록(초안·확정 판정·게이트 실행 기록·검수자 지시)은 --out(없으면 임시, 끝나면 지움) 아래에 남는다. Actions는 이것을 artifact로 올린다.
@@ -219,8 +221,18 @@ if [ "$value" = PASS ]; then
     cur=""; [ -z "$base_ref" ] || cur=$(gh api "repos/{owner}/{repo}/branches/$base_ref" --jq .commit.sha 2>/dev/null) || cur=""
     if [ -z "$cur" ]; then mstate=held-base; mnote="대상 브랜치(${base_ref:-?}) 끝을 읽지 못해 병합하지 않았다"
     elif [ "$cur" != "$rbase" ]; then mstate=held-base; mnote="검수한 뒤 대상이 움직였다(검수 ${rbase:0:12}, 지금 ${cur:0:12}): 병합하지 않았다. 행 브랜치를 대상에 맞춰 갱신하면 다시 검수한다"
-    elif gh pr merge "$pr" --merge --match-head-commit "$head" >&2; then mstate=merged; mnote="병합했다"
-    else mstate=failed; mnote="PASS지만 병합하지 못했다"; say "$mnote"
+    elif gh pr merge "$pr" --merge --match-head-commit "$head" >&2 2> "$tmp/merge.err"; then mstate=merged; mnote="병합했다"
+    else
+      # 병합 명령이 오류를 내도 병합이 들어갔을 수 있다(PR 상태는 몇 분 늦게 MERGED가 된다):
+      # 대상 끝이 이 끝을 둘째 부모로 둔 병합 커밋이면 병합된 것이다. 잠깐 간격을 두고 몇 번 본다
+      cat "$tmp/merge.err" >&2
+      mstate=failed; mnote="PASS지만 병합하지 못했다($(tail -n 1 "$tmp/merge.err" | cut -c1-200))"
+      for k in 1 2 3; do
+        p2=$(gh api "repos/{owner}/{repo}/commits/$base_ref" --jq '.parents[1].sha // ""' 2>/dev/null) || p2=""
+        if [ "$p2" = "$head" ]; then mstate=merged; mnote="병합했다(병합 명령은 오류를 냈지만 대상에 병합 커밋이 있다)"; break; fi
+        [ "$k" -eq 3 ] || sleep "${GH_REVIEW_LANDED_SLEEP:-5}"
+      done
+      say "$mnote"
     fi
   fi
 fi
