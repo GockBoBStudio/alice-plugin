@@ -16,16 +16,19 @@ qc="$dir/agent-quota.json"
 lock="$dir/agent-quota.lock"
 now=$(date +%s)
 age=$refresh
-[ -f "$qc" ] && age=$(( now - $(stat -f %m "$qc") ))
+mtime() { perl -e 'print +(stat shift)[9]' "$1"; }   # BSD·GNU stat의 옵션이 달라 perl로 읽는다
+[ -f "$qc" ] && age=$(( now - $(mtime "$qc") ))
 # 2분 넘게 남은 잠금은 죽은 조회로 보고 치운다
-[ -d "$lock" ] && [ $(( now - $(stat -f %m "$lock") )) -gt 120 ] && rmdir "$lock" 2>/dev/null
+[ -d "$lock" ] && [ $(( now - $(mtime "$lock") )) -gt 120 ] && rmdir "$lock" 2>/dev/null
 if [ "$age" -ge "$refresh" ] && mkdir "$lock" 2>/dev/null; then
   ( python3 -I "$here/agent-quota.py" >/dev/null 2>&1; rmdir "$lock" ) </dev/null >/dev/null 2>&1 &
 fi
 
-base=$(printf '%s' "$input" | claude-statusline-usage)
+# 원래 상태줄 명령: ALICE_STATUSLINE_BASE(셸 명령, 표준 입력으로 상태줄 JSON). 없으면 잔량만 낸다
+base=""
+[ -z "${ALICE_STATUSLINE_BASE:-}" ] || base=$(printf '%s' "$input" | sh -c "$ALICE_STATUSLINE_BASE" 2>/dev/null)
 tail=$(python3 -I "$here/statusline-quota.py" 2>/dev/null)
-if [ -n "$tail" ]; then printf '%s   %s\n' "$base" "$tail"; else printf '%s\n' "$base"; fi
+if [ -n "$tail" ] && [ -n "$base" ]; then printf '%s   %s\n' "$base" "$tail"; else printf '%s\n' "$base$tail"; fi
 }
 
 main "$@"; exit

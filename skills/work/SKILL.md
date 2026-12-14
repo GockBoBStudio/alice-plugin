@@ -1,6 +1,6 @@
 ---
 name: work
-description: 계획 행(또는 alice 카드) 하나를 착수부터 제출 보고까지 진행하는 작업 절차. 병합·판정은 하지 않는다(검수 몫). autopilot이 실행자 브리프에 실어 보내고, alice 카드 작업의 판단 절차이기도 하다. 트리거는 autopilot의 위임, 또는 사용자가 "/alice:work <행>"으로 직접 부를 때다.
+description: 계획 행 하나를 착수부터 제출 보고까지 진행하는 작업 절차. 병합·판정은 하지 않는다(검수 몫). autopilot이 실행자 브리프에 실어 보낸다. 트리거는 autopilot의 위임, 또는 사용자가 "/alice:work <행>"으로 직접 부를 때다.
 ---
 
 # 작업 (Work)

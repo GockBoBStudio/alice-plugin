@@ -1,6 +1,6 @@
 ---
 name: review
-description: 행 브랜치(또는 PR)를 작업 세션과 문맥을 나누지 않고 검수해 PASS·FAIL·ESCALATE·ERROR 판정을 확정한다. 코드를 고치지 않는다. autopilot이 행마다 부르고, alice 카드 검수의 판단 절차이기도 하다. 트리거는 autopilot의 검수 단계, 또는 사용자가 "/alice:review <행>"으로 직접 부를 때다.
+description: 행 브랜치(또는 PR)를 작업 세션과 문맥을 나누지 않고 검수해 PASS·FAIL·ESCALATE·ERROR 판정을 확정한다. 코드를 고치지 않는다. autopilot이 행마다 부르고, PR 검수 job도 같은 절차를 쓴다. 트리거는 autopilot의 검수 단계, 또는 사용자가 "/alice:review <행>"으로 직접 부를 때다.
 ---
 
 # 검수 (Review)
@@ -14,15 +14,14 @@ description: 행 브랜치(또는 PR)를 작업 세션과 문맥을 나누지 �
 | 무엇을 읽나 | 행 브랜치 diff(대상과의 병합 기준부터), 행의 목표·인수·결정·영역, 제출 보고. **작업 세션의 대화는 받지 않는다** |
 | 무엇을 쓰나 | 판정 파일 하나(`verdicts/<행>/`)와 행 상태 `verdict`·`review_fails` |
 | 다음에 무엇을 부르나 | PASS → 병합, FAIL → 재작업, ESCALATE → 사람, ERROR → 검수 다시 |
-| 언제 사람에게 넘기나 | T1·비가역(병합 뒤 되돌릴 수 없는 변경), 계획과 어긋남, 연속 FAIL 2회 |
+| 언제 사람에게 넘기나 | T1·비가역(병합 뒤 되돌릴 수 없는 변경), 계획과 어긋남, 차단기(같은 문제 2회·연속 상한) |
 
 ## 순서
 
 1. **기계 게이트(메인이 돌린다):** `review-check.sh <행>`. 병합 미리보기 worktree를 새로 만들어 `환경 준비` → `환경 진단` → `검사` → 인수
    명령을 돌리고 `changeset.sh`로 영역 밖·겹침·T1 후보를 낸 뒤 판정 초안 경로를 마지막 줄에 낸다.
    서브에이전트는 전체 검사를 돌릴 수 없으므로(`claude-hook.sh`) 이 단계는 메인 세션이 스크립트로 돌린다.
-   - 준비와 진단은 각각 선택이다. 준비·진단 실패는 환경 ERROR(exit 3)로, 출력 끝을 포함한 초안 `error`가 사유다.
-   - 검사·인수 출력에 `alice: 전제 없음: <이유>` 줄이 있으면 ESCALATE(exit 10, 초안 `prerequisite`가 그 줄)다. 다른 exit 10은 기존 판단 항목을 검토한다. 표지가 없는 본문 실패는 exit 77도 FAIL이다.
+   - 준비와 진단은 각각 선택이다. 환경 ERROR(exit 3, 초안 `error`)와 전제 없음 ESCALATE(exit 10, 초안 `prerequisite`)의 규약은 [verdict.md](verdict.md#환경-error와-전제-없음). 다른 exit 10은 기존 판단 항목을 검토한다.
    - 초안에 `error`나 `prerequisite`가 있으면 2~4를 건너뛰고 해당 판정으로 5에서 확정한다. 사유를 그대로 사용자에게 알리고 재작업과 FAIL 집계에서 뺀다.
 2. **검수자(새 문맥 서브에이전트, 읽기 전용):** 아래 지시로 띄운다. 작업 세션의 대화·보고 요약 말고 원본(diff, 행, 제출 보고 파일)을 준다.
    - Spec: 인수와 완료 조건을 하나씩, 게이트 출력으로 확인하거나 직접 실행해 근거를 단다. 범위 밖 변경, 행에 없는 기능.
@@ -51,9 +50,8 @@ description: 행 브랜치(또는 PR)를 작업 세션과 문맥을 나누지 �
 |---|---|---|---|---|
 | 1 로컬 단독 | autopilot §3 | `review-check.sh`(미리보기 worktree·잠금) → `review-gates.sh` | `verdict.sh finalize`(sink local: 행 상태) | `merge-row.sh` |
 | 2 GitHub PR | `pull_request` 이벤트(Actions, self-hosted 권장). autopilot PR 모드면 `pr-row.sh submit`의 push | `gh-review.sh` → `review-gates.sh`(병합 ref 체크아웃이 미리보기) | `--sink none` 확정 파일 → PR 코멘트(표지 줄), job 종료 코드가 check(PASS·ESCALATE 초록, FAIL·ERROR 빨강) | `--merge-on-pass`면 PASS(가역, 사람·비용 인수는 승인 줄 있음)를 검수한 대상이 지금 끝일 때 병합. 비가역·승인 없음은 ESCALATE와 라벨 `alice:결정-필요`, 사람이 병합 |
-| 3 alice 서버 | 서버 사건 → runner | (runner가 `review-gates.sh`) | 서버 | 서버 (보류: runner가 생긴 뒤) |
 
 ## 하지 않는 것
 
-- 코드 수정·커밋·push. 통과한 것을 병합하는 일은 부른 쪽(autopilot의 `merge-row.sh`, 카드면 서버)이 한다.
+- 코드 수정·커밋·push. 통과한 것을 병합하는 일은 부른 쪽(autopilot의 `merge-row.sh`, PR이면 job이나 사람)이 한다.
 - 작업 세션의 자기 리뷰 결과를 판정 근거로 쓰기. 근거는 이 검수에서 직접 확인한 것만 센다.

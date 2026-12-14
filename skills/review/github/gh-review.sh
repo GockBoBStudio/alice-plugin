@@ -253,17 +253,22 @@ cp "$final" "$tmp/comment.md" "$out/" 2>/dev/null || true
 if [ "$dry" -eq 1 ] || [ -z "$pr" ]; then
   cat "$tmp/comment.md"
 else
-  gh pr comment "$pr" --body-file "$tmp/comment.md" >&2 || say "PR 코멘트를 남기지 못했다"
+  # 판정은 코멘트로만 전한다: 남기지 못하면(병합된 경우 말고) job을 ERROR로 끝낸다. 초록으로 끝나면 wait가 시간 한도까지 기다린다
+  gh pr comment "$pr" --body-file "$tmp/comment.md" >&2 || { say "PR 코멘트를 남기지 못했다"; [ "$mstate" = merged ] || comment_failed=1; }
   if [ "$value" = ESCALATE ]; then
     gh label create "alice:결정-필요" --color D93F0B --description "검수가 사람 결정을 요청했다(비가역·T1·계획과 어긋남)" --force >/dev/null 2>&1 || true
     gh pr edit "$pr" --add-label "alice:결정-필요" >&2 || say "라벨을 붙이지 못했다"
     # 켜져 있던 자동 병합을 끈다(켜져 있지 않으면 gh가 실패한다: 무시)
-    gh pr merge "$pr" --disable-auto >/dev/null 2>&1 || true
+    if ! gh pr merge "$pr" --disable-auto >/dev/null 2>&1; then
+      am=$(gh pr view "$pr" --json autoMergeRequest --jq '.autoMergeRequest != null' 2>/dev/null) || am=unknown
+      [ "$am" = false ] || { say "자동 병합을 끄지 못했다(상태 $am): 사람 결정 없이 병합될 수 있다"; comment_failed=1; }
+    fi
   else
     gh pr edit "$pr" --remove-label "alice:결정-필요" >/dev/null 2>&1 || true
   fi
 fi
 say "판정 $value (병합 $mstate)"
+[ "${comment_failed:-0}" -eq 0 ] || { say "판정 $value 을 PR에 알리지 못했다: ERROR로 끝낸다"; exit 3; }
 case "$value" in PASS) exit 0 ;; ESCALATE) exit 10 ;; ERROR) exit 3 ;; *) exit 1 ;; esac
 }
 

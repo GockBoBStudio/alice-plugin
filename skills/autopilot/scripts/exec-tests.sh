@@ -52,12 +52,7 @@ list() {
   IFS=$old_ifs
 }
 
-sha8() {
-  if command -v shasum >/dev/null 2>&1; then printf '%s' "$1" | shasum -a 256 | cut -c1-8
-  elif command -v sha256sum >/dev/null 2>&1; then printf '%s' "$1" | sha256sum | cut -c1-8
-  else printf '%s' "$1" | cksum | awk '{ printf "%08x", $1 }'
-  fi
-}
+sha8() { printf '%s' "$1" | "$here/sha256.sh" | cut -c1-8; }
 
 # rule_of <명령>: prefix_rule 한 줄을 낸다. 만들 수 없으면 사유를 stderr에 내고 1
 rule_of() {

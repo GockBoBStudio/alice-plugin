@@ -211,7 +211,7 @@ fi
 # 1. 브리프: --brief는 출처 표지가 지금 출처와 같아야 한다. 없으면 지금 출처에서 만든다.
 stale_sources() { # <브리프>: 바뀐 출처를 줄마다. 표지가 하나도 없으면 1. brief.sh는 $here/brief.sh 해시와 비교
   local h p f cur n=0 saw_self=0 self
-  self=$(shasum -a 256 "$here/brief.sh" | cut -d' ' -f1)
+  self=$("$here/sha256.sh" "$here/brief.sh")
   while read -r h p; do
     n=$((n+1))
     case "$p" in /*) f="$p" ;; *) f="$main_wt/$p" ;; esac
@@ -223,7 +223,7 @@ stale_sources() { # <브리프>: 바뀐 출처를 줄마다. 표지가 하나도
         ;;
     esac
     if [ ! -f "$f" ]; then echo "$p(없음)"; continue; fi
-    cur=$(shasum -a 256 "$f" | cut -d' ' -f1)
+    cur=$("$here/sha256.sh" "$f")
     [ "$cur" = "$h" ] || echo "$p"
   done <<EOF
 $(sed -n -E 's/^<!-- 출처: (.*) sha256:([0-9a-f]{64}) -->$/\2 \1/p' "$1")
@@ -558,7 +558,7 @@ else
 fi
 
 if [ "$tpl" = "-" ]; then
-  rs set "$row" pending="$out" pending_sha="$(printf '%s' "$(cat "$out/prompt.md")" | shasum -a 256 | cut -c1-64)" || exit 2
+  rs set "$row" pending="$out" pending_sha="$(printf '%s' "$(cat "$out/prompt.md")" | "$here/sha256.sh")" || exit 2
   release_lock
   echo "Claude 차례(모델 $model${effort:+, effort $effort}): 프롬프트 $out/prompt.md"
   if [ "$mode" = resume ]; then
