@@ -31,13 +31,12 @@ jobs:
       - name: 검수자 준비 확인
         shell: bash
         env:
-          # claude 로그인 확인용. PR 코드는 아직 돌지 않는다.
+          # claude 로그인 확인용. 설정을 하나도 싣지 않는다(PR이 커밋한 .claude/settings.json의 hook이 돌지 않게).
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
         run: |
           d="${ALICE_PLUGIN_DIR:-$HOME/.claude/skills/alice}"
           test -x "$d/skills/review/github/gh-review.sh" || { echo "플러그인이 없다: $d"; exit 1; }
-          out=$(claude -p --setting-sources project --strict-mcp-config "ok라고만 답한다" </dev/null 2>&1) || true
-          [ "$(printf '%s' "$out" | tr -cd '[:alpha:]' | tr '[:upper:]' '[:lower:]')" = ok ] || { echo "claude -p가 답하지 않는다(로그인 확인: secrets.CLAUDE_CODE_OAUTH_TOKEN). 출력:"; printf '%s\n' "$out" | head -20; exit 1; }
+          "$d/skills/review/github/claude-reviewer.sh" --ping
       # 스택별 도구 설치 단계는 init이 프로젝트에 맞춰 diff로 제안한다. gh-review.sh가 설정의 환경 준비 → 환경 진단을 실행한다.
       - name: alice 검수
         shell: bash

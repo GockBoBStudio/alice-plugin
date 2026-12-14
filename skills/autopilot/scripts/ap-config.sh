@@ -41,6 +41,7 @@ T1 경로	선택	되돌리기 어려운 변경의 경로 glob(공백으로 나�
 리포트	선택	켜기 또는 끄기(기본 끄기)	켜기
 병렬	선택	켬 또는 끔(없으면 켬). 끔이면 dispatch.sh가 다른 행이 진행·병합 대기일 때 새 위임을 미룬다(exit 31)	끔
 검사 목표 시간	선택	양의 정수(초). row-check.sh가 통과한 검사가 이보다 길면 경고하고, 메인은 최종 보고에 검사 시간 줄이기 행을 제안한다(없으면 과거 통과 기준선 대비 증가만 경고)	600
+검수 계정	선택	PR 모드에서 판정 코멘트로 읽을 GitHub 계정(공백으로 여럿). 없으면 github-actions(workflow 기본 토큰). 검수 job이 다른 토큰(PAT·앱)으로 코멘트하면 그 계정을 적는다. 다른 계정이 단 판정 표지는 무시한다	github-actions
 PR 직렬	선택	켬 또는 끔(없으면 켬). PR 모드에서 켬이면 pr-row.sh submit이 다른 행이 PR 대기인 동안 제출을 미룬다(exit 31): 구현·검사는 병렬, 검수 job은 한 번에 하나라 앞 PR 병합 때마다 뒤 PR이 다시 검수받지 않는다	끔
 검수 환경	선택	행 검수·병합을 어디서 하나: `로컬`(없으면 이것. 메인이 review 스킬로 검수하고 merge-row.sh로 병합) 또는 `github-pr`(행 브랜치를 push해 PR을 열고 PR 검수 job(review/github/alice-review.yml)의 판정·병합을 따른다. pr-row.sh, SKILL §3b)	github-pr
 절전 방지	선택	절전 방지 명령(옵션만). ap-start.sh가 -w <Claude 세션 pid>를 덧붙인다. -t·-d·-w가 든 값은 무시한다. 없으면 caffeinate -ims	caffeinate -ims

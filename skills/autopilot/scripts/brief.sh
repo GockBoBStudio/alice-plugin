@@ -74,7 +74,7 @@ section() {
     }' "$1"
 }
 
-sha() { shasum -a 256 "$1" | cut -d' ' -f1; }
+sha() { "$here/sha256.sh" "$1"; }
 rel() { case "$1" in "$root"/*) printf '%s\n' "${1#"$root"/}" ;; *) printf '%s\n' "$1" ;; esac; }
 
 # 보호 원칙 절

@@ -310,7 +310,7 @@ hook_main() {
     Agent|SendMessage)
       pend=$(pending_prompts "$cwd")
       prompt=$(printf '%s' "$in" | jq -r '[.tool_input.prompt, .tool_input.message] | map(select(type == "string")) | join("\n")')
-      sha=$(printf '%s' "$prompt" | shasum -a 256 | cut -c1-64)
+      sha=$(printf '%s' "$prompt" | "$HERE/sha256.sh")
       if [ -n "$pend" ]; then
         printf '%s\n' "$pend" | cut -f2 | grep -Fxq -- "$sha" && return 0
         case "$prompt" in

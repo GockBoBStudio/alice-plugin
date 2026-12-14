@@ -1,5 +1,7 @@
 # alice-plugin 시험: PR마다 autopilot·init selftest를 돌린다(autopilot은 묶음을 병렬로 돌려 약 5분).
 # 맥미니 self-hosted runner(라벨 alice-plugin)에서 돈다: bash·jq·git만 쓴다. 비밀값은 쓰지 않는다(검수자는 가짜).
+# selftest-linux: NAS runner(Linux)에서 같은 시험을 돌려 macOS 전용 명령이 끼어드는 회귀를 잡는다. docker가 있으면 debian 컨테이너(--rm)에
+#   도구를 설치해 돌리고, 없으면 그 기계의 도구로 돈다.
 # docs/만 바뀐 PR·push는 시험 단계를 건너뛴다. job은 늘 시작해 성공으로 끝난다(paths-ignore와 달리 필수 check가 대기로 남지 않는다).
 # 이 저장소에서는 skills/ 아래 .md가 코드라 docs/만 본다.
 name: selftest
@@ -50,3 +52,40 @@ jobs:
         if: steps.scope.outputs.run == 'true'
         shell: bash
         run: bash skills/init/scripts/selftest.sh
+
+  selftest-linux:
+    runs-on: [self-hosted, Linux]
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: 바뀐 범위
+        id: scope
+        shell: bash
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+        run: |
+          run=true
+          if [ -n "$BASE" ] && ! printf '%s' "$BASE" | grep -qx '0*' &&
+             files=$(git diff --name-only "$BASE...$HEAD") && [ -n "$files" ] &&
+             ! printf '%s\n' "$files" | grep -qv '^docs/'; then
+            run=false
+            echo "docs/만 바뀌었다: selftest를 건너뛴다"
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+      - name: autopilot·init selftest (Linux)
+        if: steps.scope.outputs.run == 'true'
+        shell: bash
+        run: |
+          cmd='git config --global --add safe.directory "*" && git config --global user.name t && git config --global user.email t@t && git config --global init.defaultBranch main && bash skills/autopilot/scripts/selftest.sh && bash skills/init/scripts/selftest.sh'
+          if command -v docker >/dev/null 2>&1; then
+            docker run --rm -e LANG=C.UTF-8 -e LC_ALL=C.UTF-8 -v "$PWD":/src:ro debian:stable-slim bash -c \
+              "apt-get update -qq >/dev/null && apt-get install -y -qq git jq perl python3 procps bsdextrautils make >/dev/null && cp -r /src /w && cd /w && $cmd"
+          else
+            for t in git jq perl python3 column make; do command -v "$t" >/dev/null || { echo "::error::$t 이 없다(docker도 없다)"; exit 1; }; done
+            export LANG=C.UTF-8 LC_ALL=C.UTF-8 HOME="$RUNNER_TEMP/home"; mkdir -p "$HOME"
+            bash -c "$cmd"
+          fi

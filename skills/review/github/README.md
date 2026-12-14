@@ -1,6 +1,6 @@
 # 환경 2: GitHub PR 검수
 
-alice 서버 없이 GitHub PR만 쓰는 저장소에서 [검수 스킬](../SKILL.md)을 PR 이벤트로 자동 실행한다.
+GitHub PR을 쓰는 저장소에서 [검수 스킬](../SKILL.md)을 PR 이벤트로 자동 실행한다.
 
 ## 흐름
 1. PR이 열리거나 새 커밋이 push된다 → `alice-review.yml` job이 self-hosted runner에서 돈다(병합 ref 체크아웃 = 병합 미리보기).
@@ -17,7 +17,7 @@ alice 서버 없이 GitHub PR만 쓰는 저장소에서 [검수 스킬](../SKILL
 
 ## 게이트 판정
 - 대상 쪽 설정의 `환경 준비` → `환경 진단` → 검사 → 인수 순으로 병합 체크아웃에서 실행한다. 준비·진단은 각각 선택이고 `--no-prep`은 둘 다 생략한다. 옛 키 `미리보기 준비`는 `환경 준비`가 없을 때만 쓴다.
-- 준비·진단 실패는 환경 ERROR다. 출력 끝을 판정 코멘트에 남기고 ERROR 연속 횟수에만 센다. 검사·인수 출력의 `alice: 전제 없음: <이유>` 줄은 그 줄을 사유로 ESCALATE한다. 두 경우 모두 검수자를 호출하거나 재작업을 보내지 않는다. 표지 없는 검사·인수 실패는 exit 77을 포함해 FAIL이다.
+- 환경 ERROR·전제 없음은 [verdict.md](../verdict.md#환경-error와-전제-없음) 규약대로다. 출력 끝(또는 표지 줄)을 판정 코멘트에 남기고, 검수자를 호출하거나 재작업을 보내지 않는다.
 - `pr-row.sh rerun`은 해당 끝의 마지막 판정 코멘트와 현재 대상의 base가 다르면 exit 4로 거부한다. `update` 뒤 `row-check.sh`를 통과하면 다시 제출한다.
 
 ## autopilot PR 모드
@@ -43,7 +43,9 @@ alice 서버 없이 GitHub PR만 쓰는 저장소에서 [검수 스킬](../SKILL
 4. 새 체크아웃과 갱신된 트리의 의존성은 CLAUDE.md의 `환경 준비`로 맞춘다. workflow 틀에는 스택별 설치를 넣지 않는다. init이 프로젝트에 필요한 도구 설치 단계를 diff로 제안한다.
 
 ## 안전
-- 포크 PR은 돌지 않는다(job 조건). self-hosted runner는 PR 코드를 그 머신에서 돌리기 때문이다.
+- 포크 PR은 돌지 않는다(job 조건). self-hosted runner는 PR 코드를 그 머신에서 돌리기 때문이다. 이 job을 필수 check로 걸면 포크 PR은 건너뜀(skipped)이 통과로 쳐지므로, 포크 PR을 받는 저장소는 포크 PR 병합을 사람이 막는다.
+- 검수자(`claude-reviewer.sh`)는 어떤 설정도 싣지 않는다: PR이 커밋한 `.claude/settings.json`의 hook·권한이 토큰을 가진 채 돌지 않게. 프로젝트 규칙은 대상 쪽 CLAUDE.md에서 프롬프트로 싣는다.
+- 판정 코멘트는 설정 `검수 계정`(없으면 `github-actions`)이 단 것만 판정으로 읽는다. job이 다른 토큰으로 코멘트하면 그 계정을 적는다.
 - 설정·계획은 PR이 아니라 대상 쪽에서 읽는다: PR이 검사를 약하게 고쳐 통과하지 못한다.
 
 ## 로컬에서 흉내

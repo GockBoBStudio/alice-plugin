@@ -217,7 +217,7 @@ t_ap-config() {
   # --table: spec_rows 하나에서 키 표를 낸다(저장소 밖에서도). 모든 키가 한 줄씩 있고 칸 안의 |는 \|
   expect "--table은 저장소 밖에서도 exit 0" 0 "| 키 | 필수 | 값 형식 | 예 |" env -C "$sandbox" "$cfg" --table
   local k n=0 pat
-  for k in "계획 파일" 검사 "전체 검사" "실행자 시험" "기준선 시험" "통합 필요" "사전 점검" 브랜치 병합 "도장 확인" "상태 기록" "기준선 축소" "보호 원칙" 주의사항 "의도 diff" "T1 경로" "코드 경로" "문서 검사" "리뷰 강도" "시간 한도" "검사 목표 시간" 병렬 "PR 직렬" "절전 방지" "미리보기 준비" "환경 준비" "환경 진단" "검수 환경" "리포트"; do
+  for k in "계획 파일" 검사 "전체 검사" "실행자 시험" "기준선 시험" "통합 필요" "사전 점검" 브랜치 병합 "도장 확인" "상태 기록" "기준선 축소" "보호 원칙" 주의사항 "의도 diff" "T1 경로" "코드 경로" "문서 검사" "리뷰 강도" "시간 한도" "검사 목표 시간" 병렬 "검수 계정" "PR 직렬" "절전 방지" "미리보기 준비" "환경 준비" "환경 진단" "검수 환경" "리포트"; do
     pat=$(printf '| \140%s\140 |' "$k")
     if "$cfg" --table | grep -qF -e "$pat"; then n=$((n+1)); else echo "FAIL --table에 키 $k 줄이 없다"; fails=$((fails+1)); fi
   done
@@ -848,7 +848,7 @@ t_start() {
   # 모델 표는 모래상자(XDG_CONFIG_HOME)에, 켠 도구의 명령은 가짜(true)로 PATH 앞에 둔다
   export XDG_CONFIG_HOME="$sandbox/xdg-start"; mkdir -p "$XDG_CONFIG_HOME/alice" "$sandbox/startbin"
   models_fixture > "$XDG_CONFIG_HOME/alice/models.tsv"
-  for i in agy cursor-agent codex; do ln -sf "$(command -v true)" "$sandbox/startbin/$i"; done
+  for i in agy cursor-agent codex; do ln -sf "$(type -P true)" "$sandbox/startbin/$i"; done
   local oldpath="$PATH"; PATH="$sandbox/startbin:$PATH"
   cat > "$q" <<'JSON'
 {"codex":{"eligible":false,"reason":"주간 사용 89% > 허용 85.7%","five_hour_used_pct":0,"weekly_used_pct":89,"weekly_allowed_used_pct":85.7},
@@ -863,7 +863,7 @@ JSON
   # 켠 도구의 명령이 없으면 기다리지 않고 exit 2
   rm -f "$sandbox/startbin/agy"
   PATH="$sandbox/startbin:/usr/bin:/bin:$(dirname "$(command -v jq)")" expect "켠 도구의 명령이 없으면 exit 2" 2 "명령 agy 이 PATH에 없다" "$as" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd"
-  ln -sf "$(command -v true)" "$sandbox/startbin/agy"
+  ln -sf "$(type -P true)" "$sandbox/startbin/agy"
   # 모델 표가 없으면 claude만
   mv "$XDG_CONFIG_HOME/alice/models.tsv" "$XDG_CONFIG_HOME/alice/models.off"
   out=$("$as" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd" 2>&1)
@@ -919,6 +919,12 @@ JSON
   seen_now
 
   # 절전 방지: 세션 pid에 묶고, 세션이 끝나면 사라진다
+  if ! command -v caffeinate >/dev/null 2>&1; then
+  # caffeinate가 없는 기계(Linux 등): 절전 방지는 경고하고 건너뛴다
+  sleep 60 & sleeper=$!
+  expect "절전 방지 명령이 없으면 세션을 찾지 않고 건너뛴다(exit 0)" 0 "이 기계에 없다: 건너뛴다" "$as" --root "$d" --quota-json "$q" --state-dir "$sd"
+  kill "$sleeper" 2>/dev/null; wait "$sleeper" 2>/dev/null
+  else
   expect "없는 세션 pid는 exit 2" 2 "세션 pid" "$as" --root "$d" --quota-json "$q" --session-pid 999999 --state-dir "$sd"
   sleep 60 & sleeper=$!
   out=$("$as" --root "$d" --quota-json "$q" --session-pid "$sleeper" --state-dir "$sd" 2>&1)
@@ -939,6 +945,7 @@ JSON
   sleep 60 & sleeper=$!
   expect "설정의 절전 방지 명령을 따른다" 0 "걸었다: caffeinate -ims -w $sleeper" "$as" --root "$d" --quota-json "$q" --session-pid "$sleeper" --state-dir "$sd"
   kill "$sleeper" 2>/dev/null; wait "$sleeper" 2>/dev/null
+  fi
   PATH="$oldpath"; unset XDG_CONFIG_HOME
 }
 
@@ -964,13 +971,16 @@ t_ap-run() {
   expect "설정 키로 한도 읽기" 0 "통과" "$ar" --root "$sandbox" --out "$o" "시간 한도" -- true
   expect "한도가 숫자도 키도 아니면 exit 2" 2 "모르는 키" "$ar" --root "$sandbox" --out "$o" 엉터리 -- true
   expect "-- 없이 부르면 exit 2" 2 "사용" "$ar" 5 true
-  # 절전 방지: 도는 동안 caffeinate -w <ap-run pid>가 있고, 끝나면 사라진다
+  # 절전 방지: 도는 동안 caffeinate -w <ap-run pid>가 있고, 끝나면 사라진다(caffeinate가 있는 기계만)
+  if command -v caffeinate >/dev/null 2>&1; then
   "$ar" --out "$o" 10 -- sleep 2 >/dev/null & p=$!
   cp=""; for i in 1 2 3 4 5 6 7 8 9 10; do cp=$(ps -axo pid=,command= | awk -v s="$p" '$2 ~ /caffeinate$/ { for (i = 3; i < NF; i++) if ($i == "-w" && $(i+1) == s) print $1 }'); [ -z "$cp" ] || break; sleep 0.2; done
   if [ -n "$cp" ] && pmset -g assertions 2>/dev/null | grep -q "pid $cp(caffeinate).*PreventUserIdleSystemSleep"; then echo "ok   도는 동안 caffeinate -ims -w <자기 pid>"; else echo "FAIL 절전 방지 없음(caffeinate '$cp')"; fails=$((fails+1)); fi
   wait "$p"
   for i in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$cp" 2>/dev/null || break; sleep 0.3; done
   if [ -n "$cp" ] && kill -0 "$cp" 2>/dev/null; then echo "FAIL 끝난 뒤 caffeinate가 남음"; fails=$((fails+1)); else echo "ok   끝나면 절전 방지도 풀린다"; fi
+  else expect "caffeinate가 없어도 돈다" 0 "통과" "$ar" --out "$o" 10 -- true
+  fi
   # 대표가 TERM에 죽어도 TERM을 무시하는 손자는 유예 뒤 KILL한다
   expect "TERM을 무시하는 손자: 한도 exit 142" 142 "시간 한도" "$ar" --out "$o" 2 -- sh -c 'perl -e "\$SIG{TERM}=q(IGNORE); sleep 44" & sleep 45'
   sleep 0.3
@@ -1258,7 +1268,7 @@ t_dispatch() {
   expect "dry-run 출력에 주의사항" 0 "" grep -qF '2026-11-28: "공통 유효 줄"' "$out"
   expect "dry-run 출력에 수정 지시" 0 "" grep -qF "리뷰 지적: 시험 이름을 고친다." "$out"
   expect "dry-run 출력은 brief.sh --check를 통과" 0 "" env HOME="$sandbox/home" "$here/brief.sh" --root "$d" --check "$out"
-  expect "dry-run은 아무것도 쓰지 않는다" 1 "" ls "$st"
+  expect "dry-run은 아무것도 쓰지 않는다" 1 "" test -e "$st"
   # 고르기: 우선순위·잔량·--skip
   expect "우선순위 첫째 codex(effort)" 0 "실행자: codex  모델: gpt-6.3-astra (medium)" dp --dry-run R5 --quota-json "$(quota agy grok codex claude)"
   expect "codex 미달이면 grok" 0 "실행자: grok  모델: grok-4.7-xhigh" dp --dry-run R5 --quota-json "$(quota agy grok claude)"
@@ -2188,6 +2198,12 @@ t_gh-review() {
   rm -f "$sandbox/gh-calls"
   expect "PASS면 라벨을 뗀다" 0 "" env PATH="$fb:$PATH" FAKE_REPLY='{"value":"PASS","note":"","reversible":true,"findings":[]}' "$g" --dir "$pv" --pr 9 --reviewer-cmd "$fk" --out "$o"
   expect "라벨 떼기 호출" 0 "--remove-label alice:결정-필요" cat "$sandbox/gh-calls"
+  # 판정을 PR에 알리지 못하면(코멘트 실패, ESCALATE인데 자동 병합을 끄지 못함) job은 ERROR(3)다: 초록으로 끝나면 wait가 시간 한도까지 기다린다
+  local fb2="$sandbox/fakebin2"; mkdir -p "$fb2"
+  printf '#!/bin/bash\ncase "$1 $2" in "pr view") case "$*" in *autoMergeRequest*) echo true ;; *) echo "{\\"headRefOid\\":\\"%s\\",\\"baseRefOid\\":\\"%s\\",\\"headRefName\\":\\"srd-G1\\",\\"title\\":\\"t\\",\\"body\\":\\"\\"}" ;; esac ;; "pr comment") exit 1 ;; "pr merge") exit 1 ;; esac\n' "$head" "$base" > "$fb2/gh"; chmod +x "$fb2/gh"
+  expect "PR 코멘트를 남기지 못하면 ERROR(3)" 3 "알리지 못했다" env PATH="$fb2:$PATH" FAKE_REPLY='{"value":"PASS","note":"","reversible":true,"findings":[]}' "$g" --dir "$pv" --pr 9 --reviewer-cmd "$fk" --out "$o"
+  sed -i.bak 's/"pr comment") exit 1 ;; //' "$fb2/gh" && rm -f "$fb2/gh.bak"
+  expect "ESCALATE인데 켜진 자동 병합을 끄지 못하면 ERROR(3)" 3 "자동 병합을 끄지 못했다" env PATH="$fb2:$PATH" FAKE_REPLY='{"value":"ESCALATE","note":"물을 것","reversible":true,"findings":[]}' "$g" --dir "$pv" --pr 9 --reviewer-cmd "$fk" --out "$o"
   git -C "$d" worktree remove --force "$pv"
 }
 
@@ -2254,7 +2270,10 @@ t_verdict() {
   expect "ERROR는 세지 않는다" 3 "ERROR 확정" "$vs" --root "$d" --state-dir "$sd" finalize "$vf" ERROR --note "검수자 로그인 만료"
   expect "ERROR 뒤 review_fails 그대로" 0 "1" $rsh get RW4 review_fails
   vf=$(draft RW4)
-  expect "FAIL 연속 2회는 차단기 exit 12" 12 "차단기" "$vs" --root "$d" --state-dir "$sd" finalize "$vf" FAIL
+  echo '[{"id":"S1","axis":"spec","block":true,"claim":"x","where":"a.go:3"}]' > "$sandbox/vd-f2.json"
+  expect "막는 지적 없는 FAIL 연속 2회는 같은 문제인지 모른다: 계속(1)" 1 "연속 2 회" "$vs" --root "$d" --state-dir "$sd" finalize "$vf" FAIL --findings "$sandbox/vd-f2.json"
+  vf=$(draft RW4)
+  expect "같은 막는 지적(축·파일)으로 다시 FAIL이면 차단기 exit 12" 12 "차단기" "$vs" --root "$d" --state-dir "$sd" finalize "$vf" FAIL --findings "$sandbox/vd-f2.json"
   # 막는 지적이 다른 파일이면 같은 문제가 아니다: 연속 2회여도 계속(1), 같은 파일·축이 다시 나오면 차단기
   $rsh set RW4 review_fails=0
   jf() { jq -n --arg w "$1" '[{id: "S1", axis: "spec", block: true, claim: "지적", where: $w, evidence: "재현"}]' > "$sandbox/vf-find.json"; }
@@ -3036,7 +3055,7 @@ t_merge-shrink() {
   ms_row "$d" "$sd" R7 del || { echo "FAIL R7 준비"; fails=$((fails+1)); return; }
   expect "키가 없으면 축소 없이 병합" 0 "줄을 지운다" "$mr" --root "$d" --state-dir "$sd" R7
   expect "키가 없으면 기준선 그대로" 0 "1" git -C "$d" show main:base/count.txt
-  expect "키가 없으면 축소 단계 출력이 없다" 1 "" sh -c "ls -d '$sandbox/mrsst/runs/R7/'*-merge-shrink 2>/dev/null"
+  expect "키가 없으면 축소 단계 출력이 없다" 1 "" sh -c "ls -d '$sandbox/mrsst/runs/R7/'*-merge-shrink >/dev/null 2>&1 || exit 1"
 }
 
 # ab_orphan <명령...>: 명령을 고아로 띄워(부모가 곧 끝나 init이 거둔다) pid를 낸다
@@ -3201,7 +3220,19 @@ t_row-check() {
   expect "judge: 첫 실패는 new" 0 "new" "$fs" judge "$fsd/sig" "$fsd/n1" 1
   expect "judge: 다른 항목이면 new" 0 "new" "$fs" judge "$fsd/sig" "$fsd/n2" 2
   expect "judge: 겹치면 same(12)" 12 "same test:B" "$fs" judge "$fsd/sig" "$fsd/n2" 3
-  expect "judge: 항목을 못 뽑으면 같은 문제로(12)" 12 "same" "$fs" judge "$fsd/sig" "$fsd/empty" 2
+  expect "judge: 항목이 없으면 같은 문제로 보지 않는다(상한만)" 0 "new" "$fs" judge "$fsd/sig" "$fsd/empty" 2
+  printf '%s
+' 'running 2 tests' 'test a::x ... FAILED' 'error: test failed, to rerun pass --lib' > "$fsd/r1"
+  printf '%s
+' 'running 2 tests' 'test a::y ... FAILED' 'error: test failed, to rerun pass --lib' > "$fsd/r2"
+  printf '%s
+' 'running 3 tests' 'test a::y ... FAILED' 'error: test failed, to rerun pass --lib' > "$fsd/r3"
+  expect "fail-sig: 형식을 모르는 출력은 끝 줄 체크섬" 0 "tail:" "$fs" check "$fsd/r1"
+  expect "fail-sig: 빈 출력은 항목 없음" 0 "" "$fs" check "$fsd/empty"
+  "$fs" check "$fsd/r1" > "$fsd/t1"; "$fs" check "$fsd/r2" > "$fsd/t2"; "$fs" check "$fsd/r3" > "$fsd/t3"
+  "$fs" judge "$fsd/tsig" "$fsd/t1" 1 >/dev/null
+  expect "judge: 모르는 형식, 다른 실패면 new" 0 "new" "$fs" judge "$fsd/tsig" "$fsd/t2" 2
+  expect "judge: 모르는 형식, 같은 실패(숫자만 다름)면 same(12)" 12 "same tail:" "$fs" judge "$fsd/tsig" "$fsd/t3" 3
   printf 'test:C\n' > "$fsd/n3"; printf 'test:D\n' > "$fsd/n4"
   "$fs" judge "$fsd/sig" "$fsd/n3" 1 >/dev/null
   expect "judge: 매번 달라도 상한이면 cap(12)" 12 "cap" env ALICE_FAIL_CAP=2 "$fs" judge "$fsd/sig" "$fsd/n4" 2
@@ -3210,6 +3241,9 @@ t_row-check() {
   expect "comment: 막지 않는 지적은 뺀다" 1 "" grep -q 'c.go' <("$fs" comment "$fsd/c")
   jq -n '{findings: [{axis: "spec", block: true, where: "x/y.go:3"}, {axis: "gate", block: false, where: "z"}]}' > "$fsd/f.json"
   expect "findings: 막는 지적의 축·파일" 0 "spec x/y.go" "$fs" findings "$fsd/f.json"
+  expect "sha256.sh: 표준 입력" 0 "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" sh -c 'printf abc | "$1"' _ "$here/sha256.sh"
+  printf abc > "$fsd/abc"
+  expect "sha256.sh: 파일" 0 "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" "$here/sha256.sh" "$fsd/abc"
   # check-time.sh: 기준선(같은 종류 최근 통과 중앙값) 대비 크게 늘면, 목표 시간을 넘으면 경고
   local ct="$here/check-time.sh" ctf="$fsd/times.tsv"
   expect "check-time: 기록이 적으면 경고 없음" 0 "" "$ct" record "$ctf" 검사 500 X1
@@ -3570,7 +3604,7 @@ pr_row() {
 # pr_view <상태> <끝> [코멘트 JSON 배열] [병합 커밋]: 가짜 gh pr view 응답
 pr_view() { jq -n --arg s "$1" --arg h "$2" --argjson c "${3:-[]}" --arg m "${4:-}" --arg b "${5:-}" '{state: $s, baseRefOid: "0000000", headRefOid: $h, headRefName: $b, mergeable: "MERGEABLE", comments: $c, mergeCommit: (if $m == "" then null else {oid: $m} end)}' > "$FAKE_GH/pr-view.json"; }
 # vc <id> <판정> <끝> <merge> [본문]: 판정 코멘트(gh-review.sh 표지)
-vc() { jq -n --arg id "$1" --arg b "<!-- alice-verdict value=$2 head=$3 base=0000000 merge=$4 -->"$'\n'"### alice 검수: **$2**"$'\n'"${5:-}" '{id: $id, body: $b}'; }
+vc() { jq -n --arg id "$1" --arg b "<!-- alice-verdict value=$2 head=$3 base=0000000 merge=$4 -->"$'\n'"### alice 검수: **$2**"$'\n'"${5:-}" --arg who "${VC_AUTHOR:-github-actions}" '{id: $id, body: $b, author: {login: $who}}'; }
 # gh_merge <원격> <브랜치>: GitHub의 PR 병합(--no-ff 병합 커밋을 원격 main에)을 흉내 내고 병합 커밋을 낸다
 gh_merge() {
   local t="$sandbox/gh-merge-clone"; rm -rf "$t"
@@ -3634,6 +3668,10 @@ SH
   expect "PR 대기 행은 --next에서 빠진다" 0 "" sh -c '! "$1" --root "$2" --state-dir "$3" --next | grep -qx P1' _ "$here/ap-status.sh" "$d" "$sd"
   expect "PR 대기 행은 어긋남이 아니다" 0 "PR 대기" "$here/ap-status.sh" --root "$d" --state-dir "$sd"
 
+  # 판정 표지는 검수 계정(기본 github-actions)이 단 것만 읽는다: 다른 계정이 흉내 낸 FAIL은 무시하고 기다린다(시간 한도 → ERROR)
+  pr_view OPEN "$tip" "[$(VC_AUTHOR=someone vc C0 FAIL "$tip" none '| S1 | spec | 예 | 가짜 |')]"
+  expect "다른 계정의 판정 코멘트는 판정이 아니다" 3 "판정·병합이 없다" "$p" --root "$d" --state-dir "$sd" wait P1 --interval 0 --timeout 0
+  $rsh set P1 status="PR 대기" review_errors=0 >/dev/null
   # FAIL: 지적 파일, 진행으로, 같은 세션에 --fix. 재작업 뒤 다시 FAIL이면 차단기
   pr_view OPEN "$tip" "[$(vc C1 FAIL "$tip" none '| S1 | spec | 예 | 인수 미달 |')]"
   $rsh set P1 rework_count=2
@@ -3650,7 +3688,7 @@ SH
   expect "재작업 submit은 PR을 새로 열지 않는다" 0 "" sh -c '! grep -q "pr create" "$1/calls"' _ "$FAKE_GH"
   expect "완료 기록 커밋을 다시 만들지 않는다" 0 "1" sh -c 'git -C "$1" log --format=%s main..ap-P1 | grep -c "완료 기록"' _ "$d"
   tip=$(git -C "$d-P1" rev-parse HEAD)
-  pr_view OPEN "$tip" "[$(vc C1 FAIL 0000000 none), $(vc C2 FAIL "$tip" none '두 번째 지적')]"
+  pr_view OPEN "$tip" "[$(vc C1 FAIL 0000000 none), $(vc C2 FAIL "$tip" none '| S2 | spec | 예 | 두 번째 지적(같은 축·파일) |')]"
   expect "FAIL 연속 2회는 차단기 exit 12" 12 "차단기" "$p" --root "$d" --state-dir "$sd" wait P1 --interval 0
   $rsh set P1 status="PR 대기"
   pr_view OPEN 1111111111111111111111111111111111111111
@@ -3766,6 +3804,24 @@ SH
   expect "merge=failed지만 대상에 병합 커밋이 있으면 완료(0)" 0 "병합 커밋" "$p" --root "$d" --state-dir "$sd" wait P6 --interval 0
   expect "병합 확인 뒤 행 P6 완료·pr_merged" 0 "완료 $m" sh -c "$rsh get P6 status | tr '\n' ' '; $rsh get P6 pr_merged"
   expect "병합 확인 뒤 본 worktree main = 원격 병합" 0 "$m" git -C "$d" rev-parse main
+  # PR 직렬로 줄 선 행(아직 한 번도 내지 않음): 앞 행 병합 뒤 update → row-check → submit이 첫 제출로 이어진다
+  printf -- '- [ ] P7 일곱 — 인수: true — 의존: 없음 — 영역: P7.txt\n' >> "$d/docs/plans/plan_p.md"
+  git -C "$d" commit -qam "P7 행" && git -C "$d" push -q origin main || { echo "FAIL P7 행 준비"; fails=$((fails+1)); return; }
+  pr_row "$d" "$sd" P7 || { echo "FAIL P7 준비"; fails=$((fails+1)); return; }
+  sed -i.bak '/PR 직렬/d' "$d/CLAUDE.md" && rm -f "$d/CLAUDE.md.bak"
+  expect "PR 직렬: P7은 P1 PR 대기 뒤로 줄 선다(31)" 31 "행 P1 이 PR 대기" "$p" --root "$d" --state-dir "$sd" submit P7 --report "$rep"
+  # 앞 행이 병합된 셈: 원격 대상이 움직이고 P1은 PR 대기에서 빠진다
+  rm -rf "$sandbox/mv-clone" && git clone -q "$o" "$sandbox/mv-clone" && echo other > "$sandbox/mv-clone/other.txt" &&
+    git -C "$sandbox/mv-clone" add -A && git -C "$sandbox/mv-clone" commit -qm other && git -C "$sandbox/mv-clone" push -q origin HEAD:main ||
+    { echo "FAIL 대상 이동"; fails=$((fails+1)); return; }
+  $rsh set P1 status=완료 >/dev/null
+  expect "줄 선 행의 update: 대상 반영" 0 "반영했다" "$p" --root "$d" --state-dir "$sd" update P7
+  expect "줄 선 행의 update는 계획의 행 블록을 지우지 않는다" 0 "P7 일곱" cat "$d-P7/docs/plans/plan_p.md"
+  expect "줄 선 행: update 뒤 검사" 0 "검사 통과" "$here/row-check.sh" --root "$d" --state-dir "$sd" P7
+  echo 13 > "$FAKE_GH/next-pr"
+  expect "줄 선 행: 첫 submit이 완료 기록을 만들고 PR을 연다" 0 "PR #13 를 열었다" "$p" --root "$d" --state-dir "$sd" submit P7 --report "$rep"
+  expect "줄 선 행: 완료 기록 커밋(Row: P7)" 0 "P7" git -C "$d-P7" log -1 --format='%(trailers:key=Row,valueonly)'
+  git -C "$d" checkout -q -- CLAUDE.md
   unset FAKE_GH
 }
 

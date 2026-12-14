@@ -73,11 +73,13 @@ target=$(git -C "$main_wt" symbolic-ref --short -q HEAD) || die "본 worktree $m
 pattern=$(cfg "브랜치") || exit 2
 pglob=$(cfg "계획 파일") || exit 2
 gh_() { (cd "$main_wt" && gh "$@"); }
+reviewers=$(cfg --optional "검수 계정"); reviewers="${reviewers:-github-actions}"
 # pr_title <글>: PR 제목. GitHub는 256자를 넘는 제목을 거부하므로 200자(문자 수)를 넘으면 199자 + "…"로 자른다
 pr_title() { python3 -c 'import sys; t = sys.argv[1]; print(t if len(t) <= 200 else t[:199] + "…")' "$1"; }
 # wait와 rerun은 같은 끝에 달린 마지막 판정 코멘트의 첫 줄만 표지로 읽는다.
+#   판정 표지는 누구나 코멘트로 흉내 낼 수 있으니 설정 "검수 계정"(없으면 github-actions)이 단 것만 읽는다.
 latest_verdict() {
-  jq -c --arg h "$1" '[.comments[]? | {id, body} +
+  jq -c --arg h "$1" --arg who " $reviewers " '[.comments[]? | (.author.login // "") as $a | select(($who | index(" " + $a + " ")) != null) | {id, body} +
     (.body | capture("^<!-- alice-verdict value=(?<value>[A-Z]+) head=(?<head>[0-9a-f]+) base=(?<base>[0-9a-f]+) merge=(?<merge>[a-z-]+) -->"))
     | select(.head == $h)] | last // empty'
 }
@@ -94,6 +96,8 @@ plan_has() {
   done
   return 1
 }
+# row_recorded <base>: 행 브랜치(wt)에 이 행의 완료 기록 커밋(Row: <행>)이 base 뒤에 있는가. 없으면 아직 한 번도 내지 않은 행이다
+row_recorded() { [ -n "$(git -C "$wt" log --format='%(trailers:key=Row,valueonly)' "$1..HEAD" | grep -Fx -- "$row")" ]; }
 # 깨끗한 행 worktree에서 바뀐 계획만 함께 커밋한다. 실패하면 인덱스와 파일을 모두 복원한다.
 commit_record() (
   cd "$wt" || exit 1
@@ -183,6 +187,10 @@ case "$cmd" in
     esac
     # 제출 줄 세우기(설정 "PR 직렬", 없으면 켬): 다른 행이 PR 대기면 검수 job이 한 번에 하나만 돌도록 미룬다.
     #   앞 PR이 병합되면 그 사이 대상이 움직였으니 update → row-check → submit. 아무것도 바꾸지 않고 끝낸다(완료 기록·push 전)
+    #   판정부터 PR 대기 기록까지 제출 잠금을 쥔다: 두 submit이 함께 "PR 대기 없음"을 읽고 둘 다 내지 않게
+    . "$here/aplock.sh"
+    trap lock_release EXIT
+    lock_take "$(dirname "$state_dir")/submit.lock" 600 "pr-row.sh submit(행 $row)" || die "제출 잠금을 잡지 못했다"
     if [ "$(cfg --optional "PR 직렬")" != 끔 ]; then
       for r in $(rs rows); do
         [ "$r" != "$row" ] || continue
@@ -197,7 +205,7 @@ case "$cmd" in
       tip=$(git -C "$wt" rev-parse HEAD)
       say "완료 기록 커밋 ${tip:0:12}: $pf 에서 행 $row 블록을 지우고 계획의 의존 목록에서 뺐다"
     else
-      [ -n "$(git -C "$wt" log --format='%(trailers:key=Row,valueonly)' "$base..HEAD" | grep -Fx -- "$row")" ] ||
+      row_recorded "$base" ||
         die "행 브랜치의 계획 파일에 행 $row 이 없는데 완료 기록 커밋(Row: $row)도 없다: 행 브랜치가 계획 파일을 고쳤다"
     fi
     # ③ push(행 브랜치만, force 없음)
@@ -205,7 +213,7 @@ case "$cmd" in
       die "push가 거부됐다(force push는 하지 않는다): origin/$branch 가 이 끝의 조상이 아니면 사람이 확인한다"
     # ④ PR
     tmp=$(mktemp -d "${TMPDIR:-/tmp}/pr-row.XXXXXX") || die "임시 디렉터리를 만들 수 없다"
-    trap 'rm -rf "$tmp"' EXIT
+    trap 'rm -rf "$tmp"; lock_release' EXIT
     { printf 'Row: %s\n' "$row"; [ -z "$red" ] || printf 'Accept-Red: %s\n' "$red"; printf '\n'; cat "$report"; } > "$tmp/body.md"
     pr=$(rs get "$row" pr 2>/dev/null || true)
     [ -n "$pr" ] || pr=$(gh_ pr list --head "$branch" --state open --json number --jq '.[0].number // empty' 2>/dev/null || true)
@@ -394,14 +402,17 @@ case "$cmd" in
     [ -z "$(git -C "$wt" status --porcelain)" ] || die "행 worktree $wt 가 깨끗하지 않다"
     ff_target
     ot="refs/remotes/origin/$target"
+    base=$(rs get "$row" base) || die "행 $row 에 base 기록이 없다"
+    # 아직 한 번도 내지 않은 행(PR 직렬로 줄 선 행 등)은 계획의 행 블록이 그대로 있어야 한다: 완료 기록은 첫 submit이 만든다
+    if row_recorded "$base"; then recorded=1; else recorded=0; fi
     if git -C "$wt" merge-base --is-ancestor "$ot" HEAD; then say "행 $row 은 이미 origin/$target 을 담고 있다"; exit 0; fi
     git -C "$wt" merge -q --no-ff --no-commit "$ot" >/dev/null 2>&1 || true
     git -C "$wt" rev-parse -q --verify MERGE_HEAD >/dev/null || die "origin/$target 병합을 시작하지 못했다"
-    # 계획 파일: 대상 쪽 글에서 이 행 블록과 이 행에 대한 의존만 지운 글
+    # 계획 파일: 대상 쪽 글에서 이 행 블록과 이 행에 대한 의존만 지운 글(아직 내지 않은 행이면 대상 쪽 글 그대로)
     for f in $( { git -C "$wt" ls-tree -r --name-only "$ot"; git -C "$wt" diff --name-only --diff-filter=U; } | sort -u); do
       is_plan_path "$f" || continue
       if git -C "$wt" cat-file -e "$ot:$f" 2>/dev/null; then
-        if ! (set -o pipefail; git -C "$wt" show "$ot:$f" | "$here/plan-row.sh" record "$row" > "$wt/$f.pr-row.tmp" &&
+        if ! (set -o pipefail; git -C "$wt" show "$ot:$f" | if [ "$recorded" -eq 1 ]; then "$here/plan-row.sh" record "$row"; else cat; fi > "$wt/$f.pr-row.tmp" &&
               mv "$wt/$f.pr-row.tmp" "$wt/$f" && git -C "$wt" add -- "$f"); then
           rm -f "$wt/$f.pr-row.tmp"
           git -C "$wt" merge --abort

@@ -49,7 +49,8 @@ out=$(cd "$out" && pwd -P)
 rm -f "$out/output" "$out/stderr" "$out/exit"
 
 # 절전 방지: 이 프로세스(exec 뒤 perl도 같은 pid)가 끝나면 함께 풀린다
-caffeinate -ims -w $$ </dev/null >/dev/null 2>&1 &
+# 절전 방지: caffeinate가 있는 OS(macOS)에서만. 없으면 건너뛴다(Linux 등에서는 기계 설정이 맡는다)
+! command -v caffeinate >/dev/null 2>&1 || caffeinate -ims -w $$ </dev/null >/dev/null 2>&1 &
 
 # 감독자. 첫 인자 "ap-run.sh"는 ps에서 이 실행을 알아보게 하는 표지다.
 # 명령의 자손(같은 프로세스 그룹이거나 ppid로 이어지는 것)을 2초마다 지켜봐 pid·시작 시각을 적어 두고(setsid로 그룹을 벗어난 것도),

@@ -77,8 +77,18 @@ if [ -n "$quota_json" ]; then q=$(cat "$quota_json" 2>&1); qrc=$?; else q=$(pyth
 } | column -t -s $'\t'
 
 echo "== 절전 방지"
+cmd="caffeinate -ims"
+if cfg=$("$here/ap-config.sh" --root "$root" "절전 방지" 2>/dev/null); then
+  case " $cfg " in
+    *" -t "*|*" -d "*|*" -w "*|*"-t"[0-9]*) echo "설정 절전 방지 '$cfg' 는 쓰지 않는다(-t·-d·-w는 B3가 정한다): 기본 '$cmd' 로 건다" ;;
+    *) cmd="$cfg" ;;
+  esac
+fi
 if [ "$guard" -eq 0 ]; then
   echo "건너뜀(--no-sleep-guard)"
+elif ! command -v "${cmd%% *}" >/dev/null 2>&1; then
+  # 명령이 없는 기계(Linux 등)는 세션을 찾기 전에 건너뛴다: 어차피 걸 수 없으니 세션 pid를 요구하지 않는다
+  echo "절전 방지 명령 ${cmd%% *} 이 이 기계에 없다: 건너뛴다(잠들지 않게는 기계 설정으로 둔다. 다른 명령은 설정 \"절전 방지\")"
 else
   if [ -z "$session" ]; then
     # 조상 중 comm이 claude인 첫 프로세스
@@ -91,13 +101,6 @@ else
   fi
   [ -n "$session" ] || { echo "Claude 세션을 조상에서 찾지 못했다: --session-pid <pid> 또는 --no-sleep-guard" >&2; exit 3; }
   kill -0 "$session" 2>/dev/null || die "세션 pid $session 이 없다"
-  cmd="caffeinate -ims"
-  if cfg=$("$here/ap-config.sh" --root "$root" "절전 방지" 2>/dev/null); then
-    case " $cfg " in
-      *" -t "*|*" -d "*|*" -w "*|*"-t"[0-9]*) echo "설정 절전 방지 '$cfg' 는 쓰지 않는다(-t·-d·-w는 B3가 정한다): 기본 '$cmd' 로 건다" ;;
-      *) cmd="$cfg" ;;
-    esac
-  fi
   have=$(ps -axo pid=,command= | awk -v s="$session" '$2 ~ /caffeinate$/ { for (i = 3; i < NF; i++) if ($i == "-w" && $(i+1) == s) { print $1; exit } }')
   if [ -n "$have" ]; then
     echo "이미 걸려 있다: caffeinate pid $have (세션 ${session}에 묶임)"
