@@ -232,7 +232,7 @@ fi
   elif [ "$hold" -eq 2 ]; then printf '### alice 검수: **%s** · 사용자 승인 필요(인수 %s)\n\n' "$value" "$acc_kind"
   else printf '### alice 검수: **%s**\n\n' "$value"; fi
   [ -z "$mnote" ] || printf -- '- 병합: %s\n' "$mnote"
-  jq -r '"- 끝 \(.head[0:12]) · 대상 \(.base[0:12]) · 병합 \(.gates.merge)\n- 검사 exit \(.gates.check.exit // "-") · 인수 \(.gates.accept.kind // "-") exit \(.gates.accept.exit // "-") · 게이트 \(if .gates_ok then "통과" else "실패" end)" + (if .error then "\n- 게이트 오류: \(.error)" else "" end) + (if (.needs_judgment | length) > 0 then "\n- 판단 항목: \(.needs_judgment | join("; "))" else "" end)' "$final"
+  jq -r '"- 끝 \(.head[0:12]) · 대상 \(.base[0:12]) · 병합 \(.gates.merge)\n- 검사\(if (.gates.check.kind // "검사") == "검사" then "" else "(" + .gates.check.kind + ")" end) exit \(.gates.check.exit // "-") · 인수 \(.gates.accept.kind // "-") exit \(.gates.accept.exit // "-") · 게이트 \(if .gates_ok then "통과" else "실패" end)" + (if .error then "\n- 게이트 오류: \(.error)" else "" end) + (if (.needs_judgment | length) > 0 then "\n- 판단 항목: \(.needs_judgment | join("; "))" else "" end)' "$final"
   jq -r 'if .note and .note != .error then "\n\(.note)" else "" end' "$final"
   jq -r 'if (.findings | length) > 0 then "\n| id | 축 | 막음 | 지적 | 위치 |\n|---|---|---|---|---|\n" + ([.findings[] | "| \(.id) | \(.axis) | \(if .block then "예" else "" end) | \(.claim | gsub("\\|"; "\\\\|") | gsub("\n"; " ")) | \(.where // "" | gsub("\\|"; "\\\\|")) |"] | join("\n")) else "" end' "$final"
   printf '\n<sub>판정은 head %s 에 묶인다. 새 커밋을 push하면 다시 검수한다.</sub>\n' "${head:0:12}"

@@ -30,7 +30,7 @@ awk -v newlines="$newlines" -v id="$row" -v cmd="$cmd" '
     n = split(substr(rest, 1, j-1), d, ",")
     for (k = 1; k <= n; k++) {
       gsub(/^[ \t]+|[ \t]+$/, "", d[k])
-      if (d[k] !~ /^[A-Za-z0-9]+(-[A-Za-z0-9]+)*$/ || seen[d[k]]++ || d[k] "" == self "") return line
+      if (d[k] !~ /^[A-Za-z0-9]+([.-][A-Za-z0-9]+)*$/ || seen[d[k]]++ || d[k] "" == self "") return line
       if (d[k] "" == id "") removed = 1
       else left = left (length(left) ? ", " : "") d[k]
     }
@@ -56,7 +56,7 @@ awk -v newlines="$newlines" -v id="$row" -v cmd="$cmd" '
       if (match(s, /^보류-[^ (]+(\([^)]*\))? /)) s = substr(s, RLENGTH + 1)
       split(s, w, " "); x = w[1]; gsub(/\*/, "", x); sub(/[:.]$/, "", x)
       if (cmd != "dropdep" && x "" == id "") { found = 1; inblk = 1; next }
-      if ((cmd == "record" || cmd == "dropdep") && x ~ /^[A-Za-z0-9]+(-[A-Za-z0-9]+)*$/) line = dropdep(line, x)
+      if ((cmd == "record" || cmd == "dropdep") && x ~ /^[A-Za-z0-9]+([.-][A-Za-z0-9]+)*$/) line = dropdep(line, x)
     }
     if (cmd != "approval") print line
   }

@@ -1,5 +1,6 @@
 #!/bin/bash
-# selftest.sh [이름...]: 스크립트별 자체 시험. 이름 없이 부르면 등록된 것을 모두 돈다.
+# selftest.sh [-j N] [이름...]: 스크립트별 자체 시험. 이름 없이 부르면 등록된 것을 모두 돈다.
+# 묶음이 여럿이면 동시에 N개씩 돈다(기본 6, SELFTEST_JOBS로도 정한다. -j 1이면 차례로).
 # 새 스크립트는 t_<이름> 함수를 더하고 NAMES에 이름을 적는다.
 main() {
 set -u
@@ -9,7 +10,7 @@ unset GITHUB_EVENT_PATH GITHUB_EVENT_NAME
 # (dispatch.sh가 넣는 것)이 "메인" 쪽 시험에 섞이지 않게 지우고 시작한다.
 unset GIT_CONFIG_PARAMETERS AUTOPILOT_GIT_COMMON_DIR AUTOPILOT_EXECUTOR AUTOPILOT_ROW XDG_CONFIG_HOME CLAUDE_PROJECT_DIR CODEX_HOME
 here=$(cd "$(dirname "$0")" && pwd)
-NAMES=(report environment row-commit ap-config changeset rowstate status start brief brief-cautions brief-sources brief-check skill-text ap-run executor-hooks exec-tests dispatch claude-hook review verdict verdict-sink gh-review gh-review-pr plan-row pr-row merge merge-record merge-shrink row-check abort script-form script-live)
+NAMES=(report environment row-commit ap-config changeset rowstate status start brief brief-cautions brief-sources brief-check skill-text ap-run executor-hooks exec-tests dispatch dispatch-start claude-hook review verdict verdict-sink gh-review gh-review-pr plan-row pr-row merge merge-record merge-shrink doc-check row-check abort script-form script-live)
 fails=0
 sandbox=""
 cleanup() { [ -n "$sandbox" ] && rm -rf "$sandbox"; }
@@ -216,7 +217,7 @@ t_ap-config() {
   # --table: spec_rows 하나에서 키 표를 낸다(저장소 밖에서도). 모든 키가 한 줄씩 있고 칸 안의 |는 \|
   expect "--table은 저장소 밖에서도 exit 0" 0 "| 키 | 필수 | 값 형식 | 예 |" env -C "$sandbox" "$cfg" --table
   local k n=0 pat
-  for k in "계획 파일" 검사 "전체 검사" "실행자 시험" "기준선 시험" "통합 필요" "사전 점검" 브랜치 병합 "도장 확인" "상태 기록" "기준선 축소" "보호 원칙" 주의사항 "의도 diff" "T1 경로" "리뷰 강도" "시간 한도" 병렬 "절전 방지" "미리보기 준비" "환경 준비" "환경 진단" "검수 환경" "리포트"; do
+  for k in "계획 파일" 검사 "전체 검사" "실행자 시험" "기준선 시험" "통합 필요" "사전 점검" 브랜치 병합 "도장 확인" "상태 기록" "기준선 축소" "보호 원칙" 주의사항 "의도 diff" "T1 경로" "코드 경로" "문서 검사" "리뷰 강도" "시간 한도" 병렬 "절전 방지" "미리보기 준비" "환경 준비" "환경 진단" "검수 환경" "리포트"; do
     pat=$(printf '| \140%s\140 |' "$k")
     if "$cfg" --table | grep -qF -e "$pat"; then n=$((n+1)); else echo "FAIL --table에 키 $k 줄이 없다"; fails=$((fails+1)); fi
   done
@@ -1048,7 +1049,7 @@ dp_box() {
   brief_box
   rm -rf "$d" "$sandbox/dpst" "$sandbox/runs" "$sandbox/fakelog" "$fb" "$tb"; mkdir -p "$d" "$sandbox/fakelog" "$fb" "$tb"
   cp -R "$sandbox/CLAUDE.md" "$sandbox/Makefile" "$sandbox/docs" "$d/"
-  sed -i.bak -e 's/`3600`/`4`/' -e 's/^- `병렬`: `끔`/- `병렬`: `켬`/' "$d/CLAUDE.md"
+  sed -i.bak -e 's/`3600`/`10`/' -e 's/^- `병렬`: `끔`/- `병렬`: `켬`/' "$d/CLAUDE.md"
   sed -i.bak -e 's/^- \[ \] \*\*R5 빠진 경로 재건:\*\*/& — 등급: 상 — 의존: 없음 —/' -e '/^- \[ \] R5b /s/$/ — 의존: 없음/' -e '/^- \[ \] R6 /s/$/ — 의존: 없음/' "$d/docs/plans/plan_a.md"
   printf '%s\n' '- [ ] R7 앞 행을 기다림 — 의존: R5' '- [ ] R8 의존 칸 없음' '- [ ] 보류-결정(물음) R9 보류 — 의존: 없음' >> "$d/docs/plans/plan_a.md"
   rm -f "$d/CLAUDE.md.bak" "$d/docs/plans/plan_a.md.bak"
@@ -1254,6 +1255,16 @@ t_dispatch() {
   expect "셸 실행자(agy) 미리보기가 실제로 뜬다" 0 "실행자: agy" dp --dry-run R5 --quota-json "$(quota agy)"
   expect "셸 실행자(agy) 프롬프트에는 작업 디렉터리 절이 없다" 1 "" sh -c 'dp() { "$@"; }; "$@" | grep -qF "## 작업 디렉터리"' _ env PATH="$sandbox/fakebin:$sandbox/toolbin:/usr/bin:/bin" HOME="$sandbox/home" "$here/dispatch.sh" --root "$d" --state-dir "$st" --dry-run R5 --quota-json "$(quota agy)"
   expect "중 등급은 중 모델" 0 "모델: Gemini 4 Carbon (Medium)" dp --dry-run R5b --grade 중 --quota-json "$(quota agy)"
+  expect "하 등급은 하 칸이 없으면 중 모델" 0 "모델: Gemini 4 Carbon (Medium)" dp --dry-run R5b --grade 하 --quota-json "$(quota agy)"
+  sed -i.bak -e '/^- \[ \] R5b /s/$/ — 등급: 하/' "$d/docs/plans/plan_a.md"; rm -f "$d/docs/plans/plan_a.md.bak"
+  expect "행 줄의 등급: 하를 읽는다" 0 "등급: 하" dp --dry-run R5b --quota-json "$(quota agy)"
+  awk -F'\t' -v OFS='\t' '$1 == "agy" { print $0, "Gemini 4 Flash (Low)"; next } { print }' "$sandbox/home/.config/alice/models.tsv" > "$sandbox/mt5" && cp "$sandbox/mt5" "$sandbox/home/.config/alice/models.tsv"
+  expect "모델 표 하 칸(5번째)이 있으면 그 모델" 0 "모델: Gemini 4 Flash (Low)" dp --dry-run R5b --quota-json "$(quota agy)"
+  expect "하 칸이 있어도 상 등급은 상 모델" 0 "모델: Gemini 4 Neon (Medium)" dp --dry-run R5 --quota-json "$(quota agy)"
+  awk -F'\t' -v OFS='\t' '$1 == "agy" { $5 = "-" } { print }' "$sandbox/mt5" > "$sandbox/home/.config/alice/models.tsv"
+  expect "상·중을 쓰는데 하만 -면 형식 오류" 2 "상·중(·하)은 모두 쓰거나 모두 -" dp --dry-run R5b --quota-json "$(quota agy)"
+  models_fixture > "$sandbox/home/.config/alice/models.tsv"
+  sed -i.bak -e '/^- \[ \] R5b /s/ — 등급: 하$//' "$d/docs/plans/plan_a.md"; rm -f "$d/docs/plans/plan_a.md.bak"
   expect "등급 없는 행은 거부" 2 "등급: 상|중" dp --dry-run R5b --quota-json "$(quota agy)"
   expect "행 등급과 다른 --grade는 거부" 2 "등급은 상" dp --dry-run R5 --grade 중 --quota-json "$(quota agy)"
   # 행 worktree가 갈라진 뒤 대상(본 worktree)에 적은 등급을 읽는다
@@ -1367,18 +1378,19 @@ t_dispatch() {
   dpreset
   FAKE_OUT=noisy expect "거부 문구가 출력에 있어도 결과가 있으면 exit 0(문구만으로 실패로 보지 않는다)" 0 "가짜 codex 마지막 메시지" dp R5 --quota-json "$(quota codex)"
   dpreset
-  FAKE_SLEEP=8 expect "시간 한도(설정 4초)를 넘기면 exit 1과 사유" 1 "시간 한도 4초를 넘겨 멈췄다" dp R5 --skip codex --skip grok --quota-json "$(quota agy)"
+  FAKE_SLEEP=14 expect "시간 한도(설정 10초)를 넘기면 exit 1과 사유" 1 "시간 한도 10초를 넘겨 멈췄다" dp R5 --skip codex --skip grok --quota-json "$(quota agy)"
   expect "한도 뒤 pid는 지운다" 1 "" "$here/rowstate.sh" --state-dir "$st" get R5 pid
   # 점유와 중복
   dpreset
-  # 가짜 실행자는 시간 한도(4초) 안에서만 돈다: 점유가 필요한 시험을 pid가 잡힌 직후에 몰아 둔다
-  ( FAKE_SLEEP=3.5 dp R5 --skip codex --quota-json "$(quota grok)" >/dev/null 2>&1 ) & bg=$!
+  # 가짜 실행자는 시간 한도(10초) 안에서만 돈다: 점유가 필요한 시험을 pid가 잡힌 직후에 몰아 둔다
+  # (실행자는 8초 돈다: 부하가 걸려 dispatch 한 번이 몇 초 걸려도 점유 시험이 끝나기 전에 실행자가 끝나지 않게)
+  ( FAKE_SLEEP=8 dp R5 --skip codex --quota-json "$(quota grok)" >/dev/null 2>&1 ) & bg=$!
   for l in 1 2 3 4 5 6 7 8 9 10; do "$here/rowstate.sh" --state-dir "$st" get R5 pid >/dev/null 2>&1 && break; sleep 0.2; done
   expect "통과한 실행자가 모두 점유면 exit 31" 31 "점유" dp R6 --grade 중 --quota-json "$(quota grok)"
   expect "같은 행을 두 번 띄우지 않는다" 2 "이미 실행 중" dp R5 --fix "$fx" --quota-json "$(quota grok)"
   wait "$bg"
   dpreset
-  ( FAKE_SLEEP=3.5 dp R5 --skip codex --quota-json "$(quota grok)" >/dev/null 2>&1 ) & bg=$!
+  ( FAKE_SLEEP=8 dp R5 --skip codex --quota-json "$(quota grok)" >/dev/null 2>&1 ) & bg=$!
   for l in 1 2 3 4 5 6 7 8 9 10; do "$here/rowstate.sh" --state-dir "$st" get R5 pid >/dev/null 2>&1 && break; sleep 0.2; done
   expect "다른 행은 점유된 실행자를 건너뛴다" 0 "grok: 행 R5 이 점유" dp --dry-run R6 --grade 중 --quota-json "$(quota grok claude)"
   wait "$bg"
@@ -1436,7 +1448,7 @@ t_dispatch() {
   expect "Claude 새 위임 프롬프트에 그 경로에서만 일한다" 0 "이 경로에서만 일한다" cat "$(ls -d "$sandbox/runs/R6"/*-claude | tail -1)/prompt.md"
   expect "Claude 차례는 pid를 남기지 않는다" 1 "" "$here/rowstate.sh" --state-dir "$st" get R6 pid
   [ ! -f "$sandbox/runs/R6/sent.md" ] && echo "ok   보내기 전에는 발송 기록(sent.md)을 쓰지 않는다" || { echo "FAIL Claude 차례에 sent.md를 미리 씀"; fails=$((fails+1)); }
-  "$here/rowstate.sh" --state-dir "$st" set R6 started_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"   # 모래상자 시간 한도는 4초
+  "$here/rowstate.sh" --state-dir "$st" set R6 started_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"   # 모래상자 시간 한도는 10초
   expect "진행 중인 Claude 행이 있으면 Claude는 점유" 0 "claude: 행 R6 이 점유" dp --dry-run R5 --quota-json "$(quota claude)"
   expect "--sent는 행의 실행 디렉터리만 받는다" 2 "실행 디렉터리" dp R6 --sent "$sandbox" --session agent-1
   expect "메인이 보낸 뒤 --sent로 발송·세션을 적는다" 0 "발송 기록" dp R6 --sent "$(ls -d "$sandbox/runs/R6"/*-claude | tail -1)" --session agent-1
@@ -1455,6 +1467,14 @@ t_dispatch() {
 행 worktree: $(cd "$d" && pwd -P)" cat "$(ls -d "$sandbox/runs/R6"/*-claude | tail -1)/prompt.md"
   # 행 브랜치가 아니면 거부
   expect "행 브랜치가 아니면 거부" 2 "행 브랜치 srd-R5b" dp R5b --grade 중 --quota-json "$(quota agy)"
+}
+
+# 실행자 표·모델 표·ask.sh·잔량·--start: t_dispatch와 같은 모래상자를 새로 만들어 따로 돈다(병렬로 돌 수 있게 나눴다)
+t_dispatch-start() {
+  local d="$sandbox/dp" st="$sandbox/dpst" out="$sandbox/dry.txt" fx="$sandbox/fix.md" base l bg
+  dp_box || { echo "FAIL 모래상자 저장소를 못 만듦"; fails=$((fails+1)); return; }
+  base=$(git -C "$d" rev-parse HEAD)
+  printf '리뷰 지적: 시험 이름을 고친다.\n' > "$fx"
   # executors.tsv의 빈 칸(탭 두 개)은 뒤 칸을 밀지 않고 거부된다
   rm -rf "$sandbox/skillcopy"; mkdir -p "$sandbox/skillcopy"; cp -R "$here" "$here/../executor-githooks" "$here/../executors.tsv" "$sandbox/skillcopy/" && rm -rf "$sandbox/work" && cp -R "$here/../../work" "$sandbox/work"
   awk -F'\t' -v OFS='\t' '$1 == "grok" { $3 = "" } { print }' "$here/../executors.tsv" > "$sandbox/skillcopy/executors.tsv"
@@ -1561,6 +1581,7 @@ t_dispatch() {
   rm -f "$d/NOPRE"; nothing_left "사전 점검 실패"
   expect "--start: 잔량 없음(30)은 만들기 전에" 30 "잔량 게이트" dp R10 --grade 중 --start "$sandbox/dp-R10" --quota-json "$(quota)"
   nothing_left "exit 30"
+  "$here/rowstate.sh" --state-dir "$st" set R6 status=진행   # 진행 중인 다른 행(병렬 끔이 막는 까닭)
   sed -i.bak -e 's/^- `병렬`: `켬`/- `병렬`: `끔`/' "$d/CLAUDE.md" && rm -f "$d/CLAUDE.md.bak"
   git -C "$d" -c user.name=t -c user.email=t@t commit -qam "병렬 끔"
   expect "--start: 병렬 끔(31)은 만들기 전에" 31 "병렬 끔" dp R10 --grade 중 --start "$sandbox/dp-R10" --quota-json "$(quota agy)"
@@ -3040,6 +3061,91 @@ t_report() {
 }
 
 # row-check: 행 worktree에서 설정 검사를 잠금 안에서 돌리고, 연속 실패를 세어 2회면 차단기(exit 12)
+# doc-check: 문서만 바뀐 변경의 검사 고르기(change-kind.sh 분류, plan-lint.sh, gate_pick 사다리를 row-check·review-check·merge-row가 쓴다)
+t_doc-check() {
+  local d="$sandbox/dc" sd="$sandbox/dcst/rows" ck="$here/change-kind.sh" pl="$here/plan-lint.sh" rck="$here/row-check.sh" runs before vf
+  export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+  rv_box "$d" "$sandbox/dcst" || { echo "FAIL 모래상자"; fails=$((fails+1)); return; }
+  runs="$d/.git/check-runs"
+  # 분류
+  kinds() { printf '%s\n' "$@" | "$ck" --root "$d"; }
+  expect "문서" 0 "$(printf '문서\tdocs/a.md')" kinds docs/a.md
+  expect "계획 파일 glob은 계획" 0 "$(printf '계획\tdocs/plans/plan_rv.md')" kinds docs/plans/plan_rv.md
+  expect "CLAUDE.md는 코드" 0 "$(printf '코드\tCLAUDE.md')" kinds CLAUDE.md
+  expect "시험 디렉터리의 .md는 시험" 0 "$(printf '시험\ttests/x.md')" kinds tests/x.md
+  expect "그 밖은 코드" 0 "$(printf '코드\tmain.go')" kinds main.go
+  expect "코드 경로 없으면 SKILL.md는 문서" 0 "$(printf '문서\tskills/x/SKILL.md')" kinds skills/x/SKILL.md
+  printf -- '- \140코드 경로\140: \140skills/**/SKILL.md\140\n' >> "$d/CLAUDE.md"
+  expect "코드 경로 glob(**)은 코드" 0 "$(printf '코드\tskills/x/SKILL.md')" kinds skills/x/SKILL.md
+  git -C "$d" checkout -q -- CLAUDE.md
+  # 계획 lint: 기존 파서가 읽지 못하는 줄만 거부한다
+  expect "계획 lint 통과" 0 "계획 파일 1개 통과" "$pl" --root "$d"
+  mkdir -p "$sandbox/dc-bad/docs/plans"
+  printf '## 행\n- [ ] RW1 겹침 — 인수: x — 의존: 없음\n- [ ] Z1 칸 없음\n- [ ] 보류 Z2 x — 인수: x — 의존: 없음\n- [ ] Z3 x — 인수: x — 의존: a b\n\140\140\140\n- [ ] 펜스 안\n\140\140\140\n## 다른 절\n- [ ] 절 밖\n' > "$sandbox/dc-bad/docs/plans/plan_bad.md"
+  cp "$d/docs/plans/plan_rv.md" "$sandbox/dc-bad/docs/plans/"
+  expect "ID 중복" 1 "행 ID RW1 가 겹친다" "$pl" --root "$d" --dir "$sandbox/dc-bad"
+  expect "인수 칸 없음" 1 "행 Z1 에 \"— 인수:" "$pl" --root "$d" --dir "$sandbox/dc-bad"
+  expect "의존 칸 없음" 1 "행 Z1 에 \"— 의존:" "$pl" --root "$d" --dir "$sandbox/dc-bad"
+  expect "보류 접두 형식" 1 "보류 접두 형식" "$pl" --root "$d" --dir "$sandbox/dc-bad"
+  expect "의존 ID 형식" 1 "의존 ID 형식: \"a b\"" "$pl" --root "$d" --dir "$sandbox/dc-bad"
+  printf -- '## 행\n- [ ] Z4 x — 인수: x — 의존: 없음 — 등급: 최상\n' > "$sandbox/dc-bad/docs/plans/plan_grade.md"
+  expect "등급 값은 상·중·하" 1 "등급은 상·중·하: \"최상\"" "$pl" --root "$d" --dir "$sandbox/dc-bad"
+  if "$pl" --root "$d" --dir "$sandbox/dc-bad" 2>&1 | grep -qE '펜스|절 밖'; then echo "FAIL 펜스·절 밖 줄을 읽었다"; fails=$((fails+1)); else echo "ok   펜스 안·행 절 밖은 읽지 않는다"; fi
+  expect "계획 파일이 없으면 통과(계획이 저장소 밖)" 0 "없다" "$pl" --root "$d" --dir "$sandbox/dc-bad/docs"
+  # 사다리. 커밋 hook·도장 확인은 도장을 요구하므로 끈다(도장 확인이 있으면 사다리를 쓰지 않는 것은 아래에서 본다)
+  git -C "$d" config --unset core.hooksPath
+  sed -i.bak 's/인수: test -f RW1.txt/인수: true/' "$d/docs/plans/plan_rv.md" && rm -f "$d/docs/plans/plan_rv.md.bak"
+  dc_cfg() { sed -e '/^- .도장 확인./d' -e '/^- .문서 검사./d' -e '/^- .코드 경로./d' "$d/CLAUDE.md" > "$d/CLAUDE.md.new" && mv "$d/CLAUDE.md.new" "$d/CLAUDE.md"
+    local l; for l in "$@"; do printf -- '- \140%s\140: \140%s\140\n' "${l%%=*}" "${l#*=}" >> "$d/CLAUDE.md"; done
+    git -C "$d" add -A && git -C "$d" commit -q -m "설정"; }
+  dc_cfg
+  mr_row "$d" "$sd" RW1 --doc || { echo "FAIL RW1 준비"; fails=$((fails+1)); return; }
+  mr_row "$d" "$sd" RW2 --only=docs/plans/plan_rv.md || { echo "FAIL RW2 준비"; fails=$((fails+1)); return; }
+  before=$(runs_of "$runs")
+  expect "문서 검사 키 없음 → 지금처럼 검사" 0 "검사 통과(./check.sh)" "$rck" --root "$d" --state-dir "$sd" RW1
+  [ "$(runs_of "$runs")" -gt "$before" ] && echo "ok   키 없으면 검사가 돈다" || { echo "FAIL 키 없는데 검사가 돌지 않았다"; fails=$((fails+1)); }
+  dc_cfg '문서 검사=echo 문서검사됨'
+  before=$(runs_of "$runs")
+  expect "문서만 → 문서 검사" 0 "검사 대신 문서 검사(echo 문서검사됨)" "$rck" --root "$d" --state-dir "$sd" RW1
+  expect "문서 검사 출력" 0 "문서검사됨" sh -c 'cat "$(ls -td "$1"/*-check-* | head -1)/output"' _ "$sandbox/dcst/runs/RW1"
+  expect "계획 변경 → plan-lint 먼저" 0 "plan-lint.sh" "$rck" --root "$d" --state-dir "$sd" RW2
+  [ "$(runs_of "$runs")" = "$before" ] && echo "ok   문서 경로는 검사를 돌리지 않는다" || { echo "FAIL 문서 경로에서 검사가 돌았다"; fails=$((fails+1)); }
+  printf -- '- [ ] Q9 깨진 행\n' >> "$d-RW2/docs/plans/plan_rv.md"
+  expect "깨진 계획 행은 실패" 1 "검사 실패" "$rck" --root "$d" --state-dir "$sd" RW2
+  git -C "$d-RW2" checkout -q -- docs/plans/plan_rv.md; "$here/rowstate.sh" --state-dir "$sd" set RW2 check_fails=0
+  echo code > "$d-RW1/x.go"
+  expect "코드가 섞이면 검사" 0 "검사 통과(./check.sh)" "$rck" --root "$d" --state-dir "$sd" RW1
+  rm -f "$d-RW1/x.go"
+  expect "--full은 고르지 않는다" 0 "검사 통과(./check.sh full)" "$rck" --root "$d" --state-dir "$sd" --full RW1
+  dc_cfg '문서 검사=echo 문서검사됨' '코드 경로=*.md'
+  expect "코드 경로가 문서를 코드로" 0 "검사 통과(./check.sh)" "$rck" --root "$d" --state-dir "$sd" RW1
+  dc_cfg '문서 검사=echo 문서검사됨' '도장 확인=./stamp-ok.sh <커밋> <대상>'
+  expect "도장 확인이 있으면 사다리를 쓰지 않는다" 0 "검사 통과(./check.sh)" "$rck" --root "$d" --state-dir "$sd" RW1
+  dc_cfg '문서 검사=생략'
+  before=$(runs_of "$runs")
+  expect "생략 → 검사 없이 통과" 0 "검사를 건너뛴다" "$rck" --root "$d" --state-dir "$sd" RW1
+  expect "생략도 check_fails=0" 0 "0" "$here/rowstate.sh" --state-dir "$sd" get RW1 check_fails
+  expect "생략이어도 계획이 바뀌면 plan-lint" 0 "plan-lint.sh" "$rck" --root "$d" --state-dir "$sd" RW2
+  [ "$(runs_of "$runs")" = "$before" ] && echo "ok   생략은 검사를 돌리지 않는다" || { echo "FAIL 생략인데 검사가 돌았다"; fails=$((fails+1)); }
+  # 검수 게이트: 초안 gates.check.kind
+  "$here/review-check.sh" --root "$d" --state-dir "$sd" RW1 >/dev/null 2>&1
+  vf=$(ls -t "$sandbox/dcst/verdicts/RW1/"*.json | head -1)
+  expect "검수: 생략은 kind 생략·exit 0·게이트 통과" 0 "생략 0 true" jq -r '"\(.gates.check.kind) \(.gates.check.exit) \(.gates_ok)"' "$vf"
+  "$here/review-check.sh" --root "$d" --state-dir "$sd" RW2 >/dev/null 2>&1
+  vf=$(ls -t "$sandbox/dcst/verdicts/RW2/"*.json | head -1)
+  expect "검수: 계획 변경은 kind 문서(plan-lint)" 0 "문서 0" jq -r '"\(.gates.check.kind) \(.gates.check.exit)"' "$vf"
+  dc_cfg
+  "$here/review-check.sh" --root "$d" --state-dir "$sd" RW1 >/dev/null 2>&1
+  vf=$(ls -t "$sandbox/dcst/verdicts/RW1/"*.json | head -1)
+  expect "검수: 키 없으면 kind 검사" 0 "검사 0" jq -r '"\(.gates.check.kind) \(.gates.check.exit)"' "$vf"
+  # 병합 ② 반영: 대상이 움직여도 문서만 바꾼 행은 문서 검사로 반영한다(리뷰 강도 문서=0이라 판정 없이 병합)
+  dc_cfg '문서 검사=echo 반영문서검사'
+  mr_main "$d" moved.txt moved || { fails=$((fails+1)); return; }
+  before=$(runs_of "$runs")
+  expect "반영: 문서 검사" 0 "② 반영한 트리를 검사한다: echo 반영문서검사" "$here/merge-row.sh" --root "$d" --state-dir "$sd" RW1
+  [ "$(runs_of "$runs")" = "$before" ] && echo "ok   반영도 검사를 돌리지 않는다" || { echo "FAIL 반영에서 검사가 돌았다"; fails=$((fails+1)); }
+}
+
 t_row-check() {
   local d="$sandbox/rc" st="$sandbox/rcst" sd="$sandbox/rcst/rows" rck="$here/row-check.sh" rsh="$here/rowstate.sh --state-dir $sandbox/rcst/rows" pid out
   export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
@@ -3314,6 +3420,9 @@ t_plan-row() {
   expect "dropdep: 일부만 일치하는 ID는 남긴다" 0 "의존: ab, ba — 영역: e" "$pr" dropdep b < "$f"
   printf '## 행\n```\n- [ ] D 목표 — 의존: b — 영역: d\n```\n## 기타\n- [ ] E 목표 — 의존: b — 영역: e' > "$f"
   expect "dropdep: 펜스 안과 절 밖은 그대로" 0 "" sh -c '"$1" dropdep b < "$2" | cmp -s - "$2"' _ "$pr" "$f"
+  printf '%s\n' '## 행' '- [ ] 1.8 메인 — 인수: x — 의존: 1.8-3, 1.10-2 — 영역: d' '- [ ] 1.8-3 하위 — 인수: x — 의존: 없음 — 영역: d' > "$f"
+  expect "dropdep: 점이 든 ID(1.8-3)도 뺀다" 0 "의존: 1.10-2 — 영역: d" "$pr" dropdep 1.8-3 < "$f"
+  expect "record: 점이 든 행 블록과 의존을 함께" 0 "" sh -c '! "$1" record 1.8-3 < "$2" | grep -qF "1.8-3"' _ "$pr" "$f"
 }
 
 # pr_box <본> <원격>: PR 모드 설정의 시험 저장소와 bare 원격(origin)
@@ -3604,14 +3713,56 @@ t_gh-review-pr() {
   expect "workflow 틀: ESCALATE는 notice로 알린다" 0 "::notice" env ALICE_PLUGIN_DIR="$wf/plugin" RUNNER_TEMP="$wf" FAKE_RC=10 bash -eo pipefail "$wf/step.sh"
 }
 
+# 여러 묶음은 묶음마다 따로 띄워(각자 모래상자) 동시에 돌린다(-j N 또는 SELFTEST_JOBS, 기본 6, 1이면 차례로).
+# 오래 걸리는 묶음부터 띄우고, 출력은 묶음 이름 순서대로 모아 낸다. 묶음은 서로의 상태에 기대지 않는다.
+par_run() {
+  local max="$1" n s rc c pid busy order=() out="$sandbox/par" bad=0; shift
+  mkdir -p "$out"
+  for s in dispatch merge merge-record dispatch-start abort claude-hook merge-shrink gh-review ap-run pr-row row-check environment; do
+    for n in "$@"; do [ "$n" != "$s" ] || order+=("$n"); done
+  done
+  for n in "$@"; do case " ${order[*]:-} " in *" $n "*) ;; *) order+=("$n") ;; esac; done
+  for n in "${order[@]}"; do
+    while :; do
+      busy=0
+      for pid in "$out"/*.pid; do [ -e "$pid" ] && [ ! -e "${pid%.pid}.rc" ] && busy=$((busy + 1)); done
+      [ "$busy" -lt "$max" ] && break
+      sleep 0.2
+    done
+    ( SELFTEST_JOBS=1 "$here/selftest.sh" "$n" > "$out/$n.log" 2>&1; echo $? > "$out/$n.rc" ) &
+    echo $! > "$out/$n.pid"
+  done
+  for n in "$@"; do
+    while [ ! -e "$out/$n.rc" ]; do sleep 0.2; done
+    rc=$(cat "$out/$n.rc")
+    grep -v '^selftest \(통과\|실패 [0-9]*건\)$' "$out/$n.log"
+    if [ "$rc" -ne 0 ]; then
+      c=$(sed -n 's/^selftest 실패 \([0-9]*\)건$/\1/p' "$out/$n.log")
+      [ -n "$c" ] || { echo "FAIL 묶음 $n: exit $rc"; c=1; }
+      bad=$((bad + c))
+    fi
+  done
+  wait
+  fails=$bad
+}
+
+jobs_n=${SELFTEST_JOBS:-6}
+if [ "${1:-}" = -j ]; then jobs_n="${2:-}"; shift 2 || { echo "-j 뒤에 수가 없다" >&2; exit 2; }; fi
+case "$jobs_n" in ''|*[!0-9]*|0) echo "작업 수는 1 이상의 정수: $jobs_n" >&2; exit 2 ;; esac
 sandbox=$(mktemp -d "${TMPDIR:-/tmp}/ap-selftest.XXXXXX") || exit 1
 export XDG_CACHE_HOME="$sandbox/xdg-cache"
 want=("$@"); [ $# -gt 0 ] || want=("${NAMES[@]}")
 for n in "${want[@]}"; do
   if ! declare -F "t_$n" >/dev/null; then echo "시험 이름 $n 없음(있는 것: ${NAMES[*]})" >&2; exit 2; fi
-  echo "== $n"
-  "t_$n"
 done
+if [ "${#want[@]}" -gt 1 ] && [ "$jobs_n" -gt 1 ]; then
+  par_run "$jobs_n" "${want[@]}"
+else
+  for n in "${want[@]}"; do
+    echo "== $n"
+    "t_$n"
+  done
+fi
 [ "$fails" -eq 0 ] && { echo "selftest 통과"; exit 0; }
 echo "selftest 실패 ${fails}건"; exit 1
 }

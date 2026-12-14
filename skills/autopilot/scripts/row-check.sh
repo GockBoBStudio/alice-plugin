@@ -10,6 +10,8 @@
 #   통과하면 행 상태 check_fails=0, 실패하면(시간 한도 142 포함) 하나 올린다. 검사를 띄우지 못했으면(ap-run이 명령을 돌리기 전에
 #   멈춤: 출력 디렉터리에 exit 파일이 없다) 세지 않고 exit 2. 실행 기록은 <상태 디렉터리 옆>/runs/<행>/<시각>-check-<pid>/.
 #   변경을 확인한 뒤 잠금 안에서 환경 준비 → 환경 진단 → 검사 순으로 실행한다.
+#   문서만 바꾼 행(--full 없음, gate-lib.bash gate_pick: 설정 "문서 검사"가 있고 "도장 확인"이 없을 때)은 준비·진단·통합 필요 없이
+#   "문서 검사"(계획이 바뀌었으면 plan-lint.sh 먼저)만 돌리고, 돌릴 것이 없으면(생략) 검사 없이 통과한다.
 # exit 0  통과
 #      1  실패(연속 실패 1회): 수정 지시 뒤 다시
 #      3  ERROR 환경 준비·진단 실패(출력 끝 5줄). check_fails는 그대로
@@ -80,18 +82,34 @@ if [ "$allow_empty" -eq 0 ]; then
   fi
 fi
 
+. "$here/gate-lib.bash"
+# 문서만 바뀐 행: 설정 "문서 검사"가 있으면 검사 대신 그것(gate_pick, 계획이 바뀌었으면 plan-lint.sh). --full이면 고르지 않는다
+pick=검사
+if [ "$full" -eq 0 ]; then
+  pbase=$(rs get "$row" base 2>/dev/null || true)
+  if [ -n "$pbase" ]; then
+    pfiles=$({ git -C "$wt" -c core.quotepath=off diff --no-renames --name-only "$pbase"; git -C "$wt" -c core.quotepath=off ls-files --others --exclude-standard; } | sort -u)
+    gate_pick "$main_wt" "$pfiles" || exit 2
+  fi
+fi
+
 lock_take "$(dirname "$state_dir")/check.lock" 0 "row-check.sh(행 $row)" || die "검사·병합 잠금을 잡지 못했다"
 out="$(dirname "$state_dir")/runs/$row/$(date -u +%Y%m%dT%H%M%SZ)-check-$$"
-. "$here/gate-lib.bash"
+if [ "$pick" = 생략 ]; then
+  rs set "$row" check_fails=0 || exit 2
+  echo "row-check: 행 $row 은 문서만 바꿨다(문서 검사: 생략): 검사를 건너뛴다"
+  exit 0
+fi
+[ "$pick" = 검사 ] || { cmd="$pick_cmd"; echo "row-check: 행 $row 은 문서만 바꿨다: 검사 대신 문서 검사($cmd)"; }
 error=""
-gate_environment "$main_wt" "$wt" "$out" || exit 2
+[ "$pick" != 검사 ] || gate_environment "$main_wt" "$wt" "$out" || exit 2
 if [ -n "$error" ]; then
   reason=${error%%$'\n'*}
   case "$error" in "ERROR 환경 준비"*) stage=setup; log="$out-prep/output" ;; *) stage=doctor; log="$out-doctor/output" ;; esac
   printf 'row-check: %s\n' "$error" >&2; exit 3
 fi
 # 통합 필요: --full 없이 불렸으면 검사 전에 묻는다(커밋 hook이 같은 판정으로 unit 도장을 거부하기 전에 전체 검사를 고른다)
-if [ "$full" -eq 0 ]; then
+if [ "$full" -eq 0 ] && [ "$pick" = 검사 ]; then
   need_cmd=$("$here/ap-config.sh" --root "$main_wt" "통합 필요" 2>/dev/null) || need_cmd=""
   if [ -n "$need_cmd" ]; then
     base=$(rs get "$row" base 2>/dev/null || true)
