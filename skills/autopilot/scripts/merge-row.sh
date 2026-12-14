@@ -16,9 +16,8 @@
 #      높은 요구가 0보다 크면 행 상태 verdict가 이 행의 확정 PASS 판정(verdict.sh, 형식은 skills/review/verdict.md)이어야 한다. 0이면
 #      판정 없이 병합한다(문서만 바꾼 행). 바뀐 파일이 없으면 가장 높은 요구. 바뀐 파일은 이름 바꾸기를 따로 보지 않는다
 #      (--no-renames: 옮긴 파일은 옛 이름과 새 이름 둘 다). 판정의 tree(검수한 끝의 트리)가 끝(대상 반영 커밋이면 그 첫 부모 쪽 행 끝)의
-#      트리와 같아야 한다: 판정 뒤 바뀐 끝, 재위임 전 시도의 판정(begin이 지운다)은 세지 않는다. 코드 = 프로젝트 지침(CLAUDE.md·AGENTS.md·GEMINI.md)·
-#      .claude/ 아래·설정 "T1 경로" 아래, 그 밖에 시험 = test·tests·testdata·__tests__ 디렉터리 아래이거나 이름이
-#      *_test.*·*.test.*·*_spec.*·*.spec.*, 문서 = *.md·*.rst, 나머지(.txt 기준선 포함)는 코드.
+#      트리와 같아야 한다: 판정 뒤 바뀐 끝, 재위임 전 시도의 판정(begin이 지운다)은 세지 않는다. 종류는 change-kind.sh(분류 정본)가
+#      정하고 계획은 문서 강도로 센다.
 #      red: 행의 인수가 명령(사람:·비용:이 아님, 대상 계획 파일의 열린 행 줄을 ap-status.sh --accept-kind로 읽음)이면 행 상태 red가 있어야 한다.
 #      인수 칸이 없는 행은 거부한다(인수 종류를 모른다).
 #      "보류-*" 등 다른 상태는 거부하고 브랜치를 건드리지 않는다. "완료"인데 브랜치가 남았으면 ⑤·⑦만 한다.
@@ -34,7 +33,8 @@
 #      대상이 그대로: 검수가 그 트리에서 검사·인수를 통과했다) 검사를 다시 돌리지 않는다. 다르면(판정 뒤 대상이 움직였다) 검사 뒤
 #      행 인수가 명령이면(대상 계획 파일) 그 명령도 반영한 트리에서 다시 돌린다. 병합 트리가 이미 "도장 확인"을 통과하면
 #      (대상 쪽 변경이 도장이 보지 않는 경로뿐이면) 검사를 다시 돌리지 않는다. "검사" 뒤에도 도장 확인이 더 높은 검사를
-#      요구하면(통합 시험 경로를 건드린 행) 설정 "전체 검사"를 돌린다. 충돌·검사 실패·신호(INT·TERM·HUP)면 병합을 되돌리고
+#      요구하면(통합 시험 경로를 건드린 행) 설정 "전체 검사"를 돌린다. 행이 문서만 바꿨으면(대상...끝, gate-lib.bash gate_pick)
+#      준비·진단·검사 대신 "문서 검사"(계획이 바뀌었으면 plan-lint.sh 먼저)를 돌리거나 생략한다. 충돌·검사 실패·신호(INT·TERM·HUP)면 병합을 되돌리고
 #      검사가 만든 untracked도 지운다(② 전에 행 worktree가 깨끗했으므로 그 파일은 검사가 만든 것이다).
 #      반영 커밋은 commit-tree로 만들어 head 기록을 먼저 쓰고 브랜치를 그 사이 움직이지 않았을 때만(update-ref 비교) 올린다.
 #      행 worktree의 hook은 행 브랜치의 코드이므로 판정은 ③이 대상 쪽 판정기로 한다.
@@ -198,28 +198,18 @@ gates() {
   # ① 검수 요구: 바뀐 파일 종류의 가장 높은 요구(리뷰 강도). 0보다 크면 확정 PASS 판정이 있어야 한다
   levels=$(opt "리뷰 강도") || exit 2
   [ -n "$levels" ] || levels="코드=2 시험=1 문서=0"
-  t1_paths=$(opt "T1 경로") || exit 2
-  read -r -a t1_globs <<< "$t1_paths"
   level_of() { local t; for t in $levels; do [ "${t%%=*}" != "$1" ] || { echo "${t#*=}"; return; }; done; echo 0; }
-  kind_of() {
-    local f="$1" b="${1##*/}" g
-    case "$b" in CLAUDE.md|AGENTS.md|GEMINI.md) echo 코드; return ;; esac
-    case "$f" in .claude/*|*/.claude/*) echo 코드; return ;; esac
-    for g in ${t1_globs[@]+"${t1_globs[@]}"}; do
-      case "$f" in $g|$g/*|$g*) echo 코드; return ;; esac
-    done
-    case "$f" in test/*|*/test/*|tests/*|*/tests/*|testdata/*|*/testdata/*|__tests__/*|*/__tests__/*) echo 시험; return ;; esac
-    case "$b" in *_test.*|*.test.*|*_spec.*|*.spec.*) echo 시험; return ;; esac
-    case "$b" in *.md|*.rst) echo 문서; return ;; esac
-    echo 코드
-  }
+  # 종류는 change-kind.sh(분류 정본, 대상 쪽 설정)가 정한다. 계획은 문서 강도다
+  local kinds
+  kinds=$(mg diff --no-renames --name-only "$target_sha...$1" | "$here/change-kind.sh" --root "$main_wt") || die "change-kind.sh가 바뀐 파일을 나누지 못했다"
   need=0; need_why=""; nfiles=0
-  while IFS= read -r f; do
+  while IFS=$'\t' read -r k f; do
     [ -n "$f" ] || continue
     nfiles=$((nfiles + 1))
-    k=$(kind_of "$f"); n=$(level_of "$k")
+    [ "$k" != 계획 ] || k=문서
+    n=$(level_of "$k")
     if [ "$n" -gt "$need" ]; then need="$n"; need_why="$k $f"; fi
-  done < <(mg diff --no-renames --name-only "$target_sha...$1")
+  done <<< "$kinds"
   if [ "$nfiles" -eq 0 ]; then
     for t in $levels; do [ "${t#*=}" -le "$need" ] || need="${t#*=}"; done
     need_why="없음(저장소 변경 없는 행은 가장 높은 요구)"
@@ -391,16 +381,25 @@ if [ "$status" = "병합 대기" ] && ! mg merge-base --is-ancestor "$tip" "$tar
     if [ -n "$verdict_f" ] && [ "$(git -C "$wt_c" write-tree)" = "$(jq -r '.preview_tree // ""' "$verdict_f")" ] &&
        [ "$(jq -r '.gates.check.exit' "$verdict_f")" = 0 ]; then v_same=1; fi
     # 같은 트리면 검사·인수 모두 생략한다. 그 밖에는 도장이 있어도 인수를 다시 돌릴 수 있다.
+    # 문서만 바꾼 행(대상...끝, gate_pick)은 준비·진단·검사 대신 문서 검사(또는 생략)
+    pick=검사; pick_cmd=""
     if [ "$v_same" -eq 0 ]; then
-      for phase in "환경 준비" "환경 진단"; do
-        env_cmd=$(cfg --optional "$phase") || { abort_reflect; exit 2; }
-        [ -z "$env_cmd" ] || reflect_check "$env_cmd" "$phase" "$phase"
-      done
+      gate_pick "$main_wt" "$(mg -c core.quotepath=off diff --no-renames --name-only "$target_sha...$tip")" || { abort_reflect; exit 2; }
+      if [ "$pick" = 검사 ]; then
+        for phase in "환경 준비" "환경 진단"; do
+          env_cmd=$(cfg --optional "$phase") || { abort_reflect; exit 2; }
+          [ -z "$env_cmd" ] || reflect_check "$env_cmd" "$phase" "$phase"
+        done
+      fi
     fi
     if [ "$v_same" -eq 1 ]; then
       say "② 반영한 트리가 검수 미리보기 트리와 같다(판정 뒤 대상 그대로): 검수가 그 트리에서 검사·인수를 통과했다. 다시 돌리지 않는다"
     elif [ -n "$stamp_cmd" ] && probe_ok >/dev/null 2>&1; then
       say "② 반영한 트리가 이미 도장 확인을 통과한다(대상 쪽 변경이 도장이 보지 않는 경로뿐): 검사를 다시 돌리지 않는다"
+    elif [ "$pick" = 생략 ]; then
+      say "② 행이 문서만 바꿨다(문서 검사: 생략): 검사를 다시 돌리지 않는다"
+    elif [ "$pick" = 문서 ]; then
+      reflect_check "$pick_cmd" doc-check
     else
       check=$(cfg "검사") || { abort_reflect; exit 2; }
       reflect_check "$check" check

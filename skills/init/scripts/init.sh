@@ -168,7 +168,7 @@ plan_doc = read(plan) if plan.exists() else f"# {plan.stem}\n\n## 행\n"
 lines, insert = scan_plan(plan, plan_doc)
 blocks = []
 for row, why in args.row:
-    match = re.fullmatch(r"- \[ \] ([^./\s-][^/\s]*) .+ — 인수: .+ — 의존: .+ — 영역: .+ — 등급: [상중]", row)
+    match = re.fullmatch(r"- \[ \] ([^./\s-][^/\s]*) .+ — 인수: .+ — 의존: .+ — 영역: .+ — 등급: [상중하]", row)
     if not match or any(ord(c) < 32 or ord(c) == 127 for c in row):
         parser.error(f"계획 행 형식: {row}")
     row_id = match[1]

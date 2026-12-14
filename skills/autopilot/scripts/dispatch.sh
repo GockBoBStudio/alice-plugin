@@ -18,7 +18,7 @@
 #                        실행자에게 인계한다. 인계는 기준 커밋 위에 남은 작업을 이어받아 고친다(깨끗한 트리를 요구하지 않는다)
 #   --resume <세션>      기록된 실행자의 이 세션을 잇는다
 #   --skip <실행자>      이 실행자를 빼고 새로 고른다(여러 번). 기록된 세션을 잇지 않는다(실행자 교체)
-#   --grade 상|중        행 줄에 "등급: 상|중"이 없을 때만 준다
+#   --grade 상|중|하     행 줄에 "등급: 상|중|하"가 없을 때만 준다(하는 모델 표의 하 칸, 없으면 중 칸 모델)
 #   --quota-json <파일>  잔량 JSON(시험용). 없으면 python3 -I scripts/agent-quota.py
 #   --dry-run            방식·실행자·모델·명령과 보낼 프롬프트 전문을 stdout에 내고 끝낸다(아무것도 띄우거나 쓰지 않음, exit 0)
 #   --sent <실행 디렉터리> [--session <id>]
@@ -87,7 +87,7 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$row" ] || die "사용: dispatch.sh [옵션] <행> [--resume <세션>] [--fix <지시 파일>]"
 case "$row" in */*|.*) die "행 ID가 올바르지 않다: '$row'" ;; esac
-case "$grade" in ""|상|중) ;; *) die "--grade는 상 또는 중" ;; esac
+case "$grade" in ""|상|중|하) ;; *) die "--grade는 상·중·하" ;; esac
 [ -z "$resume" ] || [ "$skips" = " " ] || die "--resume과 --skip은 함께 줄 수 없다(이어 가기와 실행자 교체)"
 [ -z "$sent_sess" ] || [ -n "$sent" ] || die "--session은 --sent와 함께 준다"
 [ -z "$fix" ] || [ -f "$fix" ] || die "수정 지시 파일 $fix 이 없다"
@@ -264,14 +264,14 @@ else
   "$here/brief.sh" --root "$main_wt" "$row" > "$tmp/brief.md" || exit 2
 fi
 
-# 2. 등급: 행 줄의 "등급: 상|중"
+# 2. 등급: 행 줄의 "등급: 상|중|하"
 row_line=$(awk '/^## 행 \(/ { getline; print; exit }' "$tmp/brief.md")
-row_grade=$(printf '%s\n' "$row_line" | sed -n -E 's/.*등급: *(상|중).*/\1/p' | head -1)
+row_grade=$(printf '%s\n' "$row_line" | sed -n -E 's/.*등급: *(상|중|하).*/\1/p' | head -1)
 if [ -n "$row_grade" ]; then
   [ -z "$grade" ] || [ "$grade" = "$row_grade" ] || die "행 $row 의 등급은 $row_grade 인데 --grade $grade 를 줬다: 행 줄을 고친다"
   grade="$row_grade"
 fi
-[ -n "$grade" ] || die "행 $row 줄(본 worktree $main_wt 의 계획 파일)에 '등급: 상|중'이 없다: 대상 브랜치의 행 줄에 적는다(상: 엔진·룰셋 구조·저장소·여러 영역에 걸치는 변경·설계 판단, 중: 범위가 분명한 콘텐츠·클라이언트·문서). 계획 형식 검사가 없는 프로젝트만 --grade 상|중"
+[ -n "$grade" ] || die "행 $row 줄(본 worktree $main_wt 의 계획 파일)에 '등급: 상|중|하'가 없다: 대상 브랜치의 행 줄에 적는다(상: 엔진·룰셋 구조·저장소·여러 영역에 걸치는 변경·설계 판단, 중: 범위가 분명한 콘텐츠·클라이언트·문서, 하: 설정 몇 줄처럼 작고 기계적인 변경). 계획 형식 검사가 없는 프로젝트만 --grade 상|중|하"
 
 # 3. 행 상태와 방식
 alive() { [ -n "$1" ] && kill -0 "$1" 2>/dev/null && ps -o command= -p "$1" 2>/dev/null | grep -qE '(ap-run|dispatch)\.sh'; }

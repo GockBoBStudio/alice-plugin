@@ -1,0 +1,70 @@
+#!/bin/bash
+# plan-lint.sh [--root <설정 루트>] [--dir <계획을 읽을 트리>]: 계획 파일 행 줄 형식 검사(플러그인 내장). 형식의 정의자가 플러그인이라
+#   프로젝트 "검사"와 별개로 돈다. 문서만 바뀐 변경의 검사 고르기(gate-lib.bash gate_pick)가 계획 파일이 바뀌었을 때 부른다.
+#   계획 파일 glob은 --root(대상 쪽)의 설정 "계획 파일", 파일은 --dir(기본 --root)에서 읽는다.
+#   행 줄을 읽는 규칙은 ap-status.sh와 같다: "## 행" 절 안(없으면 파일 전체), 코드 펜스 밖의 "- [ ] " 줄.
+#   거부하는 것은 스크립트들이 실제로 읽지 못하는 것뿐이다(등급·영역은 dispatch.sh --grade 같은 대체가 있어 보지 않는다):
+#     보류 접두 형식("보류-<종류>[(<사유>)] "), 행 ID(비거나 . / - 로 시작하거나 * 또는 끝 : . 이 붙음, init.sh와 같다),
+#     계획 파일 사이 ID 중복, "— 인수: " 칸 없음(merge-row.sh가 거부), "— 의존: " 칸 없음(ap-status.sh --can-start가 거부),
+#     의존 목록의 ID 형식(쉼표 나열 또는 없음), "— 등급: " 칸이 있으면 값이 상·중·하(칸이 없는 것은 dispatch.sh --grade로 대신할 수 있어 거부하지 않는다).
+# 출력: 틀린 줄마다 "<파일>:<줄>: <사유>" (stderr). glob에 맞는 파일이 없으면 볼 것이 없어 통과(계획이 저장소 밖에 있는 프로젝트).
+# exit 0 통과  1 형식 오류  2 설정 오류
+main() {
+set -u
+here=$(cd "$(dirname "$0")" && pwd)
+die() { echo "plan-lint: $*" >&2; exit 2; }
+root=""; dir=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --root) [ $# -ge 2 ] || die "--root에 디렉터리가 필요하다"; root="$2"; shift 2 ;;
+    --dir) [ $# -ge 2 ] || die "--dir에 디렉터리가 필요하다"; dir="$2"; shift 2 ;;
+    *) die "알 수 없는 인자 $1" ;;
+  esac
+done
+[ -n "$root" ] || root=$(git rev-parse --show-toplevel 2>/dev/null) || die "git 저장소 밖이다: --root <dir>"
+[ -n "$dir" ] || dir="$root"
+cd "$dir" 2>/dev/null || die "$dir 로 갈 수 없다"
+glob=$("$here/ap-config.sh" --root "$root" "계획 파일") || exit 2
+local_files=()
+shopt -s nullglob
+for f in $glob; do [ -f "$f" ] && local_files+=("$f"); done
+shopt -u nullglob
+[ "${#local_files[@]}" -gt 0 ] || { echo "plan-lint: 계획 파일($glob)이 $dir 에 없다: 통과 없음" >&2; exit 0; }
+awk '
+  function bad(msg) { printf "%s:%d: %s\n", FILENAME, FNR, msg > "/dev/stderr"; errs++ }
+  function idok(x) { return x != "" && x !~ /^[.\/-]/ && x !~ /[ \/*]/ && x !~ /[:.]$/ }
+  FNR == 1 { sect = 0; fence = 0; while ((getline l < FILENAME) > 0) if (l ~ /^## 행( |$)/) { sect = 1; break }; close(FILENAME); insect = !sect }
+  /^```/ { fence = !fence; next }
+  fence { next }
+  /^## / { if (sect) insect = ($0 ~ /^## 행( |$)/); next }
+  !insect { next }
+  /^- \[ \] / {
+    s = substr($0, 7)
+    if (s ~ /^보류/) {
+      if (match(s, /^보류-[^ (]+(\([^)]*\))? /)) s = substr(s, RLENGTH + 1)
+      else { bad("보류 접두 형식: \"보류-<종류>(<사유>) <ID> …\""); next }
+    }
+    split(s, w, " "); raw = w[1]
+    if (!idok(raw)) { bad("행 ID를 그대로 읽을 수 없다: \"" raw "\""); next }
+    if (raw in seen) bad("행 ID " raw " 가 겹친다(" seen[raw] ")")
+    else seen[raw] = FILENAME ":" FNR
+    n = split($0, parts, " — "); has_dep = 0; has_acc = 0
+    for (i = 2; i <= n; i++) {
+      p = parts[i]
+      if (sub(/^의존: */, "", p)) {
+        has_dep = 1
+        gsub(/ +$/, "", p)
+        if (p != "없음") {
+          m = split(p, d, ",")
+          for (k = 1; k <= m; k++) { gsub(/^ +| +$/, "", d[k]); if (!idok(d[k])) bad("의존 ID 형식: \"" d[k] "\"(쉼표로 나열하거나 없음)") }
+        }
+      } else if (p ~ /^인수: *[^ ]/) has_acc = 1
+      else if (sub(/^등급: */, "", p)) { gsub(/ +$/, "", p); if (p != "상" && p != "중" && p != "하") bad("등급은 상·중·하: \"" p "\"(dispatch.sh가 읽지 못한다)") }
+    }
+    if (!has_acc) bad("행 " raw " 에 \"— 인수: <명령|사람: …|비용: …>\" 칸이 없다")
+    if (!has_dep) bad("행 " raw " 에 \"— 의존: <ID, …|없음>\" 칸이 없다")
+  }
+  END { exit errs ? 1 : 0 }' "${local_files[@]}" || { echo "plan-lint: 계획 행 형식 오류" >&2; exit 1; }
+echo "plan-lint: 계획 파일 ${#local_files[@]}개 통과"
+}
+main "$@"; exit

@@ -2,8 +2,8 @@
 
 - [ ] 설치: 플러그인 저장소를 `~/.claude/skills/alice`에 clone한다(`alice@skills-dir`로 자동 로드). 설치·갱신 뒤에는 새 세션을 연다(hook·스킬은 세션 시작에 로드된다). 스킬은 `/alice:autopilot`.
 - [ ] 상태줄(선택): `~/.claude/settings.json`의 `statusLine`을 `{"type":"command","command":"$HOME/.claude/skills/alice/skills/autopilot/scripts/statusline-tee.sh"}`로 둔다. Claude 잔량은 이 스크립트가 남기는 상태줄 입력 캐시에서 읽는다. 캐시가 없으면 claude는 잔량을 보지 않고 쓴다(조회 없음).
-- [ ] 계획 파일: 행 형식은 `scripts/ap-config.sh --table`의 `계획 파일` 줄이고, 줄 끝에 `— 영역: <glob> — 등급: 상|중`을 더한다(`changeset.sh`가 영역, `dispatch.sh`가 등급을 읽는다). 등급이 없으면 `dispatch.sh`가 거부한다(계획 형식 검사가 없는 프로젝트만 `--grade 상|중`). 형식 검사는 프로젝트 `검사`에 넣는다.
-- [ ] 모델 표: `~/.config/alice/models.tsv`에 쓸 도구와 모델을 적는다(`/alice:init`이 이 기계의 CLI를 감지해 제안한다). 칸은 탭으로 나눈 `도구 상 중 자문`이고 쓰지 않을 역할은 `-`. 실행자는 주간 남은 사용량(%)이 가장 많은 도구부터 쓴다(같으면 줄 순서, 잔량 조회가 없는 도구는 맨 뒤). 예:
+- [ ] 계획 파일: 행 형식은 `scripts/ap-config.sh --table`의 `계획 파일` 줄이고, 줄 끝에 `— 영역: <glob> — 등급: 상|중|하`를 더한다(`changeset.sh`가 영역, `dispatch.sh`가 등급을 읽는다). 등급이 없으면 `dispatch.sh`가 거부한다(계획 형식 검사가 없는 프로젝트만 `--grade 상|중|하`). 스크립트가 읽는 형식(ID·보류 접두·인수·의존 칸)은 플러그인 `scripts/plan-lint.sh`가 검사한다. 프로젝트 고유 규칙(등급·영역 필수 등)은 프로젝트 `검사`와 `문서 검사`에 넣는다.
+- [ ] 모델 표: `~/.config/alice/models.tsv`에 쓸 도구와 모델을 적는다(`/alice:init`이 이 기계의 CLI를 감지해 제안한다). 칸은 탭으로 나눈 `도구 상 중 자문`(끝에 `하` 칸을 더할 수 있다. 없으면 등급 `하` 행은 `중` 모델)이고 쓰지 않을 역할은 `-`. 실행자는 주간 남은 사용량(%)이 가장 많은 도구부터 쓴다(같으면 줄 순서, 잔량 조회가 없는 도구는 맨 뒤). 예:
 
   ```
   도구	상	중	자문
@@ -15,6 +15,8 @@
 - [ ] 허용 목록: 스킬이 무인으로 돌리는 명령(`~/.claude/skills/alice/skills/autopilot/scripts/*`, 검사, git, 모델 표에 켠 도구의 CLI).
 - [ ] CLAUDE.md `## autopilot` 절: 키 목록은 `scripts/ap-config.sh --table`, 확인은 `--check`.
 - [ ] 필요하면 ``- `환경 준비`: `make setup` ``과 ``- `환경 진단`: `make doctor` ``를 각각 설정한다. 옛 `미리보기 준비`는 `환경 준비`가 없을 때만 쓴다. 새 worktree와 대상 갱신 뒤에 반복 실행해도 안전하게 의존성을 맞춘다. 도구 버전 고정과 프로젝트별 workflow 설치 단계는 init이 제안한다.
+- [ ] 문서만 바뀐 변경(선택): `문서 검사`를 두면 행·검수·반영의 바뀐 파일이 전부 문서·계획일 때(분류는 `scripts/change-kind.sh`, .md가 코드인 경로는 `코드 경로` glob) `검사`와 준비·진단 대신 그 명령을 돌린다. 계획 파일이 바뀌었으면 `plan-lint.sh`가 먼저 돈다. 값이 `생략`이면 명령 없이 통과한다(계획이 바뀌었으면 lint만). `도장 확인`이 있으면 쓰지 않는다. 커밋 hook이 검사 도장을 요구하는 프로젝트는 이 키를 두지 않거나 그 명령이 도장을 남기게 한다. 판정 초안의 `gates.check.kind`가 고른 검사(검사·전체 검사·문서·생략)를 남긴다.
+  프로젝트 자체 CI는 플러그인이 정하지 않는다. 필수 check job을 `paths-ignore`로 빼면 건너뛴 PR이 대기로 남으니, job은 늘 시작하고 첫 단계에서 바뀐 파일을 보고 뒤 단계를 `if:`로 건너뛰게 한다(이 저장소의 `.github/workflows/selftest.yml`이 예).
 - [ ] 준비·진단 실패는 환경 ERROR다. 검사·인수에서 전제가 없을 때는 `alice: 전제 없음: <이유>` 한 줄로 ESCALATE를 알린다. exit 77만으로는 FAIL이다. 산출물은 무시하고 `row-commit.sh <행> --preview`로 영역 밖 새 경로를 확인한다.
 - [ ] CLAUDE.md 보호 원칙 절: `보호 원칙` 키에 적은 제목으로 `## <제목>` 절을 만들고 실행자 브리프에 항상 넣을 규칙(글머리 줄·표)을 적는다. 없거나 비면 `ap-start.sh`가 막는다(exit 2).
 - [ ] `scripts/ap-start.sh`가 exit 0인지 본다(설정·보호 원칙 절, claude-hook 등록과 이 세션에서 도는지, `.autopilot/` 무시, 도장 hook을 확인하고 고칠 줄을 낸다). claude-hook은 플러그인 alice의 `hooks/hooks.json`이 걸고, CLAUDE.md에 `## autopilot` 절이 없는 프로젝트에서는 아무것도 하지 않는다.
