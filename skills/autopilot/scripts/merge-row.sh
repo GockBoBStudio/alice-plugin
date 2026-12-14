@@ -649,6 +649,8 @@ merged=$(mg rev-parse --short HEAD)
 # ⑥ 행 상태
 if [ "$status" != 완료 ]; then rs set "$row" status=완료 || exit 2; fi
 rs unset "$row" pid pid_start >/dev/null 2>&1 || true
+# 끝난 행의 인수 명령을 codex 허용 규칙에서 뺀다(그 파일이 있을 때만 다시 쓴다)
+"$here/exec-tests.sh" --root "$main_wt" ${state_dir:+--state-dir "$state_dir"} codex-rules --if-exists >/dev/null 2>&1 || true
 
 # ⑦ 정리: worktree 먼저(체크아웃된 브랜치는 지울 수 없다), 그다음 branch -d
 if [ -n "$wt" ] && wt_c=$(canon "$wt") && [ "$wt_c" != "$main_wt" ] && mg worktree list --porcelain | grep -qxF "worktree $wt_c"; then

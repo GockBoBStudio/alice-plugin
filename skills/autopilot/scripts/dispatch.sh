@@ -448,10 +448,13 @@ EOF
 #   실패해도 실행자는 띄운다(그 시험만 샌드박스 안에서 돈다). 출력은 stderr 한 줄(과 경고)
 codex_rules() {
   case "$(basename "${argv[0]}")" in codex) ;; *) return 0 ;; esac
-  "$here/exec-tests.sh" --root "$main_wt" codex-rules "$@" || echo "dispatch: codex 시험 허용 규칙을 갱신하지 못했다(실행자는 그대로 띄운다)" >&2
+  "$here/exec-tests.sh" --root "$main_wt" ${state_dir:+--state-dir "$state_dir"} codex-rules "$@" || echo "dispatch: codex 시험 허용 규칙을 갱신하지 못했다(실행자는 그대로 띄운다)" >&2
 }
 allow_tests=$(allow_rules "실행자 시험" " *") || exit 2
 allow_tests="$allow_tests$(allow_rules "기준선 시험" "*")" || exit 2
+# 그 행의 인수 명령(브라우저·포트 시험)도 실행자가 직접 확인하게 허용한다(Claude 실행자는 claude-hook.sh가 같은 일을 한다).
+#   codex 규칙 파일은 codex_rules가 진행 중 행 전체로 다시 쓴다. 거른 인수는 경고만 하고 위임은 막지 않는다
+allow_tests="$allow_tests$("$here/exec-tests.sh" --root "$main_wt" ${state_dir:+--state-dir "$state_dir"} accept-allow "$row")"
 if [ "$mode" = resume ]; then tpl="$t_resume"; else tpl="$t_start"; fi
 argv=()
 build_argv() { # <틀> <출력 디렉터리>

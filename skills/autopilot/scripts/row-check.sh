@@ -16,7 +16,8 @@
 #      1  실패(연속 실패 1회): 수정 지시 뒤 다시
 #      3  ERROR 환경 준비·진단 실패(출력 끝 5줄). check_fails는 그대로
 #      10 ESCALATE 검사 출력에 "alice: 전제 없음: <이유>" 줄이 있다. check_fails는 그대로
-#      12 차단기: 검사가 연속 2회 실패했다. 행을 보류-막힘(<원인>)으로 두고 abort-row.sh <행> --park, 의존하지 않는 다음 행으로
+#      12 차단기: 같은 문제로 두 번 실패했다(실패 항목이 직전 실패와 겹친다, fail-sig.sh) 또는 연속 실패가 상한(5)이다.
+#         행을 보류-막힘(<원인>)으로 두고 abort-row.sh <행> --park, 의존하지 않는 다음 행으로. 다른 문제로 실패하면 연속 2회여도 1
 #      2  쓰는 법·설정·상태 오류(행 상태 파일·worktree 없음, worktree가 행 브랜치가 아님, 검사를 띄우지 못함 등). check_fails는 그대로
 main() {
 set -u
@@ -55,22 +56,45 @@ branch=$(rs get "$row" branch 2>/dev/null || true)
 key="검사"; [ "$full" -eq 0 ] || key="전체 검사"
 # 설정은 본 worktree(대상 쪽)에서 읽는다: 행 브랜치가 고친 검사 명령으로 돌지 않게(merge-row.sh와 같다)
 main_wt=$(git -C "$wt" worktree list --porcelain | awk '/^worktree /{ print substr($0, 10); exit }')
-cmd=$("$here/ap-config.sh" --root "$main_wt" "$key") || exit 2
+if [ "$full" -eq 1 ]; then
+  # 선택 키 "전체 검사"가 없으면 --full은 "검사"로 대신 돈다(통합 시험을 따로 두지 않은 프로젝트)
+  cmd=$("$here/ap-config.sh" --root "$main_wt" --optional "전체 검사") || exit 2
+  if [ -z "$cmd" ]; then
+    key="검사"; echo "row-check: 설정에 \"전체 검사\"가 없어 --full을 \"검사\"로 대신 돈다"
+    cmd=$("$here/ap-config.sh" --root "$main_wt" "검사") || exit 2
+  fi
+else
+  cmd=$("$here/ap-config.sh" --root "$main_wt" "$key") || exit 2
+fi
 secs=$("$here/ap-config.sh" --root "$main_wt" "시간 한도") || exit 2
 # 실행자가 끝났다: Claude 실행자의 점유 표지를 지운다
 rs unset "$row" agent_at >/dev/null 2>&1 || true
 # 변경 없음: 기준 뒤 커밋도 작업 트리 변경도 없으면 실행자가 아무것도 하지 않았다
-fail_count() { # <사유>: 연속 실패를 하나 올리고 1 또는 12로 끝난다
-  local n
+fail_count() { # <사유> [<검사 출력>]: 연속 실패를 하나 올리고 1 또는 12로 끝난다.
+  #   차단기는 같은 문제로 두 번 실패했을 때(fail-sig.sh judge: 실패 항목이 직전 실패와 겹친다) 또는 연속 실패가 상한(5)일 때 멈춘다.
+  #   출력이 없으면(변경 없음·시간 한도) 사유 자체가 항목이다
+  local n items sigf j jrc
   reason="$1"
   n=$(rs get "$row" check_fails 2>/dev/null || echo 0)
   n=$((n + 1))
   rs set "$row" check_fails="$n" || exit 2
+  sigf="$(dirname "$state_dir")/runs/$row/check.sig"; mkdir -p "$(dirname "$sigf")"
+  items=$(mktemp "${TMPDIR:-/tmp}/row-check-sig.XXXXXX") || exit 2
+  if [ -n "${2:-}" ] && [ -f "$2" ]; then "$here/fail-sig.sh" check "$2" > "$items" 2>/dev/null || : > "$items"
+  else printf '<%s>\n' "$1" > "$items"; fi
+  j=$("$here/fail-sig.sh" judge "$sigf" "$items" "$n"); jrc=$?
+  rm -f "$items"
+  case "$jrc:$j" in
+    12:same*) echo "row-check: 차단기: 행 $row 의 검사가 같은 문제로 다시 실패했다(연속 $n 회, 겹친 항목: ${j#same }, $1). 행을 보류-막힘(<원인>)으로 두고 abort-row.sh $row --park 뒤 의존하지 않는 다음 행으로 간다" >&2; exit 12 ;;
+    12:*) echo "row-check: 차단기: 행 $row 의 검사가 매번 다른 문제로 연속 $n 회 실패했다(상한, $1). 행을 보류-막힘(<원인>)으로 두고 abort-row.sh $row --park 뒤 의존하지 않는 다음 행으로 간다" >&2; exit 12 ;;
+    0:*) ;;
+    *) [ "$n" -lt 2 ] || { echo "row-check: 차단기: 행 $row 의 검사가 연속 $n 회 실패했다($1, 서명 비교 실패). abort-row.sh $row --park" >&2; exit 12; } ;;
+  esac
   if [ "$n" -ge 2 ]; then
-    echo "row-check: 차단기: 행 $row 의 검사가 연속 $n 회 실패했다($1). 행을 보류-막힘(<원인>)으로 두고 abort-row.sh $row --park 뒤 의존하지 않는 다음 행으로 간다" >&2
-    exit 12
+    echo "row-check: 행 $row 검사 실패($1, 연속 $n 회, 직전과 다른 문제라 계속한다): 수정 지시(dispatch.sh $row --fix) 뒤 다시 돌린다" >&2
+  else
+    echo "row-check: 행 $row 검사 실패($1, 연속 $n 회): 수정 지시(dispatch.sh $row --fix) 뒤 다시 돌린다" >&2
   fi
-  echo "row-check: 행 $row 검사 실패($1, 연속 $n 회): 수정 지시(dispatch.sh $row --fix) 뒤 다시 돌린다" >&2
   exit 1
 }
 if [ "$allow_empty" -eq 0 ]; then
@@ -125,12 +149,18 @@ if [ "$full" -eq 0 ] && [ "$pick" = 검사 ]; then
       key="전체 검사"
     fi
     rm -f "$need_err"
-    [ "$key" = "검사" ] || cmd=$("$here/ap-config.sh" --root "$main_wt" "$key") || exit 2
+    if [ "$key" != "검사" ]; then
+      # 통합 필요가 통합 시험을 요구했다: "전체 검사"가 없으면 검사로 대신하지 않는다(통합 시험 없이 통과로 보이지 않게)
+      cmd=$("$here/ap-config.sh" --root "$main_wt" --optional "$key") || exit 2
+      [ -n "$cmd" ] || die "설정 \"통합 필요\"가 통합 시험을 요구했는데 \"전체 검사\"가 없다: CLAUDE.md ## autopilot에 \"전체 검사\"를 더한다(검사가 통합까지 돌면 같은 명령을 적는다)"
+    fi
   fi
 fi
 
+t0=$(date +%s)
 (cd "$wt" && exec "$here/ap-run.sh" --out "$out" "$secs" -- bash -c "$cmd")
 rc=$?
+took=$(( $(date +%s) - t0 ))
 [ -f "$out/exit" ] || die "검사를 띄우지 못했다(ap-run exit $rc, 위 출력): 연속 실패로 세지 않는다. 설정을 고친 뒤 다시 부른다"
 log="$out/output"
 marker=$(gate_marker "$out/output")
@@ -141,10 +171,17 @@ if [ -n "$marker" ]; then
 fi
 if [ "$rc" -eq 0 ]; then
   rs set "$row" check_fails=0 || exit 2
-  echo "row-check: 행 $row 검사 통과($cmd)"
+  echo "row-check: 행 $row 검사 통과($cmd) ${took}초"
+  # 검사 시간: 과거 통과(기준선)보다 크게 늘었거나 설정 "검사 목표 시간"을 넘었으면 경고 한 줄(check-time.sh). 문서 검사는 세지 않는다
+  if [ "$pick" = 검사 ]; then
+    target=$("$here/ap-config.sh" --root "$main_wt" --optional "검사 목표 시간" 2>/dev/null) || target=""
+    "$here/check-time.sh" record "$(dirname "$state_dir")/check-times.tsv" "$key" "$took" "$row" ${target:+--target "$target"} |
+      sed 's/^/row-check: /' || true
+  fi
   exit 0
 fi
-fail_count "exit $rc, 출력 $out"
+if [ "$rc" -eq 142 ]; then fail_count "시간 한도"; fi
+fail_count "exit $rc, 출력 $out" "$out/output"
 }
 
 main "$@"; exit

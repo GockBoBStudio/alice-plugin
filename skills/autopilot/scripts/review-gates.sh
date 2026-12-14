@@ -84,12 +84,18 @@ elif [ "$merge" != conflict ] && [ -z "$error" ] && [ "$pick" = 문서 ]; then
   [ -n "$error" ] || marker=$(gate_marker "$prefix-check/output")
 elif [ "$merge" != conflict ] && [ -z "$error" ]; then
   key_cmd="$check_cmd"; key=검사
-  if [ -n "$need_cmd" ] && [ -n "$full_cmd" ]; then
-    if ! nout=$(cd "$p" && bash -c "${need_cmd//<기준 커밋>/$mb}" 2>&1) || [ -n "$nout" ]; then key_cmd="$full_cmd"; key="전체 검사"; fi
+  if [ -n "$need_cmd" ]; then
+    if ! nout=$(cd "$p" && bash -c "${need_cmd//<기준 커밋>/$mb}" 2>&1) || [ -n "$nout" ]; then
+      # 통합 시험이 필요하다: "전체 검사"가 없으면 일반 검사로 대신하지 않는다(통합 시험 없이 병합되지 않게, row-check.sh와 같다)
+      if [ -n "$full_cmd" ]; then key_cmd="$full_cmd"; key="전체 검사"
+      else error="설정 \"통합 필요\"가 통합 시험을 요구했는데 \"전체 검사\"가 없다: 대상 쪽 CLAUDE.md ## autopilot에 \"전체 검사\"를 더한다"; fi
+    fi
   fi
-  check=$(run_gate "$cfg_root" "$p" "$prefix-check" "$key_cmd" | jq --arg k "$key" '. + {kind: $k}')
-  [ "$(printf '%s' "$check" | jq '.exit')" != null ] || error="검사를 띄우지 못했다($(printf '%s' "$check" | jq -r '.out'))"
-  [ -n "$error" ] || marker=$(gate_marker "$prefix-check/output")
+  if [ -z "$error" ]; then
+    check=$(run_gate "$cfg_root" "$p" "$prefix-check" "$key_cmd" | jq --arg k "$key" '. + {kind: $k}')
+    [ "$(printf '%s' "$check" | jq '.exit')" != null ] || error="검사를 띄우지 못했다($(printf '%s' "$check" | jq -r '.out'))"
+    [ -n "$error" ] || marker=$(gate_marker "$prefix-check/output")
+  fi
 fi
 if [ "$merge" != conflict ] && [ -z "$error" ] && [ -z "$marker" ]; then
   if [ -n "$acc_cmd" ]; then
