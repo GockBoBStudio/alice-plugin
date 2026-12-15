@@ -23,8 +23,8 @@
 - [x] 7 workflow 틀 skills/review/github/alice-review-split.yml(job별 권한, 포크·draft 조건, !cancelled, ESCALATE 성공 처리, QA 자리)
 - [x] 8 selftest: 능력, route·gate·judge, CI check 읽기(가짜 gh), 판정 재사용, 새 틀 ESCALATE→성공, 옛 단일 흐름 회귀. 로컬 전체 통과(Linux는 push 뒤 selftest-linux로 확인)
 - [x] 9 문서: github/README.md, review SKILL, init 안내(검사 check·능력 키), autopilot SETUP
-- [ ] 10 P1(D1 뒤): 시험 PR에서 맥미니 + alice-runner-01-gate·review로 실제 통과(PASS·ESCALATE·macOS 능력 행). 공유 파일 §3에 P1 완료와 PR 번호
-- [ ] 11 P2(D1 뒤): selftest.yml selftest-linux를 [self-hosted, alice-linux]로
-- [ ] 12 PR
+- [x] 10 P1(D1 뒤): 시험 PR에서 맥미니 + alice-runner-01-gate·review로 실제 통과(PASS·ESCALATE·macOS 능력 행). 공유 파일 §3에 P1 완료와 PR 번호
+- [x] 11 P2(D1 뒤): selftest.yml selftest-linux를 [self-hosted, alice-linux]로
+- [x] 12 PR(#12 구현, #13 P2, #14 검수 설정, 시험 #15·#16·#17)
 - [ ] 보류 13 AI 실사용 QA(Linux Xvfb·Playwright, macOS 시뮬레이터, 스크린샷을 판정·PR 코멘트에): 이번엔 qa 자리만. 게이트 계정의 claude 토큰 문제(공유 파일 §4 Q4)가 먼저 풀려야 한다
 - [ ] 보류 14 Windows 게이트
