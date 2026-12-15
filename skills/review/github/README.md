@@ -34,6 +34,14 @@ GitHub PR을 쓰는 저장소에서 [검수 스킬](../SKILL.md)을 PR 이벤트
 PR의 workflow는 병합 ref에서 읽히므로 PR이 자기 검사를 약하게 하거나 같은 이름 check를 더할 수 있다: 이 키가 있으면 `.github/workflows`·`.github/actions`를 바꾼 PR은 T1(사람 결정)이다.
 키가 없으면 게이트가 지금처럼 검사까지 돈다(CI가 PR에서 돌지 않는 프로젝트). 판정 job에는 `checks: read` 권한이 있어야 한다.
 
+### PR CI 만들기 (`검사 check`의 정본)
+CI가 PR에서 검사를 돌지 않는 프로젝트는 `검사 check`를 쓰기 전에 PR CI를 만든다(init이 diff로 제안한다).
+- `on: pull_request`에서 설정 `검사`(예 `make verify`)를 도는 job을 Linux runner에 둔다. 도구(Go·Node·Rust·Flutter 등)는 workflow가 설치한다.
+- macOS runner에는 macOS가 아니면 못 돌리는 job만 둔다(iOS 빌드·시험, macOS 앱처럼). 나머지 검사·빌드는 Linux로 보낸다. 같은 기준으로 행의 `능력`도 그런 행에만 단다.
+- workflow 단위 `paths`·`paths-ignore`로 빼지 않는다: check가 생기지 않으면 judge가 기다림 한도까지 기다린 뒤 ERROR다. 건너뛸 때는 job은 늘 시작하고 `if:`나 단계 안에서 판단해 성공·skipped로 끝낸다(skipped는 통과로 본다).
+- check 이름은 job 이름(`name:`이 있으면 그것)이다. 정한 뒤 바꾸면 `검사 check`도 함께 바꾼다.
+- 배포 전용 runner(비밀값·운영 망에 닿는 기계)에는 CI·검수 job을 보내지 않는다. 라벨을 겹치지 않게 둔다.
+
 ### 판정 재사용
 판정 코멘트 둘째 줄에 패치 지문 `<!-- alice-patch <git patch-id> -->`를 남긴다. 검수 계정의 이전 판정이 PASS이고 같은 패치였으면, 게이트가 이 끝에서 다시 통과하고 T1·판단 항목이 없을 때
 검수자를 다시 부르지 않는다(대상이 움직여 브랜치만 갱신한 경우, pstack의 patch-id 규칙과 같다). 게이트(인수)와 CI는 새 끝에서 다시 돈다.
@@ -41,6 +49,7 @@ PR의 workflow는 병합 ref에서 읽히므로 PR이 자기 검사를 약하게
 ### runner
 게이트와 판정은 다른 계정의 runner에 둔다. 같은 계정이면 게이트가 홈에 남긴 파일(설치본·셸 설정·claude 바이너리)이 판정 때 토큰을 가진 채 돈다.
 틀의 라벨: route·gate-linux `alice-review-linux-gate`, judge `alice-review-linux`, gate-macos `[macOS, alice-review]`. 다른 이름이면 틀의 `runs-on`만 고친다.
+게이트 job은 인수 명령을 돌리므로 그 도구 설치 단계를 gate-linux·gate-macos에 넣는다(판정 job에는 넣지 않는다).
 
 ## 게이트 판정
 - 대상 쪽 설정의 `환경 준비` → `환경 진단` → 검사 → 인수 순으로 병합 체크아웃에서 실행한다. 준비·진단은 각각 선택이고 `--no-prep`은 둘 다 생략한다. 옛 키 `미리보기 준비`는 `환경 준비`가 없을 때만 쓴다.
