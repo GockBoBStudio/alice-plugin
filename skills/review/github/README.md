@@ -15,6 +15,33 @@ GitHub PR을 쓰는 저장소에서 [검수 스킬](../SKILL.md)을 PR 이벤트
    job은 PASS일 때만 `gh pr merge`를 부르고(`--merge-on-pass`), ESCALATE면 PR에 켜져 있던 GitHub 자동 병합(auto-merge)을 끈다(`gh pr merge --disable-auto`).
    남는 길은 사람이 직접 병합 버튼을 누르는 것뿐이다. ESCALATE 뒤 새 커밋을 push하면 다시 검수한다. 라벨 `alice:결정-필요`가 붙은 PR에 자동 병합을 다시 켜지 않는다.
 
+## 나눈 job (틀 `alice-review-split.yml`)
+게이트(PR 코드를 돌림)와 판정(토큰을 쥠)을 다른 job·다른 runner 계정으로 나눈다. 옛 틀 `alice-review.yml`(job 하나, 인자 없는 `gh-review.sh`)도 그대로 동작한다.
+1. `route`(`gh-review.sh route`): 대상 쪽 계획·설정에서 능력을 읽어 필요한 게이트를 낸다. PR 코드를 돌리지 않는다.
+   능력은 계획 행 칸 `— 능력: ios, gui-macos`, 없으면 설정 `능력`이다(어휘·플랫폼 대응의 정본은 `autopilot/scripts/caps.sh`).
+   `gui-macos`·`ios`가 있으면 macOS 게이트도 돈다. 그 밖(`android`·없음)은 Linux 게이트만. 게이트는 능력을 `CAPS` 환경변수로 환경 진단에 넘긴다.
+2. `gate-linux`·`gate-macos`(`gh-review.sh gate --platform …`): 토큰 없이 준비·진단·검사·인수를 돌리고 게이트 결과를 artifact로 올린다.
+   검사는 Linux 게이트만 돈다(`검사 check`가 있으면 어느 게이트도 돌지 않는다). macOS 게이트는 macOS에서만 되는 인수(와 나중의 QA)만 돈다. macOS 능력 행의 인수는 macOS 게이트가 돈다(Linux 게이트는 맡긴다). 자리: 나중에 이 job 안에서 AI가 앱을 띄워 확인하는 실사용 QA(Linux Xvfb, macOS 시뮬레이터)가 `gate.json`의 `qa`에 보고·스크린샷을 남긴다.
+3. `judge`(`gh-review.sh judge --gates …`): 병합 ref를 다시 체크아웃하고(PR 코드는 돌리지 않는다) 게이트 결과에서 실행 결과(exit·출력)만 받는다.
+   능력·T1·의도 diff·영역·인수 종류·승인 줄은 대상 쪽에서 다시 계산한다. 필요한 게이트 결과가 없거나 head·base·병합·능력이 어긋나면 ERROR. 그 뒤는 단일 흐름과 같다(검수자 → 가역성 → 승인 → 확정 → 병합 → 코멘트).
+   시작 단계에서 플러그인 설치본에 커밋하지 않은 변경이 없는지 본다(설치본은 runner 계정이 쓸 수 없게 둔다).
+
+### 검사는 CI가 정본 (설정 `검사 check`)
+작업 쪽(row-check)이 검사를 돌리고, PR에서 CI가 한 번 더 돈다. 검수가 같은 검사를 또 돌리지 않도록 설정 `검사 check`에 정본 CI check run 이름(`;`로 나열)을 적는다.
+그러면 게이트는 검사를 건너뛰고(준비·진단은 돌릴 인수가 있을 때만), judge가 그 head의 check run을 GitHub API로 기다려 읽는다(`GH_REVIEW_CI_WAIT`초, 기본 2700).
+같은 이름이 여럿이면 가장 늦게 시작한 것, `success`·`skipped`·`neutral`은 통과, `failure`는 검사 실패(FAIL 근거), 취소·시간 초과 같은 그 밖의 결론과 끝나지 않거나 없음은 ERROR.
+여기 적는 check는 모든 PR에서 돌아야 한다(paths-ignore·조건으로 빠지면 judge가 기다림 한도까지 기다린 뒤 ERROR).
+PR의 workflow는 병합 ref에서 읽히므로 PR이 자기 검사를 약하게 하거나 같은 이름 check를 더할 수 있다: 이 키가 있으면 `.github/workflows`·`.github/actions`를 바꾼 PR은 T1(사람 결정)이다.
+키가 없으면 게이트가 지금처럼 검사까지 돈다(CI가 PR에서 돌지 않는 프로젝트). 판정 job에는 `checks: read` 권한이 있어야 한다.
+
+### 판정 재사용
+판정 코멘트 둘째 줄에 패치 지문 `<!-- alice-patch <git patch-id> -->`를 남긴다. 검수 계정의 이전 판정이 PASS이고 같은 패치였으면, 게이트가 이 끝에서 다시 통과하고 T1·판단 항목이 없을 때
+검수자를 다시 부르지 않는다(대상이 움직여 브랜치만 갱신한 경우, pstack의 patch-id 규칙과 같다). 게이트(인수)와 CI는 새 끝에서 다시 돈다.
+
+### runner
+게이트와 판정은 다른 계정의 runner에 둔다. 같은 계정이면 게이트가 홈에 남긴 파일(설치본·셸 설정·claude 바이너리)이 판정 때 토큰을 가진 채 돈다.
+틀의 라벨: route·gate-linux `alice-review-linux-gate`, judge `alice-review-linux`, gate-macos `[macOS, alice-review]`. 다른 이름이면 틀의 `runs-on`만 고친다.
+
 ## 게이트 판정
 - 대상 쪽 설정의 `환경 준비` → `환경 진단` → 검사 → 인수 순으로 병합 체크아웃에서 실행한다. 준비·진단은 각각 선택이고 `--no-prep`은 둘 다 생략한다. 옛 키 `미리보기 준비`는 `환경 준비`가 없을 때만 쓴다.
 - 환경 ERROR·전제 없음은 [verdict.md](../verdict.md#환경-error와-전제-없음) 규약대로다. 출력 끝(또는 표지 줄)을 판정 코멘트에 남기고, 검수자를 호출하거나 재작업을 보내지 않는다.

@@ -6,7 +6,7 @@
 #   거부하는 것은 스크립트들이 실제로 읽지 못하는 것뿐이다(등급·영역은 dispatch.sh --grade 같은 대체가 있어 보지 않는다):
 #     보류 접두 형식("보류-<종류>[(<사유>)] "), 행 ID(비거나 . / - 로 시작하거나 * 또는 끝 : . 이 붙음, init.sh와 같다),
 #     계획 파일 사이 ID 중복, "— 인수: " 칸 없음(merge-row.sh가 거부), "— 의존: " 칸 없음(ap-status.sh --can-start가 거부),
-#     의존 목록의 ID 형식(쉼표 나열 또는 없음), "— 등급: " 칸이 있으면 값이 상·중·하(칸이 없는 것은 dispatch.sh --grade로 대신할 수 있어 거부하지 않는다).
+#     의존 목록의 ID 형식(쉼표 나열 또는 없음), "— 능력: " 칸의 값이 caps.sh 어휘, "— 등급: " 칸이 있으면 값이 상·중·하(칸이 없는 것은 dispatch.sh --grade로 대신할 수 있어 거부하지 않는다).
 # 출력: 틀린 줄마다 "<파일>:<줄>: <사유>" (stderr). glob에 맞는 파일이 없으면 볼 것이 없어 통과(계획이 저장소 밖에 있는 프로젝트).
 # exit 0 통과  1 형식 오류  2 설정 오류
 main() {
@@ -30,7 +30,7 @@ shopt -s nullglob
 for f in $glob; do [ -f "$f" ] && local_files+=("$f"); done
 shopt -u nullglob
 [ "${#local_files[@]}" -gt 0 ] || { echo "plan-lint: 계획 파일($glob)이 $dir 에 없다: 통과 없음" >&2; exit 0; }
-awk '
+awk -v vocab="$("$here/caps.sh" vocab)" '
   function bad(msg) { printf "%s:%d: %s\n", FILENAME, FNR, msg > "/dev/stderr"; errs++ }
   function idok(x) { return x != "" && x !~ /^[.\/-]/ && x !~ /[ \/*]/ && x !~ /[:.]$/ }
   FNR == 1 { sect = 0; fence = 0; while ((getline l < FILENAME) > 0) if (l ~ /^## 행( |$)/) { sect = 1; break }; close(FILENAME); insect = !sect }
@@ -59,6 +59,7 @@ awk '
           for (k = 1; k <= m; k++) { gsub(/^ +| +$/, "", d[k]); if (!idok(d[k])) bad("의존 ID 형식: \"" d[k] "\"(쉼표로 나열하거나 없음)") }
         }
       } else if (p ~ /^인수: *[^ ]/) has_acc = 1
+      else if (sub(/^능력: */, "", p)) { gsub(/ +$/, "", p); m = split(p, c, /[, ]+/); for (k = 1; k <= m; k++) if (c[k] != "" && index(" " vocab " ", " " c[k] " ") == 0) bad("능력 \"" c[k] "\" 을 모른다(" vocab ")") }
       else if (sub(/^등급: */, "", p)) { gsub(/ +$/, "", p); if (p != "상" && p != "중" && p != "하") bad("등급은 상·중·하: \"" p "\"(dispatch.sh가 읽지 못한다)") }
     }
     if (!has_acc) bad("행 " raw " 에 \"— 인수: <명령|사람: …|비용: …>\" 칸이 없다")

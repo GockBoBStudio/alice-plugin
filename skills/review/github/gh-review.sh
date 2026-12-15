@@ -26,6 +26,21 @@
 #   기록(초안·확정 판정·게이트 실행 기록·검수자 지시)은 --out(없으면 임시, 끝나면 지움) 아래에 남는다. Actions는 이것을 artifact로 올린다.
 #   ESCALATE면 PR에 GitHub 자동 병합(auto-merge)이 켜져 있어도 끈다(gh pr merge --disable-auto): ESCALATE job은 성공으로 끝나
 #   필수 check를 통과하므로, 누가 켜 둔 자동 병합이 사람 결정 없이 병합하지 않게 한다. 이 스크립트는 PASS일 때만 병합한다.
+# 하위 명령(PR 검수를 job 여럿으로 나눌 때, 틀 alice-review-split.yml). 인자 앞에 하위 명령이 없으면 위 단일 흐름이다(옛 틀 alice-review.yml).
+#   route  능력(caps.sh row: 행 칸 "능력" 또는 설정 "능력")과 필요한 게이트를 낸다: 표준 출력과 GITHUB_OUTPUT에 caps=…, macos=true|false. PR 코드를 돌리지 않는다.
+#   gate --platform linux|macos
+#          게이트만 돌리고 --out/gate-<플랫폼>/ 에 게이트 결과를 쓴다(판정·코멘트·병합 없음, 토큰을 쓰지 않는다). CAPS 환경변수로 능력을 넘긴다.
+#          설정 "검사 check"가 있으면 검사를 돌리지 않는다(CI가 정본). macOS 능력이 있는 행이면 Linux 게이트는 인수를 macOS 게이트에 맡긴다.
+#          게이트 결과(형식 alice-gate/1): gate.json {schema, platform, head, base, rbase, merge, row, caps, exit(review-gates.sh), check("ci"|"gate"),
+#          qa(나중: 실사용 QA 보고·스크린샷, 지금 null), plugin} + draft.json(판정 초안, 실행 기록 경로는 이 디렉터리 기준 상대) + runs/(실행 기록).
+#          결과를 썼으면 게이트가 실패해도 exit 0(판정이 읽는다), 못 썼으면 2.
+#   judge --gates <디렉터리>
+#          <디렉터리>/<플랫폼>/ 의 게이트 결과를 받아 판정한다(4~6'은 단일 흐름과 같다). 받는 것은 실행 결과(prep·doctor·check·accept의 exit·출력)뿐이고,
+#          능력·필요 플랫폼·T1·의도 diff·영역·인수 종류·승인 줄은 여기서 대상 쪽으로 다시 계산한다(review-gates.sh --results). 필요한 플랫폼의 결과가 없거나
+#          schema·head·base·rbase·merge·caps가 어긋나면 ERROR. 설정 "검사 check"가 있으면 head의 그 check run을 GitHub API로 기다려 읽는다
+#          (GH_REVIEW_CI_WAIT초, 기본 2700): 실패면 검사 실패(FAIL 근거), 끝나지 않거나 없으면 ERROR.
+# 검수자 판정 재사용: 믿는 계정(설정 "검수 계정", 없으면 github-actions)의 이전 판정 코멘트가 PASS이고 같은 패치(git patch-id, 표지 둘째 줄
+#   "<!-- alice-patch <id> -->")를 검수했으면, 게이트가 통과하고 T1·판단 항목이 없을 때 검수자를 다시 부르지 않는다(대상이 움직여 브랜치만 갱신한 경우).
 # exit 0 PASS  10 ESCALATE(사람 결정: 라벨·코멘트로 알린다. workflow는 이것을 성공으로 끝낸다)  1 FAIL  3 ERROR  2 쓰는 법·환경 오류
 main() {
 set -u
@@ -36,6 +51,8 @@ say() { echo "gh-review: $*" >&2; }
 command -v jq >/dev/null || die "jq가 필요하다"
 
 dir="."; pr=""; head=""; base=""; base_ref=""; branch=""; title=""; body_file=""; out=""; reviewer_cmd=""; no_prep=""; merge_on_pass=0; dry=0
+mode=full; platform=""; gates=""
+case "${1:-}" in route|gate|judge) mode="$1"; shift ;; esac
 while [ $# -gt 0 ]; do
   case "$1" in
     --dir) dir="${2:-}"; shift 2 ;;
@@ -51,6 +68,8 @@ while [ $# -gt 0 ]; do
     --no-prep) no_prep="--no-prep"; shift ;;
     --merge-on-pass) merge_on_pass=1; shift ;;
     --dry-run) dry=1; shift ;;
+    --platform) platform="${2:-}"; shift 2 ;;
+    --gates) gates="${2:-}"; shift 2 ;;
     *) die "알 수 없는 인자 $1" ;;
   esac
 done
@@ -111,23 +130,151 @@ label="${row:-pr-${pr:-local}}"
 [ -n "$out" ] || out="$tmp/out"; mkdir -p "$out" || die "$out 을 만들 수 없다"
 out=$(cd "$out" && pwd -P)
 draft="$out/verdicts/$label/$(date -u +%Y%m%dT%H%M%SZ)-$$.json"
+# 능력(대상 쪽): 게이트 고르기와 환경 진단의 CAPS
+caps_err=""
+caps=$("$lib/caps.sh" row --root "$cfg_root" ${row:+"$row"} 2>"$tmp/caps.err") || { caps=""; caps_err="능력을 읽지 못했다: $(tail -n 1 "$tmp/caps.err")"; }
+plats=$("$lib/caps.sh" platforms "$caps")
+need_macos=false; case " $plats " in *" macos "*) need_macos=true ;; esac
+ci_checks=$("$lib/ap-config.sh" --root "$cfg_root" --optional "검사 check" 2>"$tmp/ci.err") || die "설정 \"검사 check\"를 읽지 못했다: $(cat "$tmp/ci.err")"
+
+if [ "$mode" = route ]; then
+  [ -z "$caps_err" ] || say "$caps_err(판정 job이 ERROR로 알린다)"
+  say "능력 ${caps:-없음} → 게이트 $plats"
+  printf 'caps=%s\nmacos=%s\n' "$caps" "$need_macos"
+  [ -z "${GITHUB_OUTPUT:-}" ] || printf 'caps=%s\nmacos=%s\n' "$caps" "$need_macos" >> "$GITHUB_OUTPUT"
+  exit 0
+fi
+
+if [ "$mode" = gate ]; then
+  case "$platform" in linux|macos) ;; *) die "gate에는 --platform linux|macos가 필요하다" ;; esac
+  [ -z "$caps_err" ] || say "$caps_err"
+  gout="$out/gate-$platform"; rm -rf "$gout"; mkdir -p "$gout" || die "$gout 을 만들 수 없다"
+  gflags=()
+  # 검사: CI가 정본이면 어느 게이트도, 아니면 Linux 게이트만 돈다(macOS 게이트는 macOS에서만 되는 인수·QA만)
+  { [ -z "$ci_checks" ] && [ "$platform" = linux ]; } || gflags+=(--no-check)
+  [ "$platform" != linux ] || [ "$need_macos" != true ] || gflags+=(--no-accept)
+  [ -z "$no_prep" ] || gflags+=(--no-prep)
+  grc=0
+  # 게이트는 PR 코드를 돌린다: 토큰을 넘기지 않는다
+  env -u CLAUDE_CODE_OAUTH_TOKEN -u ANTHROPIC_API_KEY -u GH_TOKEN -u GITHUB_TOKEN CAPS="$caps" \
+    "$lib/review-gates.sh" --dir "$dir" --config-root "$cfg_root" --head "$head" --base "$base" --merge "$merge" \
+    ${row:+--row "$row"} --target "PR ${pr:-local} ($platform)" --runs "$gout/runs" --out "$gout/draft.json" ${gflags[@]+"${gflags[@]}"} >&2 || grc=$?
+  [ "$grc" -ne 2 ] || die "게이트 코어가 쓰는 법 오류로 끝났다"
+  [ -f "$gout/draft.json" ] || die "판정 초안이 없다"
+  jq --arg p "$gout/" 'walk(if type == "object" and (.out | type) == "string" and (.out | startswith($p)) then .out |= .[($p | length):] else . end)' \
+    "$gout/draft.json" > "$gout/draft.t" && mv "$gout/draft.t" "$gout/draft.json" || die "초안 경로를 바꾸지 못했다"
+  jq -n --arg platform "$platform" --arg head "$head" --arg base "$base" --arg rbase "$rbase" --arg merge "$merge" --arg row "$row" \
+    --arg caps "$caps" --argjson exit "$grc" --arg check "$([ -n "$ci_checks" ] && echo ci || echo gate)" \
+    --arg plugin "$(git -C "$here" rev-parse HEAD 2>/dev/null || true)" \
+    '{schema: "alice-gate/1", platform: $platform, head: $head, base: $base, rbase: $rbase, merge: $merge,
+      row: (if $row == "" then null else $row end), caps: $caps, exit: $exit, check: $check, qa: null, plugin: $plugin}' \
+    > "$gout/gate.json" || die "gate.json을 쓰지 못했다"
+  say "$platform 게이트 exit $grc (${gflags[*]:-})"
+  exit 0
+fi
 
 # 3. 게이트
 grc=0
+if [ "$mode" = judge ]; then
+  [ -n "$gates" ] && [ -d "$gates" ] || die "judge에는 --gates <게이트 결과 디렉터리>가 필요하다"
+  gates=$(cd "$gates" && pwd -P)
+  jerr="$caps_err"
+  addr() { jerr="${jerr:+$jerr; }$*"; }
+  : > "$tmp/drafts.jsonl"
+  for p in $plats; do
+    gd="$gates/$p"
+    if [ ! -f "$gd/gate.json" ] || [ ! -f "$gd/draft.json" ]; then addr "$p 게이트 결과가 없다(job 실패·취소·건너뜀)"; continue; fi
+    why=$(jq -r --arg p "$p" --arg h "$head" --arg b "$base" --arg rb "$rbase" --arg m "$merge" --arg c "$caps" \
+      '[(if .schema != "alice-gate/1" then "schema \(.schema)" else empty end), (if .platform != $p then "platform \(.platform)" else empty end),
+        (if .head != $h then "head" else empty end), (if .base != $b then "base" else empty end), (if .rbase != $rb then "rbase" else empty end),
+        (if .merge != $m then "merge" else empty end), (if .caps != $c then "caps \(.caps)" else empty end)] | join(", ")' "$gd/gate.json" 2>/dev/null) || why="gate.json을 읽지 못했다"
+    if [ -n "$why" ]; then addr "$p 게이트 결과가 이 검수와 어긋난다($why)"; continue; fi
+    # 실행 기록 경로를 이 디렉터리 기준 절대 경로로
+    jq -c --arg p "$p" --arg d "$gd/" '{platform: $p, exit: (input.exit)} + {gates: (walk(if type == "object" and (.out | type) == "string" and (.out | startswith("/") | not) then .out = $d + .out else . end) | .gates), prerequisite, error}' \
+      "$gd/draft.json" "$gd/gate.json" >> "$tmp/drafts.jsonl" || addr "$p 게이트 초안을 읽지 못했다"
+  done
+  # 검사: 설정 "검사 check"가 있으면 CI가 정본
+  ci='null'
+  if [ -n "$ci_checks" ] && [ -z "$jerr" ]; then
+    command -v gh >/dev/null || die "gh가 필요하다(검사 check)"
+    deadline=$(( $(date +%s) + ${GH_REVIEW_CI_WAIT:-2700} ))
+    while :; do
+      runs=$(gh api "repos/{owner}/{repo}/commits/$head/check-runs?per_page=100" --paginate --jq '.check_runs[] | {name, status, conclusion, url: .html_url, started_at}' 2>"$tmp/ci.err") &&
+        ci=$(printf '%s\n' "$runs" | jq -s -c --arg names "$ci_checks" '
+          ($names | split(";") | map(gsub("^\\s+|\\s+$"; "")) | map(select(. != ""))) as $ns
+          | [$ns[] as $n | ([.[] | select(.name == $n)] | sort_by(.started_at // "") | last) // {name: $n, status: "missing", conclusion: null, url: null}]') || ci='null'
+      if [ "$ci" != null ] && [ "$(printf '%s' "$ci" | jq '[.[] | select(.status != "completed")] | length')" -eq 0 ]; then break; fi
+      if [ "$(date +%s)" -ge "$deadline" ]; then
+        if [ "$ci" = null ]; then addr "CI check를 읽지 못했다: $(tail -c 300 "$tmp/ci.err")"
+        else addr "CI check가 끝나지 않았다: $(printf '%s' "$ci" | jq -r '[.[] | select(.status != "completed") | "\(.name)(\(.status))"] | join(", ")')"; fi
+        ci='null'; break
+      fi
+      say "CI check를 기다린다: $(printf '%s' "$ci" | jq -r 'if . == null then "읽는 중" else ([.[] | select(.status != "completed") | "\(.name)(\(.status))"] | join(", ")) end' 2>/dev/null)"
+      sleep "${GH_REVIEW_CI_SLEEP:-30}"
+    done
+  fi
+  # failure만 검사 실패(FAIL 근거)다. 취소·시간 초과·승인 대기 같은 결론은 작업 결함이 아니라 ERROR
+  if [ "$ci" != null ]; then
+    other=$(printf '%s' "$ci" | jq -r '[.[] | select((.conclusion // "") as $c | ["success", "skipped", "neutral", "failure"] | index($c) | not) | "\(.name)(\(.conclusion))"] | join(", ")')
+    [ -z "$other" ] || { addr "CI check가 통과·실패가 아닌 결론으로 끝났다: $other"; ci='null'; }
+  fi
+  # 결과 합치기: 실패한 것이 앞선다. 인수는 실제로 돈 게이트의 것
+  jq -s -c --arg jerr "$jerr" --argjson ci "$ci" --arg names "$ci_checks" '
+    def pick(f): ([.[] | f | select(. != null and .external != true and .exit != 0)] | first) // ([.[] | f | select(. != null and .external != true)] | first) // null;
+    {prep: pick(.gates.prep), doctor: pick(.gates.doctor),
+     check: (if $names == "" then pick(.gates.check)
+             elif $ci == null then null
+             else {kind: "CI", cmd: $names, out: null, ci: $ci,
+                   exit: (if all($ci[]; .conclusion == "success" or .conclusion == "skipped" or .conclusion == "neutral") then 0 else 1 end)} end),
+     accept: (([.[] | .gates.accept | select(. != null and .cmd != null)] | (map(select(.exit != 0)) | first) // first)
+              // ([.[] | .gates.accept | select(. != null)] | first)),
+     prerequisite: ([.[] | .prerequisite | select(. != null)] | first),
+     error: ([(if $jerr == "" then empty else $jerr end), (.[] | select(.error != null) | "[\(.platform)] \(.error)")] | if length == 0 then null else join("; ") end),
+     platforms: (map({key: .platform, value: {exit, check: .gates.check.exit, accept: .gates.accept.exit}}) | from_entries)}' \
+    "$tmp/drafts.jsonl" > "$tmp/results.json" || die "게이트 결과를 합치지 못했다"
+  env -u CLAUDE_CODE_OAUTH_TOKEN -u ANTHROPIC_API_KEY -u GH_TOKEN -u GITHUB_TOKEN CAPS="$caps" \
+    "$lib/review-gates.sh" --dir "$dir" --config-root "$cfg_root" --head "$head" --base "$base" --merge "$merge" \
+    ${row:+--row "$row"} --target "PR ${pr:-local}" --runs "$out/runs/$label" --out "$draft" --results "$tmp/results.json" >&2 || grc=$?
+  # 검사를 CI가 정본으로 맡으면 CI 정의를 바꾸는 PR은 사람 결정이다(PR의 workflow는 병합 ref에서 읽혀 자기 검사를 약하게 하거나 같은 이름 check를 더할 수 있다)
+  if [ -n "$ci_checks" ] && [ -f "$draft" ]; then
+    wf=$(git -C "$dir" -c core.quotepath=off diff --no-renames --name-only "$(jq -r '.merge_base' "$draft")" "$head" -- .github/workflows .github/actions 2>/dev/null | paste -sd, -)
+    if [ -n "$wf" ]; then
+      jq --arg wf "$wf" '.t1 = true | .needs_judgment += ["t1: CI 정의 변경(검사 check가 정본): " + $wf]' "$draft" > "$draft.t" && mv "$draft.t" "$draft" || die "초안을 고치지 못했다"
+      [ "$grc" -ne 0 ] || grc=10
+    fi
+  fi
+else
 # 게이트는 PR 코드(검사·인수·준비)를 돌린다: 검수자 로그인 토큰·GitHub 토큰을 넘기지 않는다.
-env -u CLAUDE_CODE_OAUTH_TOKEN -u ANTHROPIC_API_KEY -u GH_TOKEN -u GITHUB_TOKEN \
+env -u CLAUDE_CODE_OAUTH_TOKEN -u ANTHROPIC_API_KEY -u GH_TOKEN -u GITHUB_TOKEN CAPS="$caps" \
   "$lib/review-gates.sh" --dir "$dir" --config-root "$cfg_root" --head "$head" --base "$base" --merge "$merge" \
   ${row:+--row "$row"} --target "PR ${pr:-local}" --runs "$out/runs/$label" --out "$draft" $no_prep >&2 || grc=$?
+fi
 [ "$grc" -ne 2 ] || die "게이트 코어가 쓰는 법 오류로 끝났다"
 [ -f "$draft" ] || die "판정 초안이 없다"
 if [ -z "$row" ]; then jq --arg l "$label" '.row = $l' "$draft" > "$draft.t" && mv "$draft.t" "$draft"; fi
 
 # 4. 검수자
 value=""; note=""; rev=false; rev_why=""; hold=0; echo '[]' > "$tmp/findings.json"
+# 패치 지문(병합 기준..끝의 diff): 같은 패치를 이미 PASS로 검수했으면 검수자를 다시 부르지 않는다
+patch=""; reuse=""
+pmb=$(jq -r '.merge_base // ""' "$draft")
+[ -z "$pmb" ] || patch=$(git -C "$dir" diff "$pmb" "$head" | git patch-id --stable | cut -d' ' -f1)
+if [ -n "$patch" ] && [ -n "$pr" ] && [ "$dry" -eq 0 ] && [ "$grc" -eq 0 ] && command -v gh >/dev/null &&
+   [ "$(jq -r '.gates_ok and (.t1 | not) and (.needs_judgment | length == 0)' "$draft")" = true ]; then
+  who=$("$lib/ap-config.sh" --root "$cfg_root" --optional "검수 계정" 2>/dev/null) || who=""; who="${who:-github-actions}"
+  reuse=$(gh pr view "$pr" --json comments 2>/dev/null | jq -r --arg who " $who " --arg patch "$patch" --arg h "$head" '
+    [.comments[]? | (.author.login // "") as $a | select(($who | index(" " + $a + " ")) != null)
+     | select(.body | test("^<!-- alice-verdict value=PASS head=[0-9a-f]+ ")) | select(.body | contains("<!-- alice-patch " + $patch + " -->"))
+     | (.body | capture("^<!-- alice-verdict value=PASS head=(?<h>[0-9a-f]+) ").h) | select(. != $h)] | last // ""' 2>/dev/null) || reuse=""
+fi
 if [ "$grc" -eq 3 ]; then
   value=ERROR; note=$(jq -r '.error' "$draft")
 elif jq -e '.prerequisite' "$draft" >/dev/null; then
   value=ESCALATE; note=$(jq -r '.prerequisite' "$draft")
+elif [ -n "$reuse" ]; then
+  value=PASS; rev=true
+  note="검수자 판정 재사용: 같은 패치(patch-id ${patch:0:12})를 끝 ${reuse:0:12}에서 PASS로 검수했다. 게이트는 이 끝에서 다시 통과했다"
+  say "$note"
 else
   mbase=$(jq -r '.merge_base' "$draft")
   {
@@ -240,11 +387,14 @@ fi
 # 6'. 코멘트
 {
   printf '<!-- alice-verdict value=%s head=%s base=%s merge=%s -->\n' "$value" "$head" "$rbase" "$mstate"
+  [ -z "$patch" ] || printf '<!-- alice-patch %s -->\n' "$patch"
   if [ "$hold" -eq 1 ]; then printf '### alice 검수: **%s** · 사람 결정 필요(비가역)\n\n' "$value"
   elif [ "$hold" -eq 2 ]; then printf '### alice 검수: **%s** · 사용자 승인 필요(인수 %s)\n\n' "$value" "$acc_kind"
   else printf '### alice 검수: **%s**\n\n' "$value"; fi
   [ -z "$mnote" ] || printf -- '- 병합: %s\n' "$mnote"
   jq -r '"- 끝 \(.head[0:12]) · 대상 \(.base[0:12]) · 병합 \(.gates.merge)\n- 검사\(if (.gates.check.kind // "검사") == "검사" then "" else "(" + .gates.check.kind + ")" end) exit \(.gates.check.exit // "-") · 인수 \(.gates.accept.kind // "-") exit \(.gates.accept.exit // "-") · 게이트 \(if .gates_ok then "통과" else "실패" end)" + (if .error then "\n- 게이트 오류: \(.error)" else "" end) + (if (.needs_judgment | length) > 0 then "\n- 판단 항목: \(.needs_judgment | join("; "))" else "" end)' "$final"
+  jq -r 'if .gates.platforms then "- 게이트: " + ([.gates.platforms | to_entries[] | "\(.key) 검사 \(.value.check // "-") · 인수 \(.value.accept // "-")"] | join(" / ")) else "" end' "$final"
+  jq -r 'if (.gates.check.ci // null) then "- CI: " + ([.gates.check.ci[] | "\(.name) \(.conclusion // .status)"] | join(", ")) else "" end' "$final"
   jq -r 'if .note and .note != .error then "\n\(.note)" else "" end' "$final"
   jq -r 'if (.findings | length) > 0 then "\n| id | 축 | 막음 | 지적 | 위치 |\n|---|---|---|---|---|\n" + ([.findings[] | "| \(.id) | \(.axis) | \(if .block then "예" else "" end) | \(.claim | gsub("\\|"; "\\\\|") | gsub("\n"; " ")) | \(.where // "" | gsub("\\|"; "\\\\|")) |"] | join("\n")) else "" end' "$final"
   printf '\n<sub>판정은 head %s 에 묶인다. 새 커밋을 push하면 다시 검수한다.</sub>\n' "${head:0:12}"
