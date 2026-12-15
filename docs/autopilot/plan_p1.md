@@ -4,4 +4,3 @@
 시험 PR은 브랜치 `ap-<행>`으로 연다. 행이 병합되면 그 줄은 지운다.
 
 ## 행
-- [ ] p1-macos 시험 문서 docs/autopilot/p1-macos.txt를 더하고 macOS 게이트에서 인수를 확인한다 — 인수: test "$(uname -s)" = Darwin && test -s docs/autopilot/p1-macos.txt — 의존: 없음 — 능력: gui-macos
