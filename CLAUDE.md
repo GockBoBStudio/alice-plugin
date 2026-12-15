@@ -1,0 +1,15 @@
+# alice-plugin
+
+## autopilot
+이 저장소의 PR 검수(.github/workflows/alice-review.yml, 나눈 job 틀)가 읽는 설정이다. 키 정의는 `skills/autopilot/scripts/ap-config.sh --table`.
+- `계획 파일`: `docs/autopilot/plan_*.md` (docs/plans/의 작업 계획은 autopilot 행 형식이 아니라 따로 둔다)
+- `검사`: `bash skills/autopilot/scripts/selftest.sh`
+- `검사 check`: `selftest; selftest-linux` (.github/workflows/selftest.yml의 job. 검수는 검사를 다시 돌리지 않고 이 결과를 읽는다)
+- `브랜치`: `ap-{행}`
+- `보호 원칙`: `서브에이전트 브리프에 항상 넣을 규칙`
+- `시간 한도`: `3600`
+- `검수 환경`: `github-pr`
+
+## 서브에이전트 브리프에 항상 넣을 규칙
+- GitHub 호스팅 runner를 쓰지 않는다. workflow의 runs-on은 self-hosted 라벨만 쓴다.
+- 비밀값(토큰·키)을 커밋하거나 출력하지 않는다.
