@@ -1021,7 +1021,7 @@ t_executor-hooks() {
   expect "실행자 환경의 commit은 거부" 1 "실행자는 커밋·푸시하지 않는다. 변경을 남기고 보고하라" xgit -C "$d" commit -qm x
   expect "--no-verify도 거부(reference-transaction)" 128 "실행자는 커밋·푸시하지 않는다" xgit -C "$d" commit -q --no-verify -m x
   expect "commit-tree + update-ref도 거부" 128 "reference-transaction" sh -c 'cd "$1" && t=$(git write-tree) && c=$(git commit-tree "$t" -p HEAD -m y) && GIT_CONFIG_PARAMETERS="$2" git update-ref refs/heads/main "$c"' _ "$d" "'core.hooksPath=$(cd "$here/../executor-githooks" && pwd -P)'"
-  expect "fast-forward 병합도 거부" 128 "refs/heads/main" xgit -C "$d" merge -q --ff-only other
+  expect "fast-forward 병합도 거부" 128 "실행자는 커밋·푸시하지 않는다" xgit -C "$d" merge -q --ff-only other
   expect "브랜치 만들기도 거부" 128 "refs/heads/nb" xgit -C "$d" checkout -q -b nb
   expect "push는 pre-push가 거부" 1 "실행자는 커밋·푸시하지 않는다" xgit -C "$d" push -q origin main
   expect "stash는 된다" 0 "" xgit -C "$d" stash -q
