@@ -1,7 +1,7 @@
 # alice-plugin 시험: PR마다 autopilot·init selftest를 돌린다(autopilot은 묶음을 병렬로 돌려 약 5분).
 # 맥미니 self-hosted runner(라벨 alice-plugin)에서 돈다: bash·jq·git만 쓴다. 비밀값은 쓰지 않는다(검수자는 가짜).
-# selftest-linux: NAS runner(Linux)에서 같은 시험을 돌려 macOS 전용 명령이 끼어드는 회귀를 잡는다. docker가 있으면 debian 컨테이너(--rm)에
-#   도구를 설치해 돌리고(저장소는 마운트하지 않고 tar로 넣는다), 없으면 그 기계의 도구로 돈다.
+# selftest-linux: Linux CI runner(라벨 alice-linux)에서 같은 시험을 돌려 macOS 전용 명령이 끼어드는 회귀를 잡는다. docker가 있으면 debian 컨테이너(--rm)에
+#   도구를 설치해 돌리고(저장소는 마운트하지 않고 tar로 넣는다), 없으면 그 기계의 도구로 돈다. 배포 runner(라벨 Linux)에는 job을 보내지 않는다.
 # docs/만 바뀐 PR·push는 시험 단계를 건너뛴다. job은 늘 시작해 성공으로 끝난다(paths-ignore와 달리 필수 check가 대기로 남지 않는다).
 # 이 저장소에서는 skills/ 아래 .md가 코드라 docs/만 본다.
 name: selftest
@@ -54,7 +54,7 @@ jobs:
         run: bash skills/init/scripts/selftest.sh
 
   selftest-linux:
-    runs-on: [self-hosted, Linux]
+    runs-on: [self-hosted, alice-linux]
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
