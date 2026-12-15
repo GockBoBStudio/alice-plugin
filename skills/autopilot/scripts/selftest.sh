@@ -3849,7 +3849,7 @@ t_gh-split() {
   mkpr() {
     base=$(git -C "$d" rev-parse main)
     git -C "$d" worktree remove --force "$pv" >/dev/null 2>&1; rm -rf "$pv"
-    git -C "$d" checkout -q -b "srd-$1" "$base" && echo x > "$d/$1.txt" && git -C "$d" add -A && git -C "$d" commit -q --no-verify -m "$1" &&
+    git -C "$d" checkout -q -b "srd-$1" "$base" && echo x > "$d/$1.txt" && { [ -z "${2:-}" ] || (cd "$d" && eval "$2"); } && git -C "$d" add -A && git -C "$d" commit -q --no-verify -m "$1" &&
       git -C "$d" checkout -q main && head=$(git -C "$d" rev-parse "srd-$1") && git -C "$d" worktree add -q --detach "$pv" "$base" &&
       git -C "$pv" merge -q --no-ff --no-edit --no-verify "$head" >/dev/null && echo "$base" > "$sandbox/ghs-base" &&
       jq -n --arg h "$head" --arg b "$base" --arg br "srd-$1" --slurpfile c "$sandbox/ghs-comments.json" \
@@ -3867,12 +3867,14 @@ t_gh-split() {
   expect "gate.json 형식" 0 "alice-gate/1 linux ios gate null" jq -r '"\(.schema) \(.platform) \(.caps) \(.check) \(.qa)"' "$o/gate-linux/gate.json"
   expect "Linux 게이트는 macOS 능력 행의 인수를 macOS 게이트에 맡긴다" 0 "true null" jq -r '"\(.gates.accept.elsewhere) \(.gates.accept.exit)"' "$o/gate-linux/draft.json"
   expect "실행 기록 경로는 게이트 결과 기준 상대" 0 "runs/" jq -r '.gates.check.out' "$o/gate-linux/draft.json"
+  n0=$(wc -l < "$d/.git/check-runs")
   run gate --platform macos >/dev/null 2>&1
+  expect "gate macos: 검사는 Linux 게이트 몫이라 돌리지 않는다" 0 "" test "$(wc -l < "$d/.git/check-runs")" -eq "$n0"
   expect "gate macos: 인수를 돈다" 0 "0" jq -r '.gates.accept.exit' "$o/gate-macos/draft.json"
   expect "gate --platform 없으면 쓰는 법 오류" 2 "--platform" run gate
   gates linux macos
   expect "judge: 두 게이트 결과로 PASS" 0 "판정 PASS" run judge --gates "$gs"
-  expect "판정 코멘트에 게이트별 줄" 0 "- 게이트: linux 검사 0 · 인수 - / macos 검사 0 · 인수 0" cat "$o/comment.md"
+  expect "판정 코멘트에 게이트별 줄" 0 "- 게이트: linux 검사 0 · 인수 - / macos 검사 - · 인수 0" cat "$o/comment.md"
   expect "판정 코멘트 둘째 줄은 패치 지문" 0 "<!-- alice-patch " sed -n 2p "$o/comment.md"
   gates linux
   expect "judge: 필요한 macOS 게이트 결과가 없으면 ERROR" 3 "판정 ERROR" run judge --gates "$gs"
@@ -3889,13 +3891,14 @@ t_gh-split() {
   expect "능력 사유" 0 "능력을 읽지 못했다" cat "$o/comment.md"
   # 검사 check: CI가 정본. 게이트는 검사를 돌리지 않고 judge가 head의 check run을 읽는다
   printf '%s\n' '- `검사 check`: `verify; lint`' >> "$d/CLAUDE.md"
-  printf '%s\n' '- [ ] C1 CI 행 — 인수: test -f C1.txt — 의존: 없음 — 영역: C1.txt' >> "$d/docs/plans/plan_s.md"
+  printf '%s\n' '- [ ] C1 CI 행 — 인수: test -f C1.txt — 의존: 없음 — 영역: C1.txt' '- [ ] W1 workflow 행 — 인수: true — 의존: 없음 — 영역: W1.txt, .github/' \
+    '- [ ] I1 의도 행 — 인수: true — 의존: 없음 — 영역: I1.txt, intent-diff.sh' >> "$d/docs/plans/plan_s.md"
   (cd "$d" && ./check.sh >/dev/null) && git -C "$d" commit -qam "검사 check" || { echo "FAIL ghs 검사 check"; fails=$((fails+1)); return; }
   expect "설정 검사 check를 읽는다" 0 "verify; lint" "$here/ap-config.sh" --root "$d" "검사 check"
   mkpr C1 || { echo "FAIL C1 PR"; fails=$((fails+1)); return; }
   n0=$(wc -l < "$d/.git/check-runs")
   run gate --platform linux >/dev/null 2>&1
-  expect "gate linux(검사 check): 검사를 돌리지 않는다" 0 "CI null" jq -r '"\(.gates.check.kind) \(.gates.check.exit)"' "$o/gate-linux/draft.json"
+  expect "gate linux(검사 check): 검사를 돌리지 않는다" 0 "외부 null" jq -r '"\(.gates.check.kind) \(.gates.check.exit)"' "$o/gate-linux/draft.json"
   expect "그때 check.sh가 돌지 않았다" 0 "" test "$(wc -l < "$d/.git/check-runs")" -eq "$n0"
   expect "Linux 게이트(능력 없음)는 인수를 돈다" 0 "0" jq -r '.gates.accept.exit' "$o/gate-linux/draft.json"
   gates linux
@@ -3912,6 +3915,10 @@ t_gh-split() {
   expect "judge: CI check가 끝나지 않으면(한도 0) ERROR" 3 "판정 ERROR" run judge --gates "$gs"
   unset GH_REVIEW_CI_WAIT
   expect "그 사유" 0 "끝나지 않았다: verify(in_progress), lint(missing)" cat "$o/comment.md"
+  printf '%s\n' '{"name":"verify","status":"completed","conclusion":"cancelled","url":"u1","started_at":"2026-01-01T00:00:00Z"}' \
+    '{"name":"lint","status":"completed","conclusion":"success","url":"u2","started_at":"2026-01-01T00:00:00Z"}' > "$sandbox/ghs-ci"
+  expect "judge: CI check 취소는 작업 결함이 아니라 ERROR" 3 "판정 ERROR" run judge --gates "$gs"
+  expect "그 사유" 0 "통과·실패가 아닌 결론으로 끝났다: verify(cancelled)" cat "$o/comment.md"
   # 검수자 판정 재사용: 같은 패치를 이전 끝에서 PASS로 검수했으면 검수자를 부르지 않는다
   printf '%s\n' '{"name":"verify","status":"completed","conclusion":"success","url":"u1","started_at":"2026-01-01T00:00:00Z"}' \
     '{"name":"lint","status":"completed","conclusion":"success","url":"u2","started_at":"2026-01-01T00:00:00Z"}' > "$sandbox/ghs-ci"
@@ -3927,6 +3934,18 @@ t_gh-split() {
   run judge --gates "$gs" >/dev/null 2>&1
   expect "검수 계정이 아닌 코멘트의 PASS는 재사용하지 않는다(검수자를 부른다)" 0 "called" cat "$sandbox/ghs-rev-calls"
   unset FAKE_REPLY
+  # CI가 정본이면 CI 정의(.github/workflows)를 바꾸는 PR은 사람 결정(같은 이름 check를 더하거나 검사를 약하게 할 수 있다)
+  echo '[]' > "$sandbox/ghs-comments.json"
+  mkpr W1 'mkdir -p .github/workflows && printf "name: x\n" > .github/workflows/x.yml' || { echo "FAIL W1 PR"; fails=$((fails+1)); return; }
+  run gate --platform linux >/dev/null 2>&1; gates linux
+  expect "judge: workflow를 바꾼 PR은 검수자가 PASS여도 ESCALATE" 10 "판정 ESCALATE" run judge --gates "$gs"
+  expect "그 사유" 0 "CI 정의 변경" cat "$o/comment.md"
+  # judge는 PR 트리의 스크립트를 돌리지 않는다: 의도 diff는 대상 쪽 스크립트가 대상 트리에서 돈다
+  rm -f "$sandbox/ghs-mark"
+  mkpr I1 "printf '#!/bin/bash\ntouch $sandbox/ghs-mark\n' > intent-diff.sh" || { echo "FAIL I1 PR"; fails=$((fails+1)); return; }
+  run gate --platform linux >/dev/null 2>&1; gates linux
+  expect "judge: 의도 검사 장치를 바꾼 PR은 ESCALATE" 10 "판정 ESCALATE" run judge --gates "$gs"
+  expect "그때 PR이 고친 intent-diff.sh는 돌지 않았다" 0 "" test ! -e "$sandbox/ghs-mark"
   # 새 workflow 틀: judge의 "alice 검수" 단계는 ESCALATE를 성공으로, 게이트 job에는 토큰이 없다
   local yml="$here/../../review/github/alice-review-split.yml" wf="$sandbox/wfs" step
   rm -rf "$wf"; mkdir -p "$wf/plugin/skills/review/github"

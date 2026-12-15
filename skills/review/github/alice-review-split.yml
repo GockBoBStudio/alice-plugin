@@ -67,6 +67,7 @@ jobs:
           name: alice-gate-linux
           path: ${{ runner.temp }}/alice-gate/gate-linux
           if-no-files-found: ignore
+          overwrite: true
 
   gate-macos:
     needs: route
@@ -95,6 +96,7 @@ jobs:
           name: alice-gate-macos
           path: ${{ runner.temp }}/alice-gate/gate-macos
           if-no-files-found: ignore
+          overwrite: true
 
   judge:
     needs: [route, gate-linux, gate-macos]
@@ -162,3 +164,4 @@ jobs:
           name: alice-review-${{ github.event.pull_request.number }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/alice-review
           if-no-files-found: ignore
+          overwrite: true

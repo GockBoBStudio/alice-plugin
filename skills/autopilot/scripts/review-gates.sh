@@ -9,7 +9,7 @@
 #   --config-root: "환경 준비"·"환경 진단"·"검사"·"전체 검사"·"통합 필요"와 행의 인수는 여기(대상 쪽)에서 읽는다. 끝이 고친 검사로 돌지 않게 한다.
 #   --row가 없으면(행에 묶이지 않은 PR) 인수와 영역·겹침 점검을 건너뛰고(T1 경로·의도 diff는 본다) 초안 row는 --target 이름 대신 "-"가 아닌 주어진 값을 쓴다.
 #   --no-prep: "환경 준비"·"환경 진단"을 건너뛴다(환경이 따로 준비했을 때: 예 Actions 단계).
-#   --no-check: 검사는 바깥(CI, 설정 "검사 check")이 정본이다. 검사·통합 필요·문서 검사를 돌리지 않고 check는 {kind: "CI", external: true}.
+#   --no-check: 검사는 다른 곳(CI(설정 "검사 check") 또는 다른 플랫폼 게이트)이 돈다. 검사·통합 필요·문서 검사를 돌리지 않고 check는 {kind: "외부", external: true}.
 #     준비·진단은 돌릴 인수가 있을 때만 돈다. 검사 결과가 없으므로 이 초안의 gates_ok는 false다(판정 job이 CI 결과로 다시 만든다).
 #   --no-accept: 인수는 다른 게이트(플랫폼)가 돈다. accept는 {kind, cmd: null, elsewhere: true}.
 #   --results <파일>: 아무 명령도 돌리지 않고(준비·진단·검사·인수·통합 필요) 파일의 {prep, doctor, check, accept, prerequisite, error, platforms}를
@@ -94,8 +94,8 @@ if [ "$merge" != conflict ] && [ -z "$error" ] && [ "$no_prep" -eq 0 ] && { [ "$
   gate_environment "$cfg_root" "$p" "$prefix" || exit 2
 fi
 if [ "$merge" != conflict ] && [ -z "$error" ] && [ "$pick" = CI ]; then
-  say "검사는 CI(설정 검사 check)가 정본이다: 돌리지 않는다"
-  check=$(jq -n '{kind: "CI", cmd: null, exit: null, out: null, external: true}')
+  say "검사는 다른 곳(CI 또는 다른 게이트)이 돈다: 돌리지 않는다"
+  check=$(jq -n '{kind: "외부", cmd: null, exit: null, out: null, external: true}')
 elif [ "$merge" != conflict ] && [ -z "$error" ] && [ "$pick" = 생략 ]; then
   say "문서만 바뀌었다(문서 검사: 생략): 검사를 건너뛴다"
   check=$(gate_skipped)

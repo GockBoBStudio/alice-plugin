@@ -150,7 +150,8 @@ if [ "$mode" = gate ]; then
   [ -z "$caps_err" ] || say "$caps_err"
   gout="$out/gate-$platform"; rm -rf "$gout"; mkdir -p "$gout" || die "$gout 을 만들 수 없다"
   gflags=()
-  [ -z "$ci_checks" ] || gflags+=(--no-check)
+  # 검사: CI가 정본이면 어느 게이트도, 아니면 Linux 게이트만 돈다(macOS 게이트는 macOS에서만 되는 인수·QA만)
+  { [ -z "$ci_checks" ] && [ "$platform" = linux ]; } || gflags+=(--no-check)
   [ "$platform" != linux ] || [ "$need_macos" != true ] || gflags+=(--no-accept)
   [ -z "$no_prep" ] || gflags+=(--no-prep)
   grc=0
@@ -212,9 +213,14 @@ if [ "$mode" = judge ]; then
       sleep "${GH_REVIEW_CI_SLEEP:-30}"
     done
   fi
+  # failure만 검사 실패(FAIL 근거)다. 취소·시간 초과·승인 대기 같은 결론은 작업 결함이 아니라 ERROR
+  if [ "$ci" != null ]; then
+    other=$(printf '%s' "$ci" | jq -r '[.[] | select((.conclusion // "") as $c | ["success", "skipped", "neutral", "failure"] | index($c) | not) | "\(.name)(\(.conclusion))"] | join(", ")')
+    [ -z "$other" ] || { addr "CI check가 통과·실패가 아닌 결론으로 끝났다: $other"; ci='null'; }
+  fi
   # 결과 합치기: 실패한 것이 앞선다. 인수는 실제로 돈 게이트의 것
   jq -s -c --arg jerr "$jerr" --argjson ci "$ci" --arg names "$ci_checks" '
-    def pick(f): ([.[] | f | select(. != null and .exit != 0)] | first) // ([.[] | f | select(. != null)] | first) // null;
+    def pick(f): ([.[] | f | select(. != null and .external != true and .exit != 0)] | first) // ([.[] | f | select(. != null and .external != true)] | first) // null;
     {prep: pick(.gates.prep), doctor: pick(.gates.doctor),
      check: (if $names == "" then pick(.gates.check)
              elif $ci == null then null
@@ -229,6 +235,14 @@ if [ "$mode" = judge ]; then
   env -u CLAUDE_CODE_OAUTH_TOKEN -u ANTHROPIC_API_KEY -u GH_TOKEN -u GITHUB_TOKEN CAPS="$caps" \
     "$lib/review-gates.sh" --dir "$dir" --config-root "$cfg_root" --head "$head" --base "$base" --merge "$merge" \
     ${row:+--row "$row"} --target "PR ${pr:-local}" --runs "$out/runs/$label" --out "$draft" --results "$tmp/results.json" >&2 || grc=$?
+  # 검사를 CI가 정본으로 맡으면 CI 정의를 바꾸는 PR은 사람 결정이다(PR의 workflow는 병합 ref에서 읽혀 자기 검사를 약하게 하거나 같은 이름 check를 더할 수 있다)
+  if [ -n "$ci_checks" ] && [ -f "$draft" ]; then
+    wf=$(git -C "$dir" -c core.quotepath=off diff --no-renames --name-only "$(jq -r '.merge_base' "$draft")" "$head" -- .github/workflows .github/actions 2>/dev/null | paste -sd, -)
+    if [ -n "$wf" ]; then
+      jq --arg wf "$wf" '.t1 = true | .needs_judgment += ["t1: CI 정의 변경(검사 check가 정본): " + $wf]' "$draft" > "$draft.t" && mv "$draft.t" "$draft" || die "초안을 고치지 못했다"
+      [ "$grc" -ne 0 ] || grc=10
+    fi
+  fi
 else
 # 게이트는 PR 코드(검사·인수·준비)를 돌린다: 검수자 로그인 토큰·GitHub 토큰을 넘기지 않는다.
 env -u CLAUDE_CODE_OAUTH_TOKEN -u ANTHROPIC_API_KEY -u GH_TOKEN -u GITHUB_TOKEN CAPS="$caps" \

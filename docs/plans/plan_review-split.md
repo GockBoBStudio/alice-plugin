@@ -21,7 +21,7 @@
 - [x] 5 judge: head의 정본 CI check를 GitHub API로 읽는다(기다림 한도). 실패면 FAIL, 없음·시간 초과면 ERROR. artifact 검증(schema·head·base·merge·필요 플랫폼), 설치본 무결성 확인
 - [x] 6 판정 재사용: 같은 패치(트리 같음)에 이미 PASS 판정 코멘트가 있으면 게이트·검수자를 다시 돌리지 않는다(대상이 움직인 rebase·병합 갱신)
 - [x] 7 workflow 틀 skills/review/github/alice-review-split.yml(job별 권한, 포크·draft 조건, !cancelled, ESCALATE 성공 처리, QA 자리)
-- [x] 8 selftest: 능력, route·gate·judge, CI check 읽기(가짜 gh), 판정 재사용, 새 틀 ESCALATE→성공, 옛 단일 흐름 회귀. 로컬·Linux 전체 통과
+- [x] 8 selftest: 능력, route·gate·judge, CI check 읽기(가짜 gh), 판정 재사용, 새 틀 ESCALATE→성공, 옛 단일 흐름 회귀. 로컬 전체 통과(Linux는 push 뒤 selftest-linux로 확인)
 - [x] 9 문서: github/README.md, review SKILL, init 안내(검사 check·능력 키), autopilot SETUP
 - [ ] 10 P1(D1 뒤): 시험 PR에서 맥미니 + alice-runner-01-gate·review로 실제 통과(PASS·ESCALATE·macOS 능력 행). 공유 파일 §3에 P1 완료와 PR 번호
 - [ ] 11 P2(D1 뒤): selftest.yml selftest-linux를 [self-hosted, alice-linux]로

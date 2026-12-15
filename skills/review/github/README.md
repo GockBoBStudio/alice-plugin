@@ -21,7 +21,7 @@ GitHub PR을 쓰는 저장소에서 [검수 스킬](../SKILL.md)을 PR 이벤트
    능력은 계획 행 칸 `— 능력: ios, gui-macos`, 없으면 설정 `능력`이다(어휘·플랫폼 대응의 정본은 `autopilot/scripts/caps.sh`).
    `gui-macos`·`ios`가 있으면 macOS 게이트도 돈다. 그 밖(`android`·없음)은 Linux 게이트만. 게이트는 능력을 `CAPS` 환경변수로 환경 진단에 넘긴다.
 2. `gate-linux`·`gate-macos`(`gh-review.sh gate --platform …`): 토큰 없이 준비·진단·검사·인수를 돌리고 게이트 결과를 artifact로 올린다.
-   macOS 능력 행의 인수는 macOS 게이트가 돈다(Linux 게이트는 맡긴다). 자리: 나중에 이 job 안에서 AI가 앱을 띄워 확인하는 실사용 QA(Linux Xvfb, macOS 시뮬레이터)가 `gate.json`의 `qa`에 보고·스크린샷을 남긴다.
+   검사는 Linux 게이트만 돈다(`검사 check`가 있으면 어느 게이트도 돌지 않는다). macOS 게이트는 macOS에서만 되는 인수(와 나중의 QA)만 돈다. macOS 능력 행의 인수는 macOS 게이트가 돈다(Linux 게이트는 맡긴다). 자리: 나중에 이 job 안에서 AI가 앱을 띄워 확인하는 실사용 QA(Linux Xvfb, macOS 시뮬레이터)가 `gate.json`의 `qa`에 보고·스크린샷을 남긴다.
 3. `judge`(`gh-review.sh judge --gates …`): 병합 ref를 다시 체크아웃하고(PR 코드는 돌리지 않는다) 게이트 결과에서 실행 결과(exit·출력)만 받는다.
    능력·T1·의도 diff·영역·인수 종류·승인 줄은 대상 쪽에서 다시 계산한다. 필요한 게이트 결과가 없거나 head·base·병합·능력이 어긋나면 ERROR. 그 뒤는 단일 흐름과 같다(검수자 → 가역성 → 승인 → 확정 → 병합 → 코멘트).
    시작 단계에서 플러그인 설치본에 커밋하지 않은 변경이 없는지 본다(설치본은 runner 계정이 쓸 수 없게 둔다).
@@ -29,7 +29,9 @@ GitHub PR을 쓰는 저장소에서 [검수 스킬](../SKILL.md)을 PR 이벤트
 ### 검사는 CI가 정본 (설정 `검사 check`)
 작업 쪽(row-check)이 검사를 돌리고, PR에서 CI가 한 번 더 돈다. 검수가 같은 검사를 또 돌리지 않도록 설정 `검사 check`에 정본 CI check run 이름(`;`로 나열)을 적는다.
 그러면 게이트는 검사를 건너뛰고(준비·진단은 돌릴 인수가 있을 때만), judge가 그 head의 check run을 GitHub API로 기다려 읽는다(`GH_REVIEW_CI_WAIT`초, 기본 2700).
-같은 이름이 여럿이면 가장 늦게 시작한 것, `success`·`skipped`·`neutral`은 통과, 그 밖의 결론은 검사 실패(FAIL 근거), 끝나지 않거나 없으면 ERROR.
+같은 이름이 여럿이면 가장 늦게 시작한 것, `success`·`skipped`·`neutral`은 통과, `failure`는 검사 실패(FAIL 근거), 취소·시간 초과 같은 그 밖의 결론과 끝나지 않거나 없음은 ERROR.
+여기 적는 check는 모든 PR에서 돌아야 한다(paths-ignore·조건으로 빠지면 judge가 기다림 한도까지 기다린 뒤 ERROR).
+PR의 workflow는 병합 ref에서 읽히므로 PR이 자기 검사를 약하게 하거나 같은 이름 check를 더할 수 있다: 이 키가 있으면 `.github/workflows`·`.github/actions`를 바꾼 PR은 T1(사람 결정)이다.
 키가 없으면 게이트가 지금처럼 검사까지 돈다(CI가 PR에서 돌지 않는 프로젝트). 판정 job에는 `checks: read` 권한이 있어야 한다.
 
 ### 판정 재사용
