@@ -42,7 +42,7 @@ description: 행 브랜치(또는 PR)를 작업 세션과 문맥을 나누지 �
 
 지시 본문은 [reviewer.md](reviewer.md) 하나다. 환경마다 띄우는 방법만 다르다.
 - 환경 1(로컬 autopilot): 메인이 reviewer.md 원문에 검수 자료(행 원문·diff 명령·제출 보고·판정 초안 경로·보호 원칙·주의사항)를 붙여 새 문맥 서브에이전트로 띄운다.
-- 환경 2(GitHub PR): `github/gh-review.sh`가 같은 원문에 PR 자료를 붙여 `claude -p`로 돌린다([github/README.md](github/README.md)). 게이트와 판정을 job으로 나누는 틀(`alice-review-split.yml`: route·플랫폼별 게이트·judge, 설정 `검사 check`면 검사는 CI가 정본)도 있다.
+- 환경 2(GitHub PR): `github/gh-review.sh`가 같은 원문에 PR 자료를 붙여 `claude -p`로 돌린다([github/README.md](github/README.md)). 게이트와 판정을 job으로 나누는 틀(`alice-review-split.yml`: route·플랫폼별 게이트·judge, 설정 `검사 check`면 검사는 CI가 정본, 행 칸 `확인`과 설정 `실사용 준비`면 게이트에서 AI 실사용 QA)도 있다.
 
 ## 환경
 

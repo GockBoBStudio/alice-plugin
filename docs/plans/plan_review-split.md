@@ -26,5 +26,18 @@
 - [x] 10 P1(D1 뒤): 시험 PR에서 맥미니 + alice-runner-01-gate·review로 실제 통과(PASS·ESCALATE·macOS 능력 행). 공유 파일 §3에 P1 완료와 PR 번호
 - [x] 11 P2(D1 뒤): selftest.yml selftest-linux를 [self-hosted, alice-linux]로
 - [x] 12 PR(#12 구현, #13 P2, #14 검수 설정, 시험 #15·#16·#17)
-- [ ] 보류 13 AI 실사용 QA(Linux Xvfb·Playwright, macOS 시뮬레이터, 스크린샷을 판정·PR 코멘트에): 이번엔 qa 자리만. 게이트 계정의 claude 토큰 문제(공유 파일 §4 Q4)가 먼저 풀려야 한다
+- [ ] 13 AI 실사용 QA(2026-12-16 보류 풀림, 공유 파일 §4 Q9). 정한 것(사용자 확인):
+  - 대상: 옵트인. 계획 행 칸 "— 확인: <화면에서 볼 것>"이 있고 설정 "실사용 준비"(앱을 띄우는 명령)가 있을 때만 돈다. 지금 저장소들은 동작이 바뀌지 않는다.
+  - 무게: 판정의 증거. QA 보고는 PR 코드가 도는 게이트에서 만들어지므로 PR 쪽 자료로 표시한다. 재현되는 결함을 보이면 FAIL, QA가 못 돌면(앱이 안 뜸·보고 없음) ERROR, QA 통과만으로 PASS는 아니다.
+  - 스크린샷: judge가 저장소의 전용 브랜치 alice-qa(main과 이력 분리)에 올려 판정 코멘트에 이미지로 넣는다. 못 올리면 artifact 링크.
+  - 도구: 앱은 QA 단계가 먼저 띄운다. claude는 브라우저 조작(Playwright MCP)과 플러그인 화면 도구(qa-screen.sh: 스크린샷·클릭·입력)만, 셸·쓰기·웹은 없다.
+  - 토큰: 같은 CLAUDE_CODE_OAUTH_TOKEN을 QA 단계 env에만. 게이트 본체(인수)에는 계속 주지 않는다. GitHub 쓰기·병합은 judge만.
+- [x] 13a 행 칸 "확인"(ap-status.sh --qa, plan-lint), 설정 키 "실사용 준비"·"실사용 주소"·"실사용 시간"
+- [x] 13b qa-screen.sh(Linux X: shot·click·type·key·windows) · qa.sh(Xvfb, 앱 띄우기·주소 기다리기, claude를 조작 도구만으로, 보고 JSON, gate.json qa·스크린샷)
+- [x] 13c judge: QA 요구를 대상 쪽에서 다시 계산, 요구했는데 없음·오류면 ERROR, 보고를 검수자 프롬프트에(PR 쪽 자료 표시), reviewer.md 규칙
+- [x] 13d 스크린샷을 alice-qa 브랜치에 올려 코멘트에 이미지(못 올리면 artifact 링크)
+- [x] 13e 틀: gate-linux QA 단계(토큰은 그 단계만, node·Playwright 브라우저는 job이 설치), README·init·review SKILL 문서
+- [x] 13f selftest: 가짜 claude·가짜 gh로 QA 경로(요구·없음·오류·결함·이미지 올리기), 옛 흐름 회귀
+- [ ] 13g 실제 시험: 장비 Q9 준비 뒤 alice-plugin에 정적 페이지(docs/qa-fixture, 설정 실사용 준비·주소)와 시험 행(docs/autopilot/plan_qa.md p1-qa·p1-qa-bad)으로 PR → 스크린샷 달린 판정, 결함 넣은 PR → FAIL
+- [ ] 보류 13h macOS 시뮬레이터 QA: Linux 뒤. 맥미니 계정에 조직 admin gh 토큰이 있어(§4 Q5) 토큰 가진 claude가 PR 앱을 조작하는 위험을 먼저 정한다
 - [ ] 보류 14 Windows 게이트

@@ -45,6 +45,9 @@ T1 경로	선택	되돌리기 어려운 변경의 경로 glob(공백으로 나�
 PR 직렬	선택	켬 또는 끔(없으면 켬). PR 모드에서 켬이면 pr-row.sh submit이 다른 행이 PR 대기인 동안 제출을 미룬다(exit 31): 구현·검사는 병렬, 검수 job은 한 번에 하나라 앞 PR 병합 때마다 뒤 PR이 다시 검수받지 않는다	끔
 검수 환경	선택	행 검수·병합을 어디서 하나: `로컬`(없으면 이것. 메인이 review 스킬로 검수하고 merge-row.sh로 병합) 또는 `github-pr`(행 브랜치를 push해 PR을 열고 PR 검수 job(review/github/alice-review.yml)의 판정·병합을 따른다. pr-row.sh, SKILL §3b)	github-pr
 검사 check	선택	PR 검수(review/github)에서 기계 검사의 정본으로 볼 CI check 이름(GitHub check run 이름, ;로 나열). 있으면 검수 게이트가 "검사"를 다시 돌리지 않고 판정이 그 head의 check 결과를 읽는다(실패면 FAIL, 끝나지 않거나 없으면 ERROR). 없으면 게이트가 "검사"를 돈다	verify; verify-linux
+실사용 준비	선택	AI 실사용 QA(PR 검수의 게이트 QA 단계)에서 앱을 띄우는 명령. PR 체크아웃 루트에서 뒤에 띄워 두고(DISPLAY는 Xvfb), QA가 끝나면 끈다. 계획 행에 "— 확인: …" 칸이 있고 이 키가 있을 때만 QA가 돈다(review/github README)	npm run preview -- --port 4173
+실사용 주소	선택	QA가 브라우저로 열 앱 주소(http:// 또는 https://). 있으면 응답할 때까지 기다린 뒤 QA를 시작하고, 없으면 데스크톱 앱으로 보고 화면 도구만 쓴다	http://127.0.0.1:4173
+실사용 시간	선택	QA 한 번의 시간 한도(초, 양의 정수, 없으면 900). 앱 준비 기다림은 따로 120초	600
 능력	선택	계획 행에 "— 능력: …" 칸이 없거나 PR이 행에 묶이지 않을 때 쓰는 플랫폼 능력(쉼표로 나열, caps.sh 어휘: gui-macos·ios는 macOS 게이트, android는 Linux 게이트). PR 검수가 게이트 job을 고르고 게이트에 CAPS 환경변수로 넘긴다	android
 절전 방지	선택	절전 방지 명령(옵션만). ap-start.sh가 -w <Claude 세션 pid>를 덧붙인다. -t·-d·-w가 든 값은 무시한다. 없으면 caffeinate -ims	caffeinate -ims
 EOF
@@ -58,7 +61,8 @@ valid() {
   local k="$1" v="$2" t seen=" "
   [ -n "$v" ] || return 1
   case "$k" in
-    "시간 한도"|"검사 목표 시간") case "$v" in *[!0-9]*) return 1 ;; esac; [ "$v" -gt 0 ] ;;
+    "실사용 주소") case "$v" in http://?*|https://?*) case "$v" in *[[:space:]]*) return 1 ;; esac ;; *) return 1 ;; esac ;;
+    "시간 한도"|"검사 목표 시간"|"실사용 시간") case "$v" in *[!0-9]*) return 1 ;; esac; [ "$v" -gt 0 ] ;;
     "리포트") [ "$v" = "켜기" ] || [ "$v" = "끄기" ] ;;
     "병렬"|"PR 직렬") [ "$v" = "켬" ] || [ "$v" = "끔" ] ;;
     "검수 환경") [ "$v" = "로컬" ] || [ "$v" = "github-pr" ] ;;
