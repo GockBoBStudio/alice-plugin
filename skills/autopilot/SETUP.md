@@ -18,7 +18,7 @@
 - [ ] 검사 시간(선택): `row-check.sh`는 통과한 검사의 걸린 시간을 `.autopilot/check-times.tsv`에 남기고, 같은 종류 최근 통과 중앙값보다 1.5배 이상·60초 이상 늘면 경고한다(프로젝트마다 다른 절대 기준 대신 자기 기준선). 절대 목표가 있으면 `검사 목표 시간`(초)을 둔다: 넘으면 경고하고 메인이 최종 보고에 검사 시간 줄이기 행을 제안한다.
 - [ ] PR 모드 제출(선택): `PR 직렬`이 없거나 `켬`이면 다른 행이 PR 대기인 동안 submit을 미룬다(exit 31, 검수 job 한 번에 하나). 검수 runner가 여러 대라 동시 검수를 원하면 `끔`.
 - [ ] 문서만 바뀐 변경(선택): `문서 검사`를 두면 행·검수·반영의 바뀐 파일이 전부 문서·계획일 때(분류는 `scripts/change-kind.sh`, .md가 코드인 경로는 `코드 경로` glob) `검사`와 준비·진단 대신 그 명령을 돌린다. 계획 파일이 바뀌었으면 `plan-lint.sh`가 먼저 돈다. 값이 `생략`이면 명령 없이 통과한다(계획이 바뀌었으면 lint만). `도장 확인`이 있으면 쓰지 않는다. 커밋 hook이 검사 도장을 요구하는 프로젝트는 이 키를 두지 않거나 그 명령이 도장을 남기게 한다. 판정 초안의 `gates.check.kind`가 고른 검사(검사·전체 검사·문서·생략)를 남긴다.
-  프로젝트 자체 CI는 플러그인이 정하지 않는다. 필수 check job을 `paths-ignore`로 빼면 건너뛴 PR이 대기로 남으니, job은 늘 시작하고 첫 단계에서 바뀐 파일을 보고 뒤 단계를 `if:`로 건너뛰게 한다(이 저장소의 `.github/workflows/selftest.yml`이 예).
+  프로젝트 자체 CI는 플러그인이 정하지 않는다. 필수 check job을 `paths-ignore`로 빼면 건너뛴 PR이 대기로 남으니, job은 늘 시작하고 첫 단계에서 바뀐 파일을 보고 뒤 단계를 `if:`로 건너뛰게 한다(이 저장소의 `.github/workflows/selftest.yml`이 예). 그 check를 `검사 check`에 적으면 judge가 이 결과를 검사로 쓴다: [PR CI 만들기](../review/github/README.md#pr-ci-만들기-검사-check의-정본).
 - [ ] 준비·진단 실패와 기계 전제 부족의 판정은 [verdict.md](../review/verdict.md#환경-error와-전제-없음)를 따른다. 산출물은 무시하고 `row-commit.sh <행> --preview`로 영역 밖 새 경로를 확인한다.
 - [ ] CLAUDE.md 보호 원칙 절: `보호 원칙` 키에 적은 제목으로 `## <제목>` 절을 만들고 실행자 브리프에 항상 넣을 규칙(글머리 줄·표)을 적는다. 없거나 비면 `ap-start.sh`가 막는다(exit 2).
 - [ ] `scripts/ap-start.sh`가 exit 0인지 본다(설정·보호 원칙 절, claude-hook 등록과 이 세션에서 도는지, `.autopilot/` 무시, 도장 hook을 확인하고 고칠 줄을 낸다). claude-hook은 플러그인 alice의 `hooks/hooks.json`이 걸고, CLAUDE.md에 `## autopilot` 절이 없는 프로젝트에서는 아무것도 하지 않는다.
