@@ -3,6 +3,8 @@
 #   PR 코드는 게이트 job에서만 돈다(토큰 없음). judge는 게이트 결과(artifact)에서 실행 결과만 받고 T1·영역·능력은 대상 쪽에서 다시 계산한다.
 #   설정 "검사 check"가 있으면 검사는 CI가 정본이다: 게이트는 검사를 돌리지 않고 judge가 그 check 결과를 읽는다(README "나눈 job").
 # runner 라벨: 게이트는 PR 코드를 돌리는 계정, judge는 토큰을 쥔 계정에 둔다(같은 계정이면 게이트가 남긴 파일이 판정 때 토큰을 가진 채 돈다).
+# AI 실사용 QA(옵트인): 계획 행 칸 "확인"과 설정 "실사용 준비"가 있으면 gate-linux의 "AI 실사용 QA" 단계가 앱을 Xvfb에 띄우고 claude가 화면을 조작해
+#   보고·스크린샷을 게이트 결과에 남긴다(qa.sh). claude 토큰은 그 단계에만 준다. judge가 보고를 증거로 싣고 스크린샷을 alice-qa 브랜치에 올려 코멘트에 건다.
 # ALICE_PLUGIN_DIR: 플러그인 경로(저장소 변수 vars.ALICE_PLUGIN_DIR, 없으면 ~/.claude/skills/alice).
 name: alice review
 
@@ -28,6 +30,7 @@ jobs:
     outputs:
       caps: ${{ steps.route.outputs.caps }}
       macos: ${{ steps.route.outputs.macos }}
+      qa: ${{ steps.route.outputs.qa }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -55,11 +58,26 @@ jobs:
           persist-credentials: false
       # 스택별 도구 설치 단계는 init이 프로젝트에 맞춰 diff로 제안한다. gh-review.sh가 설정의 환경 준비 → 환경 진단을 실행한다(CAPS를 넘긴다).
       - name: alice 게이트
+        id: gate
         shell: bash
         run: |
           d="${ALICE_PLUGIN_DIR:-$HOME/.claude/skills/alice}"
           "$d/skills/review/github/gh-review.sh" gate --platform linux --dir . --out "$RUNNER_TEMP/alice-gate"
-      # 자리: 실사용 QA(Xvfb에서 앱·브라우저를 띄워 AI가 조작하고 스크린샷을 gate.json qa에 남긴다). 아직 없다.
+      # AI 실사용 QA: route가 qa=linux일 때만(행 칸 "확인" + 설정 "실사용 준비"). 브라우저 앱(설정 "실사용 주소")은 node로 Playwright MCP·chromium을 받는다.
+      # 앱을 띄우는 데 필요한 도구는 위 도구 설치 단계가 준다. 장비에는 Xvfb·xdotool·ImageMagick·claude CLI가 있어야 한다(README "AI 실사용 QA").
+      - uses: actions/setup-node@v4
+        if: needs.route.outputs.qa == 'linux'
+        with:
+          node-version: 22
+      - name: AI 실사용 QA
+        if: "!cancelled() && needs.route.outputs.qa == 'linux' && steps.gate.outcome == 'success'"
+        shell: bash
+        env:
+          # 토큰은 이 단계에만 준다(게이트 단계는 받지 않는다). claude는 화면 조작 도구만 쓴다. GitHub 토큰은 주지 않는다
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          d="${ALICE_PLUGIN_DIR:-$HOME/.claude/skills/alice}"
+          "$d/skills/review/github/qa.sh" --dir . --gate "$RUNNER_TEMP/alice-gate/gate-linux"
       - name: 게이트 결과
         if: always()
         uses: actions/upload-artifact@v4
@@ -88,7 +106,7 @@ jobs:
         run: |
           d="${ALICE_PLUGIN_DIR:-$HOME/.claude/skills/alice}"
           "$d/skills/review/github/gh-review.sh" gate --platform macos --dir . --out "$RUNNER_TEMP/alice-gate"
-      # 자리: 실사용 QA(시뮬레이터·GUI 앱을 AI가 조작하고 스크린샷을 gate.json qa에 남긴다). 아직 없다.
+      # 자리: macOS 실사용 QA(시뮬레이터·GUI 앱). 아직 없다(계획 13h): macOS 능력 행에 확인 칸을 쓰면 judge가 ERROR로 알린다.
       - name: 게이트 결과
         if: always()
         uses: actions/upload-artifact@v4
@@ -105,7 +123,7 @@ jobs:
     runs-on: [self-hosted, alice-review-linux]
     timeout-minutes: 120
     permissions:
-      contents: write   # PASS(가역)면 병합한다(--merge-on-pass). 비가역이면 병합하지 않고 사람에게 넘긴다
+      contents: write   # PASS(가역)면 병합한다(--merge-on-pass). 비가역이면 병합하지 않고 사람에게 넘긴다. AI 실사용 QA 스크린샷을 alice-qa 브랜치에 올린다
       pull-requests: write
       checks: read      # 설정 "검사 check"의 CI 결과를 읽는다
     env:

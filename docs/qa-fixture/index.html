@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="ko">
+<head><meta charset="utf-8"><title>alice QA 시험 페이지</title>
+<style>body{font-family:sans-serif;margin:40px} #status{margin-top:16px;font-weight:bold;color:#1a7f37}</style></head>
+<body>
+<h1>메모</h1>
+<p>alice-plugin의 AI 실사용 QA 시험용 페이지다(설정 실사용 준비가 띄운다).</p>
+<textarea id="memo" rows="4" cols="40" aria-label="메모"></textarea><br>
+<button id="save" type="button">저장</button>
+<div id="status" role="status"></div>
+<script>
+document.getElementById('save').addEventListener('click', function () {
+  var t = document.getElementById('memo').value.trim();
+  document.getElementById('status').textContent = t ? '저장됨: ' + t : '메모가 비었다';
+});
+</script>
+</body>
+</html>

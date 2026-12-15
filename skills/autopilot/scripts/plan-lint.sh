@@ -60,6 +60,7 @@ awk -v vocab="$("$here/caps.sh" vocab)" '
         }
       } else if (p ~ /^인수: *[^ ]/) has_acc = 1
       else if (sub(/^능력: */, "", p)) { gsub(/ +$/, "", p); m = split(p, c, /[, ]+/); for (k = 1; k <= m; k++) if (c[k] != "" && index(" " vocab " ", " " c[k] " ") == 0) bad("능력 \"" c[k] "\" 을 모른다(" vocab ")") }
+      else if (sub(/^확인: */, "", p)) { gsub(/ +$/, "", p); if (p == "") bad("행 " raw " 의 \"— 확인: \" 칸이 비었다(AI 실사용 QA로 화면에서 볼 것을 적는다)") }
       else if (sub(/^등급: */, "", p)) { gsub(/ +$/, "", p); if (p != "상" && p != "중" && p != "하") bad("등급은 상·중·하: \"" p "\"(dispatch.sh가 읽지 못한다)") }
     }
     if (!has_acc) bad("행 " raw " 에 \"— 인수: <명령|사람: …|비용: …>\" 칸이 없다")

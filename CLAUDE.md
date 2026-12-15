@@ -9,6 +9,9 @@
 - `보호 원칙`: `서브에이전트 브리프에 항상 넣을 규칙`
 - `시간 한도`: `3600`
 - `검수 환경`: `github-pr`
+- `실사용 준비`: `python3 -m http.server 8765 --bind 127.0.0.1 --directory docs/qa-fixture` (AI 실사용 QA 시험 페이지. 행에 "확인" 칸이 있을 때만 돈다)
+- `실사용 주소`: `http://127.0.0.1:8765/`
+- `실사용 시간`: `600`
 
 ## 서브에이전트 브리프에 항상 넣을 규칙
 - GitHub 호스팅 runner를 쓰지 않는다. workflow의 runs-on은 self-hosted 라벨만 쓴다.

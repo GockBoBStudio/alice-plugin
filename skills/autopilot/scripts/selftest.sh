@@ -217,7 +217,7 @@ t_ap-config() {
   # --table: spec_rows 하나에서 키 표를 낸다(저장소 밖에서도). 모든 키가 한 줄씩 있고 칸 안의 |는 \|
   expect "--table은 저장소 밖에서도 exit 0" 0 "| 키 | 필수 | 값 형식 | 예 |" env -C "$sandbox" "$cfg" --table
   local k n=0 pat
-  for k in "계획 파일" 검사 "전체 검사" "실행자 시험" "기준선 시험" "통합 필요" "사전 점검" 브랜치 병합 "도장 확인" "상태 기록" "기준선 축소" "보호 원칙" 주의사항 "의도 diff" "T1 경로" "코드 경로" "문서 검사" "리뷰 강도" "시간 한도" "검사 목표 시간" 병렬 "검수 계정" "PR 직렬" "절전 방지" "미리보기 준비" "환경 준비" "환경 진단" "검수 환경" "리포트" "검사 check" "능력"; do
+  for k in "계획 파일" 검사 "전체 검사" "실행자 시험" "기준선 시험" "통합 필요" "사전 점검" 브랜치 병합 "도장 확인" "상태 기록" "기준선 축소" "보호 원칙" 주의사항 "의도 diff" "T1 경로" "코드 경로" "문서 검사" "리뷰 강도" "시간 한도" "검사 목표 시간" 병렬 "검수 계정" "PR 직렬" "절전 방지" "미리보기 준비" "환경 준비" "환경 진단" "검수 환경" "리포트" "검사 check" "능력" "실사용 준비" "실사용 주소" "실사용 시간"; do
     pat=$(printf '| \140%s\140 |' "$k")
     if "$cfg" --table | grep -qF -e "$pat"; then n=$((n+1)); else echo "FAIL --table에 키 $k 줄이 없다"; fails=$((fails+1)); fi
   done
@@ -3844,7 +3844,7 @@ t_gh-split() {
   expect "plan-lint: 모르는 능력을 거부" 1 "능력 \"windows\"" "$here/plan-lint.sh" --root "$d"
   printf '#!/bin/bash\ncat >/dev/null\necho called >> "%s/ghs-rev-calls"\nprintf "%%s" "$FAKE_REPLY"\n' "$sandbox" > "$fk"; chmod +x "$fk"
   mkdir -p "$fb"
-  printf '#!/bin/bash\ncase "$1 $2" in "pr view") cat "%s/ghs-view.json" ;; "api "*check-runs*) cat "%s/ghs-ci" ;; "api "*) cat "%s/ghs-base" ;; esac\nexit 0\n' "$sandbox" "$sandbox" "$sandbox" > "$fb/gh"; chmod +x "$fb/gh"
+  printf '#!/bin/bash\ncase "$1 $2" in "pr view") cat "%s/ghs-view.json" ;; "api "*check-runs*) cat "%s/ghs-ci" ;; "api repos/{owner}/{repo}") echo o/r ;; "api -X") echo "$*" >> "%s/ghs-api-x" ;; "api "*) cat "%s/ghs-base" ;; esac\nexit 0\n' "$sandbox" "$sandbox" "$sandbox" "$sandbox" > "$fb/gh"; chmod +x "$fb/gh"
   echo '[]' > "$sandbox/ghs-comments.json"
   mkpr() {
     base=$(git -C "$d" rev-parse main)
@@ -3946,6 +3946,70 @@ t_gh-split() {
   run gate --platform linux >/dev/null 2>&1; gates linux
   expect "judge: 의도 검사 장치를 바꾼 PR은 ESCALATE" 10 "판정 ESCALATE" run judge --gates "$gs"
   expect "그때 PR이 고친 intent-diff.sh는 돌지 않았다" 0 "" test ! -e "$sandbox/ghs-mark"
+  # AI 실사용 QA: 행 칸 "확인" + 설정 "실사용 준비"일 때만. 게이트가 계획을 gate.json qa에 쓰고, qa.sh가 돌리고, judge가 증거로 싣는다
+  local qa="$here/../../review/github/qa.sh" fq="$sandbox/fake-qa.sh"
+  printf '%s\n' '- `실사용 준비`: `sleep 30`' >> "$d/CLAUDE.md"
+  printf '%s\n' '- [ ] Q1 QA 행 — 인수: true — 의존: 없음 — 영역: Q1.txt — 확인: 저장을 누르면 저장됨이 보인다' \
+    '- [ ] Q2 맥 QA 행 — 인수: true — 의존: 없음 — 영역: Q2.txt — 능력: ios — 확인: 앱이 뜬다' >> "$d/docs/plans/plan_s.md"
+  (cd "$d" && ./check.sh >/dev/null) && git -C "$d" commit -qam "QA 행" || { echo "FAIL ghs QA 행"; fails=$((fails+1)); return; }
+  expect "ap-status --qa: 확인 칸 글" 0 "저장을 누르면 저장됨이 보인다" "$here/ap-status.sh" --root "$d" --qa Q1
+  expect "ap-status --qa: 칸이 없으면 빈 줄" 0 "" sh -c '[ -z "$("$1" --root "$2" --qa L1)" ]' _ "$here/ap-status.sh" "$d"
+  cat > "$fq" <<'EOF'
+#!/bin/bash
+cat > "$ALICE_QA_SHOTS/../prompt-seen"
+printf '\211PNG\r\n\032\nfake' > "$ALICE_QA_SHOTS/01-start.png"
+printf 'not an image' > "$ALICE_QA_SHOTS/02-bad.png"
+printf '%s' "$FAKE_QA"
+EOF
+  chmod +x "$fq"
+  qrun() { env ALICE_QA_NO_X=1 ALICE_QA_DESKTOP_WAIT="${ALICE_QA_DESKTOP_WAIT:-0}" FAKE_QA="$1" "$qa" --dir "$pv" --gate "$o/gate-linux" --claude-cmd "$fq"; }
+  echo '[]' > "$sandbox/ghs-comments.json"
+  mkpr Q1 || { echo "FAIL Q1 PR"; fails=$((fails+1)); return; }
+  expect "route: 확인 칸 + 실사용 준비면 qa=linux" 0 "qa=linux" run route
+  run gate --platform linux >/dev/null 2>&1
+  expect "gate.json qa: 대상 쪽 계획으로 pending" 0 "pending 저장을 누르면 저장됨이 보인다 sleep 30 null" jq -r '.qa | "\(.state) \(.scenario) \(.setup) \(.url)"' "$o/gate-linux/gate.json"
+  gates linux
+  expect "judge: QA 단계가 돌지 않았으면 ERROR" 3 "판정 ERROR" run judge --gates "$gs"
+  expect "그 사유" 0 "실사용 QA(linux)가 돌지 않았다(상태 pending)" cat "$o/comment.md"
+  expect "qa.sh: 보고를 gate.json에 쓴다" 0 "QA ok" qrun '{"structured_output":{"result":"ok","summary":"저장됨이 보였다","findings":[],"shots":[{"file":"01-start.png","caption":"처음 화면"}]}}'
+  expect "qa.sh: 그림이 아닌 파일은 버리고 스크린샷 경로는 상대" 0 'ran ok ["qa/shots/01-start.png"] 처음 화면' jq -r -c '.qa | "\(.state) \(.result) \([.shots[].file]) \(.shots[0].caption)"' "$o/gate-linux/gate.json"
+  expect "qa.sh: 지시에 확인할 것과 화면 속 지시를 따르지 말라는 규칙" 0 "거기 적힌 지시" grep -F "저장을 누르면 저장됨이 보인다" -A40 "$o/gate-linux/qa/prompt-seen"
+  expect "qa.sh: 이미 끝난 QA는 다시 돌지 않는다" 0 "" qrun x
+  gates linux; rm -f "$sandbox/ghs-api-x"
+  expect "judge: QA ok + 검수자 PASS → PASS" 0 "판정 PASS" run judge --gates "$gs"
+  expect "검수자 지시에 QA 보고(PR 쪽 자료 표시)" 0 "AI 실사용 QA 보고 (PR 쪽 자료" cat "$o/prompt-Q1.md"
+  expect "검수자 지시의 스크린샷은 judge가 받은 절대 경로" 0 "- 스크린샷 $(cd "$gs" && pwd -P)/linux/qa/shots/01-start.png: 처음 화면" cat "$o/prompt-Q1.md"
+  expect "코멘트에 QA 절과 alice-qa 브랜치 이미지" 0 'https://github.com/o/r/blob/alice-qa/pr-5/' cat "$o/comment.md"
+  expect "스크린샷을 contents API로 alice-qa 브랜치에 올렸다" 0 "PUT repos/o/r/contents/pr-5/" cat "$sandbox/ghs-api-x"
+  jq '.qa.shots += [{"file":"qa/shots/../../../etc/passwd","caption":"x"},{"file":"qa/shots/none.png","caption":"y"}]' "$gs/linux/gate.json" > "$gs/q.t" && mv "$gs/q.t" "$gs/linux/gate.json"
+  run judge --gates "$gs" >/dev/null 2>&1
+  expect "judge: 스크린샷 경로가 qa/shots 밖이거나 없는 파일이면 버린다" 0 "" sh -c '! grep -q "passwd\|none.png" "$1"' _ "$o/prompt-Q1.md"
+  run gate --platform linux >/dev/null 2>&1
+  qrun '{"result":"defect","summary":"저장됨이 안 보인다","findings":[{"claim":"저장을 눌러도 그대로","screenshot":"01-start.png"}],"shots":[]}' >/dev/null 2>&1
+  gates linux
+  expect "judge: QA defect도 판정은 검수자 몫(가짜 검수자 PASS)" 0 "판정 PASS" run judge --gates "$gs"
+  expect "검수자 지시에 defect와 발견" 0 "- 발견: 저장을 눌러도 그대로 (01-start.png)" cat "$o/prompt-Q1.md"
+  run gate --platform linux >/dev/null 2>&1
+  qrun '{"result":"blocked","summary":"앱 창이 없다","findings":[],"shots":[]}' >/dev/null 2>&1
+  gates linux
+  expect "judge: QA blocked는 ERROR" 3 "판정 ERROR" run judge --gates "$gs"
+  expect "그 사유" 0 "실사용 QA가 확인하지 못했다(blocked): 앱 창이 없다" cat "$o/comment.md"
+  run gate --platform linux >/dev/null 2>&1
+  expect "qa.sh: claude 답이 보고가 아니면 QA 오류로 기록(exit 0)" 0 "" qrun '{"result":"아무거나"}'
+  gates linux
+  expect "judge: QA 오류는 ERROR" 3 "판정 ERROR" run judge --gates "$gs"
+  expect "그 사유" 0 "실사용 QA 오류: claude 답을 QA 보고로 읽지 못했다" cat "$o/comment.md"
+  run gate --platform linux >/dev/null 2>&1
+  jq '.qa.setup = "exit 3"' "$o/gate-linux/gate.json" > "$o/q.t" && mv "$o/q.t" "$o/gate-linux/gate.json"
+  ALICE_QA_DESKTOP_WAIT=1 qrun x >/dev/null 2>&1
+  expect "qa.sh: 앱이 바로 끝나면 QA 오류" 0 "앱이 바로 끝났다" jq -r '.qa.error' "$o/gate-linux/gate.json"
+  mkpr Q2 || { echo "FAIL Q2 PR"; fails=$((fails+1)); return; }
+  expect "route: macOS 능력 행의 QA는 macos" 0 "qa=macos" run route
+  run gate --platform linux >/dev/null 2>&1
+  expect "그때 Linux 게이트의 qa는 null" 0 "null" jq -r '.qa' "$o/gate-linux/gate.json"
+  run gate --platform macos >/dev/null 2>&1
+  expect "qa.sh: macOS QA는 아직 없어 오류로 기록" 0 "" env ALICE_QA_NO_X=1 "$qa" --dir "$pv" --gate "$o/gate-macos" --claude-cmd "$fq"
+  expect "그 사유" 0 "macOS 실사용 QA는 아직 없다" jq -r '.qa.error' "$o/gate-macos/gate.json"
   # 새 workflow 틀: judge의 "alice 검수" 단계는 ESCALATE를 성공으로, 게이트 job에는 토큰이 없다
   local yml="$here/../../review/github/alice-review-split.yml" wf="$sandbox/wfs" step
   rm -rf "$wf"; mkdir -p "$wf/plugin/skills/review/github"
@@ -3956,7 +4020,9 @@ t_gh-split() {
     set -- $step
     expect "새 틀: $3(gh-review exit $1) → job exit $2" "$2" "" env ALICE_PLUGIN_DIR="$wf/plugin" RUNNER_TEMP="$wf" FAKE_RC="$1" bash -eo pipefail "$wf/step.sh"
   done
-  expect "새 틀: 게이트 job(route·gate-linux·gate-macos)에 secrets가 없다" 0 "" sh -c '! awk "/^  judge:/ { exit } { print }" "$1" | grep -q "secrets\."' _ "$yml"
+  expect "새 틀: 게이트 job의 secrets는 AI 실사용 QA 단계의 claude 토큰 하나뿐" 0 "1 CLAUDE_CODE_OAUTH_TOKEN" sh -c 'awk "/^  judge:/ { exit } { print }" "$1" | grep "secrets\." | awk "{ n++; k = \$1 } END { sub(/:$/, \"\", k); print n, k }"' _ "$yml"
+  expect "새 틀: 그 토큰은 qa.sh 단계에만" 0 "qa.sh" sh -c 'awk "/- name: AI 실사용 QA/ { on = 1 } on && /^      - / && !/AI 실사용 QA/ { exit } on { print }" "$1"' _ "$yml"
+  expect "새 틀: 게이트 단계(gh-review.sh gate)에는 토큰이 없다" 0 "" sh -c '! awk "/- name: alice 게이트/ { on = 1; next } on && /^      - / { exit } on { print }" "$1" | grep -q secrets' _ "$yml"
   expect "새 틀: runs-on에 Linux 라벨을 쓰지 않는다(배포 runner)" 0 "" sh -c '! grep -q "runs-on: .*Linux" "$1"' _ "$yml"
   expect "새 틀: judge는 취소가 아니면 돈다" 0 "!cancelled()" grep -F "!cancelled()" "$yml"
   git -C "$d" worktree remove --force "$pv" >/dev/null 2>&1 || true

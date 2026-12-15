@@ -1,5 +1,5 @@
 #!/bin/bash
-# ap-status.sh [--root <dir>] [--state-dir <dir>] [--target <브랜치>] [--next | --can-start <행> | --accept-kind <행> | --accept-cmd <행> | --caps <행>]
+# ap-status.sh [--root <dir>] [--state-dir <dir>] [--target <브랜치>] [--next | --can-start <행> | --accept-kind <행> | --accept-cmd <행> | --caps <행> | --qa <행>]
 # 행 상태 파일(rowstate.sh)을 계획 파일의 행 줄과 git(브랜치 존재·병합 여부·HEAD·worktree·pid)에 대조해 표로 낸다.
 #   exit 0  어긋남 없음
 #   exit 10 어긋남이 있다(표 아래에 사유를 줄마다)
@@ -14,6 +14,7 @@
 #                   열린 행이 아니면 exit 1(merge-row.sh가 red를 요구할지 정한다)
 # --accept-cmd <행>  열린 행의 인수가 명령이면 그 명령 글을 낸다. 아니면 exit 1(claude-hook.sh가 실행자의 인수 실행을 허용한다)
 # --caps <행>       열린 행의 "— 능력: …" 칸 글(칸이 없으면 빈 줄). 열린 행이 아니면 exit 1(caps.sh row가 부른다)
+# --qa <행>         열린 행의 "— 확인: …" 칸 글(AI 실사용 QA로 화면에서 볼 것, 칸이 없으면 빈 줄). 열린 행이 아니면 exit 1(PR 검수가 부른다)
 # 행 줄은 계획 파일의 "## 행" 절 안(그 절이 없으면 파일 전체)에서, 코드 펜스(```) 밖의 "- [ ] " 줄만 읽는다.
 # 계획 파일은 상태 글자를 쓰지 않는다. 행 줄 "- [ ] [보류-<종류>(<사유>) ]<ID> … — 의존: <ID, …|없음> …"이 있으면 열린 행,
 #   보류 접두가 있으면 그 보류, 줄이 없으면 닫힌 행(끝난 행은 지운다)이다. 기록과 짝이 맞는 조합:
@@ -41,6 +42,7 @@ while [ $# -gt 0 ]; do
     --accept-kind) [ $# -ge 2 ] || die "--accept-kind에 행이 필요하다"; mode=accept; ask="$2"; shift 2 ;;
     --accept-cmd) [ $# -ge 2 ] || die "--accept-cmd에 행이 필요하다"; mode=acceptcmd; ask="$2"; shift 2 ;;
     --caps) [ $# -ge 2 ] || die "--caps에 행이 필요하다"; mode=caps; ask="$2"; shift 2 ;;
+    --qa) [ $# -ge 2 ] || die "--qa에 행이 필요하다"; mode=qa; ask="$2"; shift 2 ;;
     *) die "알 수 없는 인자 $1" ;;
   esac
 done
@@ -55,7 +57,7 @@ glob=$("$here/ap-config.sh" --root "$root" "계획 파일") || exit 2
 plans=$(cd "$root" && for f in $glob; do [ -f "$f" ] && printf '%s\n' "$f"; done)
 [ -n "$plans" ] || die "계획 파일($glob)이 없다"
 
-# 계획 파일의 열린 행: "<ID><TAB><보류 종류 또는 -><TAB><의존: 쉼표 목록, 없음이면 빈 값, 칸이 없으면 ?><TAB><파일>:<줄><TAB><인수 종류><TAB><인수 글><TAB><능력 칸 글>"
+# 계획 파일의 열린 행: "<ID><TAB><보류 종류 또는 -><TAB><의존: 쉼표 목록, 없음이면 빈 값, 칸이 없으면 ?><TAB><파일>:<줄><TAB><인수 종류><TAB><인수 글><TAB><능력 칸 글><TAB><확인 칸 글>"
 plan_rows() {
   printf '%s\n' "$plans" | while IFS= read -r f; do
     awk -v file="$f" '
@@ -70,7 +72,7 @@ plan_rows() {
         hold = substr(s, 1, RLENGTH - 1); sub(/\(.*/, "", hold); s = substr(s, RLENGTH + 1)
       }
       split(s, w, " "); id = w[1]; gsub(/\*/, "", id); sub(/[:.]$/, "", id)
-      deps = "?"; acc = "없음"; atext = ""; caps = ""
+      deps = "?"; acc = "없음"; atext = ""; caps = ""; qa = ""
       n = split($0, parts, " — ")
       for (i = 2; i <= n; i++) {
         p = parts[i]
@@ -82,10 +84,12 @@ plan_rows() {
           atext = p
         } else if (caps == "" && sub(/^능력: */, "", p)) {
           gsub(/ +$/, "", p); caps = p
+        } else if (qa == "" && sub(/^확인: */, "", p)) {
+          gsub(/ +$/, "", p); qa = p
         }
       }
-      gsub(/\t/, " ", atext); gsub(/\t/, " ", caps)
-      print id "\t" hold "\t" deps "\t" file ":" FNR "\t" acc "\t" atext "\t" caps
+      gsub(/\t/, " ", atext); gsub(/\t/, " ", caps); gsub(/\t/, " ", qa)
+      print id "\t" hold "\t" deps "\t" file ":" FNR "\t" acc "\t" atext "\t" caps "\t" qa
     }' "$root/$f"
   done
 }
@@ -104,8 +108,8 @@ if [ "$mode" = accept ]; then
   field_of "$ask" 5 && exit 0
   echo "행 $ask 은 계획 파일($glob)에 열린 행 줄이 없다" >&2; exit 1
 fi
-if [ "$mode" = caps ]; then
-  field_of "$ask" 7 && exit 0
+if [ "$mode" = caps ] || [ "$mode" = qa ]; then
+  field_of "$ask" "$([ "$mode" = caps ] && echo 7 || echo 8)" && exit 0
   echo "행 $ask 은 계획 파일($glob)에 열린 행 줄이 없다" >&2; exit 1
 fi
 if [ "$mode" = acceptcmd ]; then

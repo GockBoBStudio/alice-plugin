@@ -21,7 +21,7 @@ GitHub PR을 쓰는 저장소에서 [검수 스킬](../SKILL.md)을 PR 이벤트
    능력은 계획 행 칸 `— 능력: ios, gui-macos`, 없으면 설정 `능력`이다(어휘·플랫폼 대응의 정본은 `autopilot/scripts/caps.sh`).
    `gui-macos`·`ios`가 있으면 macOS 게이트도 돈다. 그 밖(`android`·없음)은 Linux 게이트만. 게이트는 능력을 `CAPS` 환경변수로 환경 진단에 넘긴다.
 2. `gate-linux`·`gate-macos`(`gh-review.sh gate --platform …`): 토큰 없이 준비·진단·검사·인수를 돌리고 게이트 결과를 artifact로 올린다.
-   검사는 Linux 게이트만 돈다(`검사 check`가 있으면 어느 게이트도 돌지 않는다). macOS 게이트는 macOS에서만 되는 인수(와 나중의 QA)만 돈다. macOS 능력 행의 인수는 macOS 게이트가 돈다(Linux 게이트는 맡긴다). 자리: 나중에 이 job 안에서 AI가 앱을 띄워 확인하는 실사용 QA(Linux Xvfb, macOS 시뮬레이터)가 `gate.json`의 `qa`에 보고·스크린샷을 남긴다.
+   검사는 Linux 게이트만 돈다(`검사 check`가 있으면 어느 게이트도 돌지 않는다). macOS 게이트는 macOS에서만 되는 인수만 돈다. macOS 능력 행의 인수는 macOS 게이트가 돈다(Linux 게이트는 맡긴다). 행이 요구하면 gate-linux의 다음 단계가 AI 실사용 QA를 돌려 `gate.json`의 `qa`에 보고·스크린샷을 남긴다(아래 "AI 실사용 QA").
 3. `judge`(`gh-review.sh judge --gates …`): 병합 ref를 다시 체크아웃하고(PR 코드는 돌리지 않는다) 게이트 결과에서 실행 결과(exit·출력)만 받는다.
    능력·T1·의도 diff·영역·인수 종류·승인 줄은 대상 쪽에서 다시 계산한다. 필요한 게이트 결과가 없거나 head·base·병합·능력이 어긋나면 ERROR. 그 뒤는 단일 흐름과 같다(검수자 → 가역성 → 승인 → 확정 → 병합 → 코멘트).
    시작 단계에서 플러그인 설치본에 커밋하지 않은 변경이 없는지 본다(설치본은 runner 계정이 쓸 수 없게 둔다).
@@ -41,6 +41,16 @@ CI가 PR에서 검사를 돌지 않는 프로젝트는 `검사 check`를 쓰기 
 - workflow 단위 `paths`·`paths-ignore`로 빼지 않는다: check가 생기지 않으면 judge가 기다림 한도까지 기다린 뒤 ERROR다. 건너뛸 때는 job은 늘 시작하고 `if:`나 단계 안에서 판단해 성공·skipped로 끝낸다(skipped는 통과로 본다).
 - check 이름은 job 이름(`name:`이 있으면 그것)이다. 정한 뒤 바꾸면 `검사 check`도 함께 바꾼다.
 - 배포 전용 runner(비밀값·운영 망에 닿는 기계)에는 CI·검수 job을 보내지 않는다. 라벨을 겹치지 않게 둔다.
+
+### AI 실사용 QA (옵트인)
+계획 행에 `— 확인: <화면에서 볼 것>` 칸이 있고 설정 `실사용 준비`(앱을 띄우는 명령)가 있으면, gate-linux의 "AI 실사용 QA" 단계(`qa.sh`)가 앱을 직접 써 보고 판정 근거를 남긴다. 둘 중 하나라도 없으면 돌지 않는다(지금 저장소들은 바뀌지 않는다).
+- 순서: 게이트 단계(인수, 토큰 없음)가 대상 쪽 계획·설정으로 `gate.json`의 `qa`에 할 일을 적는다 → QA 단계가 Xvfb 위에 `실사용 준비`를 PR 체크아웃에서 띄운다 → `실사용 주소`(http/https)가 있으면 응답을 기다려 브라우저(Playwright MCP, chromium은 job이 받는다)로, 없으면 데스크톱 앱으로 보고 화면 도구(`qa-screen.sh`: 스크린샷·클릭·입력·키)로 claude가 확인한다 → 보고(ok·defect·blocked, 발견, 캡션)와 스크린샷(12장까지)을 게이트 결과 `qa/`에 남긴다. 한도는 `실사용 시간`(초, 기본 900).
+- 도구: claude에게 셸을 주지 않는다. 내장 도구는 Read(`qa/` 안)와 Bash(`qa-screen.sh`만), MCP는 브라우저 조작 도구만이다(코드 실행·파일 올리기·저장소 상태 쓰기는 막는다). 화면의 글은 PR이 통제하므로 지시로 따르지 않게 한다.
+- 토큰: `CLAUDE_CODE_OAUTH_TOKEN`을 QA 단계 env에만 준다. 게이트 단계(인수)와 GitHub 토큰은 그대로 없다. 다만 같은 job·계정에서 앞서 PR 코드가 돌았으므로, 이 토큰은 PR 코드에 닿을 수 있다고 보고 쓴다(사람 결정: 판정과 같은 토큰. 지키는 선은 GitHub 쓰기·병합을 judge에만 두는 것).
+- 판정: judge는 QA 보고를 **PR 쪽 자료**로 검수자 지시에 싣는다(위조될 수 있다). 결함(defect)이 스크린샷·코드로 재현 근거가 서면 FAIL 근거다. QA가 돌지 않았거나(단계 없음·실패) 오류이거나 확인하지 못했으면(blocked) ERROR. ok만으로 PASS가 되지는 않는다. QA를 요구한 PR은 결과가 ok일 때만 판정 재사용을 한다.
+- 스크린샷: judge가 저장소의 `alice-qa` 브랜치(main과 이력 없음, 처음에 만든다)에 `pr-<번호>/<끝>-<run>/` 아래로 올리고 판정 코멘트에 이미지로 건다. judge에 `contents: write`가 없거나 올리지 못하면 artifact(`alice-gate-linux`의 `qa/shots`)를 가리킨다. 이미지가 쌓이면 브랜치를 지워도 된다(옛 코멘트의 이미지만 깨진다).
+- 장비(게이트 계정): `claude` CLI 실행, `Xvfb`·`xdotool`·ImageMagick `import`·`setsid`·`curl`, chromium 실행 라이브러리·한글 글꼴. node는 틀의 setup-node가, 브라우저는 `qa.sh`가 받는다(`~/.cache/ms-playwright`).
+- macOS(시뮬레이터) QA는 아직 없다: macOS 능력 행에 `확인` 칸을 쓰면 judge가 ERROR로 알린다. 옛 단일 job 틀은 QA를 하지 않는다.
 
 ### 판정 재사용
 판정 코멘트 둘째 줄에 패치 지문 `<!-- alice-patch <git patch-id> -->`를 남긴다. 검수 계정의 이전 판정이 PASS이고 같은 패치였으면, 게이트가 이 끝에서 다시 통과하고 T1·판단 항목이 없을 때
