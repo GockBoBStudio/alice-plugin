@@ -15,7 +15,7 @@
 #      답은 JSON {result: ok|defect|blocked, summary, findings[{claim, screenshot}], shots[{file, caption}]}.
 #   4. 스크린샷(qa/shots, png·jpeg, 12장·장당 3MB까지)과 보고를 gate.json qa에 쓴다: {state: "ran", platform, scenario, url, result, summary, findings,
 #      shots[{file: "qa/shots/…", caption}]}. 앱이 안 뜨거나 도구·claude가 실패하면 {state: "error", error}(judge가 ERROR로 알린다).
-#   토큰: 이 단계만 CLAUDE_CODE_OAUTH_TOKEN을 받는다(게이트 본체는 받지 않는다). GitHub 토큰은 받지 않는다.
+#   토큰: 이 단계만 CLAUDE_CODE_OAUTH_TOKEN을 받는다(게이트 본체는 받지 않는다). GitHub 토큰은 받지 않는다. 앱(PR 코드)·Xvfb·브라우저 설치에는 넘기지 않는다(claude만 받는다).
 #   --claude-cmd: 시험용. 표준 입력으로 지시를 받아 표준 출력으로 위 JSON을 내는 명령(ALICE_QA_SHOTS·DISPLAY를 받는다).
 #   ALICE_QA_NO_X=1: 시험용. Xvfb·브라우저 없이 돈다(DISPLAY는 가짜).
 # exit 0 결과를 gate.json에 썼다(QA 오류여도)  2 쓰는 법 오류·결과를 쓰지 못했다
@@ -77,7 +77,7 @@ else
   [ -n "$ccmd" ] || command -v claude >/dev/null || missing="$missing claude"
   [ -z "$missing" ] || fail "장비·job에 도구가 없다:$missing"
   exec 3> "$qd/display"
-  Xvfb -displayfd 3 -screen 0 1440x900x24 -nolisten tcp > "$qd/xvfb.log" 2>&1 &
+  env -u CLAUDE_CODE_OAUTH_TOKEN -u ANTHROPIC_API_KEY Xvfb -displayfd 3 -screen 0 1440x900x24 -nolisten tcp > "$qd/xvfb.log" 2>&1 &
   xpid=$!; exec 3>&-
   for _ in $(seq 1 50); do [ -s "$qd/display" ] && break; sleep 0.2; done
   [ -s "$qd/display" ] || fail "Xvfb가 화면 번호를 내지 않았다: $(tail -c 300 "$qd/xvfb.log")"
@@ -87,9 +87,9 @@ fi
 export ALICE_QA_SHOTS="$qd/shots"
 say "앱을 띄운다: $setup (DISPLAY $DISPLAY)"
 if command -v setsid >/dev/null; then
-  (cd "$dir" && exec setsid bash -c "$setup") > "$qd/app.log" 2>&1 < /dev/null &
+  (cd "$dir" && exec env -u CLAUDE_CODE_OAUTH_TOKEN -u ANTHROPIC_API_KEY -u GH_TOKEN -u GITHUB_TOKEN setsid bash -c "$setup") > "$qd/app.log" 2>&1 < /dev/null &
 else
-  (cd "$dir" && exec bash -c "$setup") > "$qd/app.log" 2>&1 < /dev/null &
+  (cd "$dir" && exec env -u CLAUDE_CODE_OAUTH_TOKEN -u ANTHROPIC_API_KEY -u GH_TOKEN -u GITHUB_TOKEN bash -c "$setup") > "$qd/app.log" 2>&1 < /dev/null &
 fi
 apid=$!
 wait_s="${ALICE_QA_READY_WAIT:-120}"
@@ -113,7 +113,7 @@ if [ -n "$url" ] && [ -z "$ccmd" ]; then
   ver="${ALICE_QA_PLAYWRIGHT_MCP:-0.0.87}"
   pwv=$(npm view "@playwright/mcp@$ver" dependencies.playwright 2>/dev/null | tail -1) || pwv=""
   [ -n "$pwv" ] || fail "@playwright/mcp@$ver 의 playwright 버전을 읽지 못했다(npm)"
-  inst=$(cd "$qd" && npx -y "playwright@$pwv" install chromium 2>&1) || fail "chromium을 받지 못했다: $(printf '%s' "$inst" | tail -n 3 | tr '\n' ' ' | cut -c1-300)"
+  inst=$(cd "$qd" && env -u CLAUDE_CODE_OAUTH_TOKEN -u ANTHROPIC_API_KEY npx -y "playwright@$pwv" install chromium 2>&1) || fail "chromium을 받지 못했다: $(printf '%s' "$inst" | tail -n 3 | tr '\n' ' ' | cut -c1-300)"
   loc=$(cd "$qd" && npx -y "playwright@$pwv" install --dry-run chromium 2>/dev/null | awk '/Install location:/ { print $3; exit }')
   exe=$(find "$loc" -maxdepth 2 -type f -name chrome -perm -u+x 2>/dev/null | head -1)
   [ -n "$exe" ] || fail "받은 chromium 실행 파일을 찾지 못했다($loc)"

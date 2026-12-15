@@ -4001,6 +4001,12 @@ EOF
   expect "그 사유" 0 "실사용 QA 오류: claude 답을 QA 보고로 읽지 못했다" cat "$o/comment.md"
   run gate --platform linux >/dev/null 2>&1
   jq '.qa.setup = "exit 3"' "$o/gate-linux/gate.json" > "$o/q.t" && mv "$o/q.t" "$o/gate-linux/gate.json"
+  run gate --platform linux >/dev/null 2>&1
+  jq --arg f "$sandbox/ghs-app-env" '.qa.setup = ("echo \"${CLAUDE_CODE_OAUTH_TOKEN:-none} ${GH_TOKEN:-none}\" > " + $f + "; sleep 30")' "$o/gate-linux/gate.json" > "$o/q.t" && mv "$o/q.t" "$o/gate-linux/gate.json"
+  CLAUDE_CODE_OAUTH_TOKEN=secret-t GH_TOKEN=secret-g qrun '{"result":"ok","summary":"s","findings":[],"shots":[]}' >/dev/null 2>&1
+  expect "qa.sh: 앱(PR 코드)에는 claude·GitHub 토큰을 넘기지 않는다" 0 "none none" cat "$sandbox/ghs-app-env"
+  run gate --platform linux >/dev/null 2>&1
+  jq '.qa.setup = "exit 3"' "$o/gate-linux/gate.json" > "$o/q.t" && mv "$o/q.t" "$o/gate-linux/gate.json"
   ALICE_QA_DESKTOP_WAIT=1 qrun x >/dev/null 2>&1
   expect "qa.sh: 앱이 바로 끝나면 QA 오류" 0 "앱이 바로 끝났다" jq -r '.qa.error' "$o/gate-linux/gate.json"
   mkpr Q2 || { echo "FAIL Q2 PR"; fails=$((fails+1)); return; }

@@ -369,7 +369,7 @@ else
   cp "$tmp/prompt.md" "$out/prompt-$label.md" 2>/dev/null || true
   rcmd="${reviewer_cmd:-$here/claude-reviewer.sh}"
   say "검수자: $rcmd"
-  if (cd "$dir" && bash -c "$rcmd") < "$tmp/prompt.md" > "$tmp/reply.json" 2> "$tmp/reply.err" &&
+  if (cd "$dir" && ALICE_REVIEW_ADD_DIRS="$([ "$qa_json" = null ] || printf '%s' "$gates/$qa_plat/qa")" bash -c "$rcmd") < "$tmp/prompt.md" > "$tmp/reply.json" 2> "$tmp/reply.err" &&
      jq -e 'type == "object" and (.value | type == "string")' "$tmp/reply.json" >/dev/null 2>&1; then
     value=$(jq -r '.value' "$tmp/reply.json"); note=$(jq -r '.note // ""' "$tmp/reply.json")
     rev=$(jq -r 'if .reversible == true then "true" else "false" end' "$tmp/reply.json")
