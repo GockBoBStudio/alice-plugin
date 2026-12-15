@@ -14,7 +14,7 @@
   파일이 없으면 claude만 쓴다(`models.default.tsv`). 표에 켠 도구의 명령이 PATH에 없으면 `ap-start.sh`·`dispatch.sh`가 exit 2로 멈춘다. 확인: `scripts/models.sh table`·`scripts/models.sh check`.
 - [ ] 허용 목록: 무인으로 도는 명령은 플러그인 스크립트(`~/.claude/skills/alice/skills/autopilot/scripts/*`), 설정의 검사 명령, 상태를 읽는 git 명령, 모델 표에 켠 도구의 CLI다. 저장소 밖에 효과를 내는 일(push·PR)은 플러그인 스크립트가 하니 따로 허용하지 않는다.
 - [ ] CLAUDE.md `## autopilot` 절: 키 목록은 `scripts/ap-config.sh --table`, 확인은 `--check`.
-- [ ] 필요하면 ``- `환경 준비`: `make setup` ``과 ``- `환경 진단`: `make doctor` ``를 각각 설정한다. 옛 `미리보기 준비`는 `환경 준비`가 없을 때만 쓴다. 새 worktree와 대상 갱신 뒤에 반복 실행해도 안전하게 의존성을 맞춘다. 도구 버전 고정과 프로젝트별 workflow 설치 단계는 init이 제안한다.
+- [ ] 필요하면 ``- `환경 준비`: `make setup` ``과 ``- `환경 진단`: `make doctor` ``를 각각 설정한다. 옛 `미리보기 준비`는 `환경 준비`가 없을 때만 쓴다. 새 worktree와 대상 갱신 뒤에 반복 실행해도 안전하게 의존성을 맞춘다. 도구 버전 고정과 프로젝트별 workflow 설치 단계는 init이 제안한다. runner 계정을 여럿 둔 장비(게이트·판정·CI 계정이 한 기계)에서는 /tmp에 고정 경로로 쓰는 설치 action(예: `jdx/mise-action`)에 `env: TMPDIR: ${{ runner.temp }}`를 준다. 안 주면 다른 계정이 먼저 만든 /tmp 파일을 덮어쓰지 못해 설치가 실패한다(먼저 돈 계정에 따라 어느 쪽이든).
 - [ ] 검사 시간(선택): `row-check.sh`는 통과한 검사의 걸린 시간을 `.autopilot/check-times.tsv`에 남기고, 같은 종류 최근 통과 중앙값보다 1.5배 이상·60초 이상 늘면 경고한다(프로젝트마다 다른 절대 기준 대신 자기 기준선). 절대 목표가 있으면 `검사 목표 시간`(초)을 둔다: 넘으면 경고하고 메인이 최종 보고에 검사 시간 줄이기 행을 제안한다.
 - [ ] PR 모드 제출(선택): `PR 직렬`이 없거나 `켬`이면 다른 행이 PR 대기인 동안 submit을 미룬다(exit 31, 검수 job 한 번에 하나). 검수 runner가 여러 대라 동시 검수를 원하면 `끔`.
 - [ ] 문서만 바뀐 변경(선택): `문서 검사`를 두면 행·검수·반영의 바뀐 파일이 전부 문서·계획일 때(분류는 `scripts/change-kind.sh`, .md가 코드인 경로는 `코드 경로` glob) `검사`와 준비·진단 대신 그 명령을 돌린다. 계획 파일이 바뀌었으면 `plan-lint.sh`가 먼저 돈다. 값이 `생략`이면 명령 없이 통과한다(계획이 바뀌었으면 lint만). `도장 확인`이 있으면 쓰지 않는다. 커밋 hook이 검사 도장을 요구하는 프로젝트는 이 키를 두지 않거나 그 명령이 도장을 남기게 한다. 판정 초안의 `gates.check.kind`가 고른 검사(검사·전체 검사·문서·생략)를 남긴다.

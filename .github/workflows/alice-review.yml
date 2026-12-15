@@ -54,6 +54,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       # 스택별 도구 설치 단계는 init이 프로젝트에 맞춰 diff로 제안한다. gh-review.sh가 설정의 환경 준비 → 환경 진단을 실행한다(CAPS를 넘긴다).
+      #   runner 계정 여럿이 한 장비의 /tmp를 같이 쓰면 /tmp 고정 경로에 푸는 설치 action(예: jdx/mise-action)에 env `TMPDIR: ${{ runner.temp }}`를 준다(다른 계정이 먼저 만든 파일을 덮어쓰지 못해 실패한다).
       - name: alice 게이트
         shell: bash
         run: |

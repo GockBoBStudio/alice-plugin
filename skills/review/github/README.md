@@ -49,7 +49,7 @@ CI가 PR에서 검사를 돌지 않는 프로젝트는 `검사 check`를 쓰기 
 ### runner
 게이트와 판정은 다른 계정의 runner에 둔다. 같은 계정이면 게이트가 홈에 남긴 파일(설치본·셸 설정·claude 바이너리)이 판정 때 토큰을 가진 채 돈다.
 틀의 라벨: route·gate-linux `alice-review-linux-gate`, judge `alice-review-linux`, gate-macos `[macOS, alice-review]`. 다른 이름이면 틀의 `runs-on`만 고친다.
-게이트 job은 인수 명령을 돌리므로 그 도구 설치 단계를 gate-linux·gate-macos에 넣는다(판정 job에는 넣지 않는다).
+게이트 job은 인수 명령을 돌리므로 그 도구 설치 단계를 gate-linux·gate-macos에 넣는다(판정 job에는 넣지 않는다). runner 계정을 여럿 둔 장비(게이트·판정·CI 계정이 한 기계)에서는 /tmp에 고정 경로로 쓰는 설치 action(예: `jdx/mise-action`)에 `env: TMPDIR: ${{ runner.temp }}`를 준다. 안 주면 다른 계정이 먼저 만든 /tmp 파일을 덮어쓰지 못해 설치가 실패한다(먼저 돈 계정에 따라 어느 쪽이든).
 
 ## 게이트 판정
 - 대상 쪽 설정의 `환경 준비` → `환경 진단` → 검사 → 인수 순으로 병합 체크아웃에서 실행한다. 준비·진단은 각각 선택이고 `--no-prep`은 둘 다 생략한다. 옛 키 `미리보기 준비`는 `환경 준비`가 없을 때만 쓴다.
@@ -76,7 +76,7 @@ CI가 PR에서 검사를 돌지 않는 프로젝트는 `검사 check`를 쓰기 
    무료 요금제 조직은 조직 Secret·변수를 비공개 저장소가 읽지 못한다(GitHub 문서). runner 서비스는 키체인을 못 읽거나 재부팅 뒤 잠긴 키체인 때문에
    로그인을 잃기 쉬우므로 Secret을 권한다. Secret이 없으면 runner 머신의 로그인을 쓴다. 토큰을 바꿀 때는 붙인 저장소마다 같은 명령을 다시 한다.
 3. `alice-review.yml`을 `.github/workflows/`에 두고, `CLAUDE.md` `## autopilot`의 `T1 경로`에 병합 뒤 되돌리기 어려운 경로(CI 설정, DB 마이그레이션 등)를 적는다.
-4. 새 체크아웃과 갱신된 트리의 의존성은 CLAUDE.md의 `환경 준비`로 맞춘다. workflow 틀에는 스택별 설치를 넣지 않는다. init이 프로젝트에 필요한 도구 설치 단계를 diff로 제안한다.
+4. 새 체크아웃과 갱신된 트리의 의존성은 CLAUDE.md의 `환경 준비`로 맞춘다. workflow 틀에는 스택별 설치를 넣지 않는다. init이 프로젝트에 필요한 도구 설치 단계를 diff로 제안한다. runner 계정을 여럿 둔 장비(게이트·판정·CI 계정이 한 기계)에서는 /tmp에 고정 경로로 쓰는 설치 action(예: `jdx/mise-action`)에 `env: TMPDIR: ${{ runner.temp }}`를 준다. 안 주면 다른 계정이 먼저 만든 /tmp 파일을 덮어쓰지 못해 설치가 실패한다(먼저 돈 계정에 따라 어느 쪽이든).
 
 ## 안전
 - 포크 PR은 돌지 않는다(job 조건). self-hosted runner는 PR 코드를 그 머신에서 돌리기 때문이다. 이 job을 필수 check로 걸면 포크 PR은 건너뜀(skipped)이 통과로 쳐지므로, 포크 PR을 받는 저장소는 포크 PR 병합을 사람이 막는다.
