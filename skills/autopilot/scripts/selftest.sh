@@ -10,7 +10,7 @@ unset GITHUB_EVENT_PATH GITHUB_EVENT_NAME
 # (dispatch.sh가 넣는 것)이 "메인" 쪽 시험에 섞이지 않게 지우고 시작한다.
 unset GIT_CONFIG_PARAMETERS AUTOPILOT_GIT_COMMON_DIR AUTOPILOT_EXECUTOR AUTOPILOT_ROW XDG_CONFIG_HOME CLAUDE_PROJECT_DIR CODEX_HOME
 here=$(cd "$(dirname "$0")" && pwd)
-NAMES=(report environment row-commit ap-config changeset rowstate status start brief brief-cautions brief-sources brief-check skill-text ap-run executor-hooks exec-tests dispatch dispatch-start claude-hook review verdict verdict-sink gh-review gh-review-pr plan-row pr-row merge merge-record merge-shrink doc-check row-check abort script-form script-live)
+NAMES=(report environment row-commit ap-config changeset rowstate status start brief brief-cautions brief-sources brief-check skill-text ap-run executor-hooks exec-tests dispatch dispatch-start claude-hook review verdict verdict-sink gh-review gh-review-pr gh-split plan-row pr-row merge merge-record merge-shrink doc-check row-check abort script-form script-live)
 fails=0
 sandbox=""
 cleanup() { [ -n "$sandbox" ] && rm -rf "$sandbox"; }
@@ -217,7 +217,7 @@ t_ap-config() {
   # --table: spec_rows 하나에서 키 표를 낸다(저장소 밖에서도). 모든 키가 한 줄씩 있고 칸 안의 |는 \|
   expect "--table은 저장소 밖에서도 exit 0" 0 "| 키 | 필수 | 값 형식 | 예 |" env -C "$sandbox" "$cfg" --table
   local k n=0 pat
-  for k in "계획 파일" 검사 "전체 검사" "실행자 시험" "기준선 시험" "통합 필요" "사전 점검" 브랜치 병합 "도장 확인" "상태 기록" "기준선 축소" "보호 원칙" 주의사항 "의도 diff" "T1 경로" "코드 경로" "문서 검사" "리뷰 강도" "시간 한도" "검사 목표 시간" 병렬 "검수 계정" "PR 직렬" "절전 방지" "미리보기 준비" "환경 준비" "환경 진단" "검수 환경" "리포트"; do
+  for k in "계획 파일" 검사 "전체 검사" "실행자 시험" "기준선 시험" "통합 필요" "사전 점검" 브랜치 병합 "도장 확인" "상태 기록" "기준선 축소" "보호 원칙" 주의사항 "의도 diff" "T1 경로" "코드 경로" "문서 검사" "리뷰 강도" "시간 한도" "검사 목표 시간" 병렬 "검수 계정" "PR 직렬" "절전 방지" "미리보기 준비" "환경 준비" "환경 진단" "검수 환경" "리포트" "검사 check" "능력"; do
     pat=$(printf '| \140%s\140 |' "$k")
     if "$cfg" --table | grep -qF -e "$pat"; then n=$((n+1)); else echo "FAIL --table에 키 $k 줄이 없다"; fails=$((fails+1)); fi
   done
@@ -3825,6 +3825,124 @@ SH
   unset FAKE_GH
 }
 
+# t_gh-split: 나눈 job(route·gate·judge), 능력 판별, CI check 정본, 검수자 판정 재사용, 새 workflow 틀
+t_gh-split() {
+  local d="$sandbox/ghs" g="$here/../../review/github/gh-review.sh" fk="$sandbox/fake-rev-s.sh" o="$sandbox/ghs-out" fb="$sandbox/ghs-bin" pv="$sandbox/ghs-pv" gs="$sandbox/ghs-gates" base head mb patch n0
+  local pass='{"value":"PASS","note":"","reversible":true,"reversible_why":"","findings":[]}'
+  export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+  mr_box "$d" "$sandbox/ghsst" || { echo "FAIL ghs 준비"; fails=$((fails+1)); return; }
+  mkdir -p "$d/docs/plans" && printf '%s\n' '## 행' '- [ ] L1 리눅스 행 — 인수: test -f L1.txt — 의존: 없음 — 영역: L1.txt' \
+    '- [ ] M1 맥 행 — 인수: test -f M1.txt — 의존: 없음 — 영역: M1.txt — 능력: ios' '- [ ] X1 틀린 능력 — 인수: true — 의존: 없음 — 영역: X1.txt — 능력: windows' > "$d/docs/plans/plan_s.md"
+  (cd "$d" && ./check.sh >/dev/null) && git -C "$d" add -A && git -C "$d" commit -qm "계획 S" || { echo "FAIL ghs 계획"; fails=$((fails+1)); return; }
+  # 능력 판별(대상 쪽 계획·설정)
+  expect "ap-status --caps: 행 칸 글" 0 "ios" "$here/ap-status.sh" --root "$d" --caps M1
+  expect "caps.sh row: 칸 없는 행·설정 없음은 빈 능력" 0 "" sh -c '[ -z "$("$1" row --root "$2" L1)" ]' _ "$here/caps.sh" "$d"
+  expect "caps.sh row: 모르는 능력은 exit 1" 1 "모르는 능력: windows" "$here/caps.sh" row --root "$d" X1
+  expect "caps.sh norm: 정렬·중복 제거" 0 "gui-macos,ios" "$here/caps.sh" norm "ios, gui-macos ios"
+  expect "caps.sh platforms: macOS 능력" 0 "linux macos" "$here/caps.sh" platforms gui-macos
+  expect "caps.sh platforms: android는 Linux" 0 "linux" "$here/caps.sh" platforms android
+  expect "plan-lint: 모르는 능력을 거부" 1 "능력 \"windows\"" "$here/plan-lint.sh" --root "$d"
+  printf '#!/bin/bash\ncat >/dev/null\necho called >> "%s/ghs-rev-calls"\nprintf "%%s" "$FAKE_REPLY"\n' "$sandbox" > "$fk"; chmod +x "$fk"
+  mkdir -p "$fb"
+  printf '#!/bin/bash\ncase "$1 $2" in "pr view") cat "%s/ghs-view.json" ;; "api "*check-runs*) cat "%s/ghs-ci" ;; "api "*) cat "%s/ghs-base" ;; esac\nexit 0\n' "$sandbox" "$sandbox" "$sandbox" > "$fb/gh"; chmod +x "$fb/gh"
+  echo '[]' > "$sandbox/ghs-comments.json"
+  mkpr() {
+    base=$(git -C "$d" rev-parse main)
+    git -C "$d" worktree remove --force "$pv" >/dev/null 2>&1; rm -rf "$pv"
+    git -C "$d" checkout -q -b "srd-$1" "$base" && echo x > "$d/$1.txt" && git -C "$d" add -A && git -C "$d" commit -q --no-verify -m "$1" &&
+      git -C "$d" checkout -q main && head=$(git -C "$d" rev-parse "srd-$1") && git -C "$d" worktree add -q --detach "$pv" "$base" &&
+      git -C "$pv" merge -q --no-ff --no-edit --no-verify "$head" >/dev/null && echo "$base" > "$sandbox/ghs-base" &&
+      jq -n --arg h "$head" --arg b "$base" --arg br "srd-$1" --slurpfile c "$sandbox/ghs-comments.json" \
+        '{headRefOid: $h, baseRefOid: $b, baseRefName: "main", headRefName: $br, title: "t", body: "", comments: $c[0]}' > "$sandbox/ghs-view.json"
+  }
+  run() { local m="$1"; shift; rm -f "$sandbox/ghs-rev-calls"; env PATH="$fb:$PATH" FAKE_REPLY="${FAKE_REPLY:-$pass}" "$g" "$m" --dir "$pv" --pr 5 --reviewer-cmd "$fk" --out "$o" "$@"; }
+  gates() { rm -rf "$gs"; mkdir -p "$gs"; local p; for p in "$@"; do cp -R "$o/gate-$p" "$gs/$p"; done; }
+  mkpr L1 || { echo "FAIL L1 PR"; fails=$((fails+1)); return; }
+  expect "route: 능력 없는 행은 Linux 게이트만" 0 "macos=false" run route
+  mkpr M1 || { echo "FAIL M1 PR"; fails=$((fails+1)); return; }
+  rm -f "$sandbox/ghs-gho"
+  expect "route: 능력 ios 행은 macOS 게이트도" 0 "caps=ios" env GITHUB_OUTPUT="$sandbox/ghs-gho" "$g" route --dir "$pv" --head "$head" --base "$base" --branch srd-M1
+  expect "route: GITHUB_OUTPUT에 macos=true" 0 "macos=true" cat "$sandbox/ghs-gho"
+  expect "gate linux: 결과를 쓰면 exit 0" 0 "linux 게이트 exit" run gate --platform linux
+  expect "gate.json 형식" 0 "alice-gate/1 linux ios gate null" jq -r '"\(.schema) \(.platform) \(.caps) \(.check) \(.qa)"' "$o/gate-linux/gate.json"
+  expect "Linux 게이트는 macOS 능력 행의 인수를 macOS 게이트에 맡긴다" 0 "true null" jq -r '"\(.gates.accept.elsewhere) \(.gates.accept.exit)"' "$o/gate-linux/draft.json"
+  expect "실행 기록 경로는 게이트 결과 기준 상대" 0 "runs/" jq -r '.gates.check.out' "$o/gate-linux/draft.json"
+  run gate --platform macos >/dev/null 2>&1
+  expect "gate macos: 인수를 돈다" 0 "0" jq -r '.gates.accept.exit' "$o/gate-macos/draft.json"
+  expect "gate --platform 없으면 쓰는 법 오류" 2 "--platform" run gate
+  gates linux macos
+  expect "judge: 두 게이트 결과로 PASS" 0 "판정 PASS" run judge --gates "$gs"
+  expect "판정 코멘트에 게이트별 줄" 0 "- 게이트: linux 검사 0 · 인수 - / macos 검사 0 · 인수 0" cat "$o/comment.md"
+  expect "판정 코멘트 둘째 줄은 패치 지문" 0 "<!-- alice-patch " sed -n 2p "$o/comment.md"
+  gates linux
+  expect "judge: 필요한 macOS 게이트 결과가 없으면 ERROR" 3 "판정 ERROR" run judge --gates "$gs"
+  expect "그 사유를 코멘트에" 0 "macos 게이트 결과가 없다" cat "$o/comment.md"
+  gates linux macos; jq '.head = "0000000000000000000000000000000000000000"' "$gs/macos/gate.json" > "$gs/m.t" && mv "$gs/m.t" "$gs/macos/gate.json"
+  expect "judge: 게이트 결과의 head가 어긋나면 ERROR" 3 "판정 ERROR" run judge --gates "$gs"
+  expect "어긋남 사유" 0 "어긋난다(head)" cat "$o/comment.md"
+  gates linux macos; jq '.gates.accept.exit = 1' "$gs/macos/draft.json" > "$gs/m.t" && mv "$gs/m.t" "$gs/macos/draft.json"
+  expect "judge: macOS 인수 실패는 검수자가 PASS여도 FAIL" 1 "판정 FAIL" run judge --gates "$gs"
+  mkpr X1 || { echo "FAIL X1 PR"; fails=$((fails+1)); return; }
+  expect "route: 모르는 능력은 알리고 Linux만" 0 "macos=false" run route
+  run gate --platform linux >/dev/null 2>&1; gates linux
+  expect "judge: 모르는 능력은 ERROR" 3 "판정 ERROR" run judge --gates "$gs"
+  expect "능력 사유" 0 "능력을 읽지 못했다" cat "$o/comment.md"
+  # 검사 check: CI가 정본. 게이트는 검사를 돌리지 않고 judge가 head의 check run을 읽는다
+  printf '%s\n' '- `검사 check`: `verify; lint`' >> "$d/CLAUDE.md"
+  printf '%s\n' '- [ ] C1 CI 행 — 인수: test -f C1.txt — 의존: 없음 — 영역: C1.txt' >> "$d/docs/plans/plan_s.md"
+  (cd "$d" && ./check.sh >/dev/null) && git -C "$d" commit -qam "검사 check" || { echo "FAIL ghs 검사 check"; fails=$((fails+1)); return; }
+  expect "설정 검사 check를 읽는다" 0 "verify; lint" "$here/ap-config.sh" --root "$d" "검사 check"
+  mkpr C1 || { echo "FAIL C1 PR"; fails=$((fails+1)); return; }
+  n0=$(wc -l < "$d/.git/check-runs")
+  run gate --platform linux >/dev/null 2>&1
+  expect "gate linux(검사 check): 검사를 돌리지 않는다" 0 "CI null" jq -r '"\(.gates.check.kind) \(.gates.check.exit)"' "$o/gate-linux/draft.json"
+  expect "그때 check.sh가 돌지 않았다" 0 "" test "$(wc -l < "$d/.git/check-runs")" -eq "$n0"
+  expect "Linux 게이트(능력 없음)는 인수를 돈다" 0 "0" jq -r '.gates.accept.exit' "$o/gate-linux/draft.json"
+  gates linux
+  printf '%s\n' '{"name":"verify","status":"completed","conclusion":"success","url":"u1","started_at":"2026-01-01T00:00:00Z"}' \
+    '{"name":"lint","status":"completed","conclusion":"skipped","url":"u2","started_at":"2026-01-01T00:00:00Z"}' \
+    '{"name":"verify","status":"completed","conclusion":"failure","url":"u0","started_at":"2025-12-31T00:00:00Z"}' > "$sandbox/ghs-ci"
+  expect "judge: CI check 통과(같은 이름은 최신)·skipped는 통과로 PASS" 0 "판정 PASS" run judge --gates "$gs"
+  expect "코멘트에 CI 줄" 0 "- CI: verify success, lint skipped" cat "$o/comment.md"
+  printf '%s\n' '{"name":"verify","status":"completed","conclusion":"failure","url":"u1","started_at":"2026-01-01T00:00:00Z"}' \
+    '{"name":"lint","status":"completed","conclusion":"success","url":"u2","started_at":"2026-01-01T00:00:00Z"}' > "$sandbox/ghs-ci"
+  expect "judge: CI check 실패는 FAIL" 1 "판정 FAIL" run judge --gates "$gs"
+  printf '%s\n' '{"name":"verify","status":"in_progress","conclusion":null,"url":"u1","started_at":"2026-01-01T00:00:00Z"}' > "$sandbox/ghs-ci"
+  export GH_REVIEW_CI_WAIT=0
+  expect "judge: CI check가 끝나지 않으면(한도 0) ERROR" 3 "판정 ERROR" run judge --gates "$gs"
+  unset GH_REVIEW_CI_WAIT
+  expect "그 사유" 0 "끝나지 않았다: verify(in_progress), lint(missing)" cat "$o/comment.md"
+  # 검수자 판정 재사용: 같은 패치를 이전 끝에서 PASS로 검수했으면 검수자를 부르지 않는다
+  printf '%s\n' '{"name":"verify","status":"completed","conclusion":"success","url":"u1","started_at":"2026-01-01T00:00:00Z"}' \
+    '{"name":"lint","status":"completed","conclusion":"success","url":"u2","started_at":"2026-01-01T00:00:00Z"}' > "$sandbox/ghs-ci"
+  mb=$(git -C "$pv" merge-base "$base" "$head"); patch=$(git -C "$pv" diff "$mb" "$head" | git patch-id --stable | cut -d' ' -f1)
+  jq -n --arg p "$patch" '[{author: {login: "someone"}, body: ("<!-- alice-verdict value=PASS head=2222222222222222222222222222222222222222 base=1 merge=off -->\n<!-- alice-patch " + $p + " -->")},
+     {author: {login: "github-actions"}, body: ("<!-- alice-verdict value=PASS head=1111111111111111111111111111111111111111 base=1 merge=held-base -->\n<!-- alice-patch " + $p + " -->")}]' > "$sandbox/ghs-c.json"
+  jq --slurpfile c "$sandbox/ghs-c.json" '.comments = $c[0]' "$sandbox/ghs-view.json" > "$sandbox/ghs-v.t" && mv "$sandbox/ghs-v.t" "$sandbox/ghs-view.json"
+  FAKE_REPLY=x
+  expect "같은 패치의 이전 PASS(검수 계정)면 검수자를 부르지 않고 PASS" 0 "판정 PASS" run judge --gates "$gs"
+  expect "재사용을 코멘트에" 0 "검수자 판정 재사용" cat "$o/comment.md"
+  expect "그때 검수자 호출 없음" 0 "" test ! -e "$sandbox/ghs-rev-calls"
+  jq '.comments |= map(select(.author.login == "someone"))' "$sandbox/ghs-view.json" > "$sandbox/ghs-v.t" && mv "$sandbox/ghs-v.t" "$sandbox/ghs-view.json"
+  run judge --gates "$gs" >/dev/null 2>&1
+  expect "검수 계정이 아닌 코멘트의 PASS는 재사용하지 않는다(검수자를 부른다)" 0 "called" cat "$sandbox/ghs-rev-calls"
+  unset FAKE_REPLY
+  # 새 workflow 틀: judge의 "alice 검수" 단계는 ESCALATE를 성공으로, 게이트 job에는 토큰이 없다
+  local yml="$here/../../review/github/alice-review-split.yml" wf="$sandbox/wfs" step
+  rm -rf "$wf"; mkdir -p "$wf/plugin/skills/review/github"
+  printf '#!/bin/bash\nexit "$FAKE_RC"\n' > "$wf/plugin/skills/review/github/gh-review.sh"; chmod +x "$wf/plugin/skills/review/github/gh-review.sh"
+  awk '/- name: alice 검수$/ { on = 1; next } on && /^      - name:/ { exit } on && /^        run: \|$/ { run = 1; next } on && run { sub(/^          /, ""); print }' "$yml" > "$wf/step.sh"
+  expect "새 틀의 alice 검수 단계(judge)를 찾았다" 0 "gh-review.sh\" judge" cat "$wf/step.sh"
+  for step in "10 0 ESCALATE" "0 0 PASS" "1 1 FAIL" "3 3 ERROR"; do
+    set -- $step
+    expect "새 틀: $3(gh-review exit $1) → job exit $2" "$2" "" env ALICE_PLUGIN_DIR="$wf/plugin" RUNNER_TEMP="$wf" FAKE_RC="$1" bash -eo pipefail "$wf/step.sh"
+  done
+  expect "새 틀: 게이트 job(route·gate-linux·gate-macos)에 secrets가 없다" 0 "" sh -c '! awk "/^  judge:/ { exit } { print }" "$1" | grep -q "secrets\."' _ "$yml"
+  expect "새 틀: runs-on에 Linux 라벨을 쓰지 않는다(배포 runner)" 0 "" sh -c '! grep -q "runs-on: .*Linux" "$1"' _ "$yml"
+  expect "새 틀: judge는 취소가 아니면 돈다" 0 "!cancelled()" grep -F "!cancelled()" "$yml"
+  git -C "$d" worktree remove --force "$pv" >/dev/null 2>&1 || true
+}
+
 # t_gh-review-pr: PR 모드에 필요한 gh-review.sh의 동작(완료 기록, 사람·비용 인수 승인, 대상이 움직이면 병합 보류)
 t_gh-review-pr() {
   local d="$sandbox/ghp" g="$here/../../review/github/gh-review.sh" fk="$sandbox/fake-rev-p.sh" o="$sandbox/ghp-out" fb="$sandbox/ghp-bin" base head pv="$sandbox/ghp-pv"
@@ -3897,7 +4015,7 @@ t_gh-review-pr() {
 par_run() {
   local max="$1" n s rc c pid busy order=() out="$sandbox/par" bad=0; shift
   mkdir -p "$out"
-  for s in dispatch merge merge-record dispatch-start abort claude-hook merge-shrink gh-review ap-run pr-row row-check environment; do
+  for s in dispatch merge merge-record dispatch-start abort claude-hook merge-shrink gh-review gh-split ap-run pr-row row-check environment; do
     for n in "$@"; do [ "$n" != "$s" ] || order+=("$n"); done
   done
   for n in "$@"; do case " ${order[*]:-} " in *" $n "*) ;; *) order+=("$n") ;; esac; done

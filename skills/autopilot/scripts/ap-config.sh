@@ -44,6 +44,8 @@ T1 경로	선택	되돌리기 어려운 변경의 경로 glob(공백으로 나�
 검수 계정	선택	PR 모드에서 판정 코멘트로 읽을 GitHub 계정(공백으로 여럿). 없으면 github-actions(workflow 기본 토큰). 검수 job이 다른 토큰(PAT·앱)으로 코멘트하면 그 계정을 적는다. 다른 계정이 단 판정 표지는 무시한다	github-actions
 PR 직렬	선택	켬 또는 끔(없으면 켬). PR 모드에서 켬이면 pr-row.sh submit이 다른 행이 PR 대기인 동안 제출을 미룬다(exit 31): 구현·검사는 병렬, 검수 job은 한 번에 하나라 앞 PR 병합 때마다 뒤 PR이 다시 검수받지 않는다	끔
 검수 환경	선택	행 검수·병합을 어디서 하나: `로컬`(없으면 이것. 메인이 review 스킬로 검수하고 merge-row.sh로 병합) 또는 `github-pr`(행 브랜치를 push해 PR을 열고 PR 검수 job(review/github/alice-review.yml)의 판정·병합을 따른다. pr-row.sh, SKILL §3b)	github-pr
+검사 check	선택	PR 검수(review/github)에서 기계 검사의 정본으로 볼 CI check 이름(GitHub check run 이름, ;로 나열). 있으면 검수 게이트가 "검사"를 다시 돌리지 않고 판정이 그 head의 check 결과를 읽는다(실패면 FAIL, 끝나지 않거나 없으면 ERROR). 없으면 게이트가 "검사"를 돈다	verify; verify-linux
+능력	선택	계획 행에 "— 능력: …" 칸이 없거나 PR이 행에 묶이지 않을 때 쓰는 플랫폼 능력(쉼표로 나열, caps.sh 어휘: gui-macos·ios는 macOS 게이트, android는 Linux 게이트). PR 검수가 게이트 job을 고르고 게이트에 CAPS 환경변수로 넘긴다	android
 절전 방지	선택	절전 방지 명령(옵션만). ap-start.sh가 -w <Claude 세션 pid>를 덧붙인다. -t·-d·-w가 든 값은 무시한다. 없으면 caffeinate -ims	caffeinate -ims
 EOF
 }
@@ -60,6 +62,8 @@ valid() {
     "리포트") [ "$v" = "켜기" ] || [ "$v" = "끄기" ] ;;
     "병렬"|"PR 직렬") [ "$v" = "켬" ] || [ "$v" = "끔" ] ;;
     "검수 환경") [ "$v" = "로컬" ] || [ "$v" = "github-pr" ] ;;
+    "검사 check") printf '%s;' "$v" | awk 'BEGIN { RS = ";" } { gsub(/^[ \t\n]+|[ \t\n]+$/, "") } $0 == "" { bad = 1 } END { exit bad || NR == 0 }' ;;
+    "능력") "$(dirname "$0")/caps.sh" norm "$v" >/dev/null 2>&1 ;;
     "브랜치")    case "$v" in *"{행}"*) return 0 ;; *) return 1 ;; esac ;;
     "상태 기록") case "$v" in *"<행>"*) return 0 ;; *) return 1 ;; esac ;;
     "기준선 축소") # <경로 glob …>: <명령>. 경로에는 :가 없으므로 첫 ": "가 나눈다
