@@ -220,7 +220,7 @@ t_ap-config() {
   # --table: spec_rows 하나에서 키 표를 낸다(저장소 밖에서도). 모든 키가 한 줄씩 있고 칸 안의 |는 \|
   expect "--table은 저장소 밖에서도 exit 0" 0 "| 키 | 필수 | 값 형식 | 예 |" env -C "$sandbox" "$cfg" --table
   local k n=0 pat
-  for k in "계획 파일" 검사 "전체 검사" "실행자 시험" "기준선 시험" "통합 필요" "사전 점검" 브랜치 병합 "도장 확인" "상태 기록" "기준선 축소" "보호 원칙" 주의사항 "의도 diff" "T1 경로" "코드 경로" "문서 검사" "리뷰 강도" "시간 한도" "검사 목표 시간" 병렬 "검수 계정" "PR 직렬" "절전 방지" "미리보기 준비" "환경 준비" "환경 진단" "검수 환경" "리포트" "검사 check" "능력" "실사용 준비" "실사용 주소" "실사용 시간"; do
+  for k in "계획 파일" 검사 "전체 검사" "실행자 시험" "기준선 시험" "통합 필요" "사전 점검" 브랜치 병합 "도장 확인" "상태 기록" "기준선 축소" "보호 원칙" 주의사항 "의도 diff" "T1 경로" "코드 경로" "문서 검사" "리뷰 강도" "시간 한도" "검사 목표 시간" 병렬 "검수 계정" "PR 직렬" "절전 방지" "미리보기 준비" "환경 준비" "환경 진단" "검수 환경" "리포트" "검사 check" "능력" "실사용 준비" "실사용 준비 ios" "실사용 주소" "실사용 시간"; do
     pat=$(printf '| \140%s\140 |' "$k")
     if "$cfg" --table | grep -qF -e "$pat"; then n=$((n+1)); else echo "FAIL --table에 키 $k 줄이 없다"; fails=$((fails+1)); fi
   done
@@ -4063,7 +4063,7 @@ t_gh-split() {
   expect "그때 PR이 고친 intent-diff.sh는 돌지 않았다" 0 "" test ! -e "$sandbox/ghs-mark"
   # AI 실사용 QA: 행 칸 "확인" + 설정 "실사용 준비"일 때만. 게이트가 계획을 gate.json qa에 쓰고, qa.sh가 돌리고, judge가 증거로 싣는다
   local qa="$here/../../review/github/qa.sh" fq="$sandbox/fake-qa.sh"
-  printf '%s\n' '- `실사용 준비`: `sleep 30`' >> "$d/CLAUDE.md"
+  printf '%s\n' '- `실사용 준비`: `sleep 30`' '- `실사용 준비 ios`: `echo "ios-setup $ALICE_QA_SIM_UDID"; sleep 30`' >> "$d/CLAUDE.md"
   printf '%s\n' '- [ ] Q1 QA 행 — 인수: true — 의존: 없음 — 영역: Q1.txt — 확인: 저장을 누르면 저장됨이 보인다' \
     '- [ ] Q2 맥 QA 행 — 인수: true — 의존: 없음 — 영역: Q2.txt — 능력: ios — 확인: 앱이 뜬다' >> "$d/docs/plans/plan_s.md"
   (cd "$d" && ./check.sh >/dev/null) && git -C "$d" commit -qam "QA 행" || { echo "FAIL ghs QA 행"; fails=$((fails+1)); return; }
@@ -4129,8 +4129,39 @@ EOF
   run gate --platform linux >/dev/null 2>&1
   expect "그때 Linux 게이트의 qa는 null" 0 "null" jq -r '.qa' "$o/gate-linux/gate.json"
   run gate --platform macos >/dev/null 2>&1
-  expect "qa.sh: macOS QA는 아직 없어 오류로 기록" 0 "" env ALICE_QA_NO_X=1 "$qa" --dir "$pv" --gate "$o/gate-macos" --claude-cmd "$fq"
-  expect "그 사유" 0 "macOS 실사용 QA는 아직 없다" jq -r '.qa.error' "$o/gate-macos/gate.json"
+  expect "gate.json qa(macos): 능력 ios 행은 실사용 준비 ios" 0 'pending echo "ios-setup $ALICE_QA_SIM_UDID"; sleep 30' jq -r '.qa | "\(.state) \(.setup)"' "$o/gate-macos/gate.json"
+  qmac() { env ALICE_QA_NO_SIM=1 ALICE_QA_READY_WAIT=1 FAKE_QA="$1" "$qa" --dir "$pv" --gate "$o/gate-macos" --claude-cmd "$fq"; }
+  expect "qa.sh(iOS): 보고를 gate.json에 쓴다" 0 "QA ok" qmac '{"result":"ok","summary":"앱이 떴다","findings":[],"shots":[{"file":"01-start.png","caption":"처음 화면"}]}'
+  expect "qa.sh(iOS): ran ok, 플랫폼 macos" 0 "ran ok macos" jq -r '.qa | "\(.state) \(.result) \(.platform)"' "$o/gate-macos/gate.json"
+  expect "qa.sh(iOS): 실사용 준비가 기기 id를 받는다" 0 "ios-setup qa-test-sim" cat "$o/gate-macos/qa/app.log"
+  expect "qa.sh(iOS): 지시에 시뮬레이터 화면 도구" 0 "qa-screen-ios.sh" grep -o "qa-screen-ios.sh" -m1 "$o/gate-macos/qa/prompt-seen"
+  run gate --platform linux >/dev/null 2>&1
+  gates linux macos; rm -f "$sandbox/ghs-api-x"
+  expect "judge: macOS QA ok + 검수자 PASS → PASS" 0 "판정 PASS" run judge --gates "$gs"
+  expect "검수자 지시에 macOS QA 보고" 0 "AI 실사용 QA 보고 (PR 쪽 자료, 플랫폼 macos)" cat "$o/prompt-Q2.md"
+  expect "스크린샷을 macos- 접두로 alice-qa 브랜치에 올렸다" 0 "macos-01-start.png" sh -c 'grep -o "macos-01-start.png" -m1 "$1"' _ "$sandbox/ghs-api-x"
+  run gate --platform macos >/dev/null 2>&1
+  jq '.qa.setup = "exit 4"' "$o/gate-macos/gate.json" > "$o/q.t" && mv "$o/q.t" "$o/gate-macos/gate.json"
+  qmac x >/dev/null 2>&1
+  expect "qa.sh(iOS): 실사용 준비가 실패하면 QA 오류" 0 "실사용 준비가 실패했다(exit 4)" sh -c 'jq -r ".qa.error" "$1" | grep -o "실사용 준비가 실패했다(exit 4)"' _ "$o/gate-macos/gate.json"
+  run gate --platform macos >/dev/null 2>&1
+  jq '.caps = "gui-macos"' "$o/gate-macos/gate.json" > "$o/q.t" && mv "$o/q.t" "$o/gate-macos/gate.json"
+  qmac x >/dev/null 2>&1
+  expect "qa.sh: 맥 데스크톱 앱(gui-macos) QA는 아직 없어 오류" 0 "맥 데스크톱 앱(gui-macos) QA는 아직 없다" sh -c 'jq -r ".qa.error" "$1" | grep -o "맥 데스크톱 앱(gui-macos) QA는 아직 없다"' _ "$o/gate-macos/gate.json"
+  expect "qa-screen-ios.sh: 기기 id 없이는 쓰는 법 오류" 2 "" sh -c 'env -u ALICE_QA_SIM_UDID "$1" ui 2>/dev/null' _ "$here/../../review/github/qa-screen-ios.sh"
+  expect "qa-screen-ios.sh: 좌표는 숫자만" 2 "" sh -c 'ALICE_QA_SIM_UDID=ABC-123 "$1" tap "1;rm" 2 2>/dev/null' _ "$here/../../review/github/qa-screen-ios.sh"
+  local fax="$sandbox/fake-axe"; mkdir -p "$fax"
+  printf '#!/bin/bash\nprintf "%%s\\n" "$*" >> "%s/calls"\n[ "$1 $2" != "clipboard copy" ] || cat >> "%s/clip"\n' "$fax" "$fax" > "$fax/axe"; chmod +x "$fax/axe"
+  rm -f "$fax/calls" "$fax/clip"
+  PATH="$fax:$PATH" ALICE_QA_SIM_UDID=ABC-123 "$here/../../review/github/qa-screen-ios.sh" type "General" >/dev/null 2>&1
+  PATH="$fax:$PATH" ALICE_QA_SIM_UDID=ABC-123 "$here/../../review/github/qa-screen-ios.sh" type "일반" >/dev/null 2>&1
+  PATH="$fax:$PATH" ALICE_QA_SIM_UDID=ABC-123 "$here/../../review/github/qa-screen-ios.sh" key return >/dev/null 2>&1
+  expect "qa-screen-ios.sh: 영문은 그대로, 한글 음절은 호환 자모로(겹받침·겹모음은 둘로), key는 HID 코드" 0 "type General --udid ABC-123|type ㅇㅣㄹㅂㅏㄴ --udid ABC-123|key 40 --udid ABC-123" sh -c 'paste -sd "|" "$1"' _ "$fax/calls"
+  rm -f "$fax/calls"; PATH="$fax:$PATH" ALICE_QA_SIM_UDID=ABC-123 "$here/../../review/github/qa-screen-ios.sh" type "괜찮은 닭" >/dev/null 2>&1
+  expect "그 분해" 0 "type ㄱㅗㅐㄴㅊㅏㄴㅎㅇㅡㄴ ㄷㅏㄹㄱ --udid ABC-123" cat "$fax/calls"
+  printf '#!/bin/bash\necho "Error: still starting" >&2; exit 1\n' > "$fax/axe"
+  expect "qa-screen-ios.sh: ui는 axe가 실패하면 실패(exit 1)" 1 "" sh -c 'PATH="$1:$PATH" ALICE_QA_SIM_UDID=ABC-123 "$2" ui 2>/dev/null' _ "$fax" "$here/../../review/github/qa-screen-ios.sh"
+  expect "qa-screen-ios.sh: key는 정한 이름만" 2 "" sh -c 'ALICE_QA_SIM_UDID=ABC-123 "$1" key 99 2>/dev/null' _ "$here/../../review/github/qa-screen-ios.sh"
   # 새 workflow 틀: judge의 "alice 검수" 단계는 ESCALATE를 성공으로, 게이트 job에는 토큰이 없다
   local yml="$here/../../review/github/alice-review-split.yml" wf="$sandbox/wfs" step
   rm -rf "$wf"; mkdir -p "$wf/plugin/skills/review/github"
@@ -4141,7 +4172,7 @@ EOF
     set -- $step
     expect "새 틀: $3(gh-review exit $1) → job exit $2" "$2" "" env ALICE_PLUGIN_DIR="$wf/plugin" RUNNER_TEMP="$wf" FAKE_RC="$1" bash -eo pipefail "$wf/step.sh"
   done
-  expect "새 틀: 게이트 job의 secrets는 AI 실사용 QA 단계의 claude 토큰 하나뿐" 0 "1 CLAUDE_CODE_OAUTH_TOKEN" sh -c 'awk "/^  judge:/ { exit } { print }" "$1" | grep "secrets\." | awk "{ n++; k = \$1 } END { sub(/:$/, \"\", k); print n, k }"' _ "$yml"
+  expect "새 틀: 게이트 job의 secrets는 AI 실사용 QA 단계(Linux·iOS)의 claude 토큰뿐" 0 "2 CLAUDE_CODE_OAUTH_TOKEN" sh -c 'awk "/^  judge:/ { exit } { print }" "$1" | grep "secrets\." | awk "{ n++; k = \$1 } END { sub(/:$/, \"\", k); print n, k }"' _ "$yml"
   expect "새 틀: 그 토큰은 qa.sh 단계에만" 0 "qa.sh" sh -c 'awk "/- name: AI 실사용 QA/ { on = 1 } on && /^      - / && !/AI 실사용 QA/ { exit } on { print }" "$1"' _ "$yml"
   expect "새 틀: 게이트 단계(gh-review.sh gate)에는 토큰이 없다" 0 "" sh -c '! awk "/- name: alice 게이트/ { on = 1; next } on && /^      - / { exit } on { print }" "$1" | grep -q secrets' _ "$yml"
   expect "새 틀: runs-on에 Linux 라벨을 쓰지 않는다(배포 runner)" 0 "" sh -c '! grep -q "runs-on: .*Linux" "$1"' _ "$yml"

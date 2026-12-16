@@ -38,14 +38,15 @@ PR에서 검사를 돌리는 CI가 없으면 `검사 check`를 쓰기 전에 만
   - Docker 포트는 IP 없이 열거나(`-p 0:5432`) runner 환경의 `TESTCONTAINERS_HOST_OVERRIDE`(없으면 127.0.0.1)에 열고 그 주소로 접속한다. runner 계정마다 루프백 IP가 다른 장비에서 `127.0.0.1`을 고정하면 계정 사이 포트가 겹친다.
 
 ### AI 실사용 QA (옵트인)
-계획 행에 `— 확인: <화면에서 볼 것>` 칸이 있고 설정 `실사용 준비`(앱을 띄우는 명령)가 있을 때만, gate-linux의 QA 단계(`qa.sh`)가 앱을 직접 써 보고 근거를 남긴다.
+계획 행에 `— 확인: <화면에서 볼 것>` 칸이 있고 설정 `실사용 준비`(앱을 띄우는 명령)가 있을 때만, 그 행의 게이트(gate-linux, 능력 ios면 gate-macos) QA 단계(`qa.sh`)가 앱을 직접 써 보고 근거를 남긴다.
 - 순서: 게이트 단계가 `gate.json`의 `qa`에 할 일을 적는다 → Xvfb 위에서 `실사용 준비`를 띄운다 → `실사용 주소`가 있으면 브라우저(Playwright MCP)로, 없으면 데스크톱 앱을 화면 도구(`qa-screen.sh`)로 claude가 확인한다 → 보고(ok·defect·blocked)와 스크린샷(12장까지)을 `qa/`에 남긴다. 한도는 `실사용 시간`(초, 기본 900).
 - 도구: claude에게 셸을 주지 않는다. Read(`qa/` 안), Bash(`qa-screen.sh`만), 브라우저 조작 MCP만 준다. 화면의 글은 지시로 따르지 않는다.
 - 토큰: `CLAUDE_CODE_OAUTH_TOKEN`은 QA 단계 env에만 준다. GitHub 토큰은 게이트 job에 없다. 이 토큰은 PR 코드에 닿을 수 있다고 보고, GitHub 쓰기·병합은 judge에만 둔다.
 - 판정: QA 보고는 PR 쪽 자료(위조 가능)로 싣는다. 재현 근거가 선 defect는 FAIL 근거, QA가 돌지 않았거나 오류·blocked면 ERROR. ok만으로 PASS가 되지 않는다. QA를 요구한 PR은 ok일 때만 판정 재사용을 한다.
 - 스크린샷: judge가 `alice-qa` 브랜치(이력 없음)의 `pr-<번호>/<끝>-<run>/`에 올려 코멘트에 건다. 못 올리면 artifact(`alice-gate-linux`의 `qa/shots`)를 가리킨다. 브랜치는 지워도 된다.
 - 게이트 장비에 필요한 것: `claude` CLI, `Xvfb`·`xdotool`·ImageMagick `import`·`setsid`·`curl`, chromium 실행 라이브러리·한글 글꼴.
-- macOS QA는 아직 없다: macOS 능력 행에 `확인` 칸을 쓰면 ERROR다. 옛 단일 job 틀은 QA를 하지 않는다.
+- iOS(macOS 게이트): 능력 `ios` 행의 `확인` 칸은 gate-macos의 QA 단계가 돈다. QA마다 `alice-e2e-qa-*` 시뮬레이터를 만들어 켜고(가장 최신 iOS 런타임, `iPhone <n> Pro`. `ALICE_QA_SIM_RUNTIME`·`ALICE_QA_SIM_TYPE`으로 고정), 기기 id를 `ALICE_QA_SIM_UDID`로 넘겨 `실사용 준비 ios`를 돌린다(능력 ios 행은 이 키만 본다. 없으면 QA를 하지 않는다). 그 명령이 빌드·설치·실행하고 끝나면(exit 0, 한도 `ALICE_QA_READY_WAIT` 기본 900초) claude가 화면 도구 `qa-screen-ios.sh`(ui·shot·tap·tap-label·type·key·swipe·button·launch. 한글 음절은 호환 자모로 풀어 2벌식 자판이 조합하게 친다. 시뮬레이터에서 붙여넣기는 먹지 않는다)로 확인한다. 끝나면 기기를 끄고 지운다. 맥 장비에 필요한 것: Xcode(iOS 런타임), AXe(`brew install cameroncooke/axe/axe`), `claude` CLI.
+- 맥 데스크톱 앱(능력 `gui-macos`) QA는 아직 없다: 그 행에 `확인` 칸을 쓰면 ERROR다. 옛 단일 job 틀은 QA를 하지 않는다.
 
 ### 판정 재사용
 판정 코멘트 둘째 줄에 `<!-- alice-patch <git patch-id> -->`를 남긴다. 검수 계정의 이전 판정이 같은 패치의 PASS이고, 게이트가 새 끝에서 다시 통과하고 T1·판단 항목이 없으면 검수자를 다시 부르지 않는다. 게이트와 CI는 새 끝에서 다시 돈다.

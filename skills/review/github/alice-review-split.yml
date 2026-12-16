@@ -102,11 +102,29 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: alice 게이트
+        id: gate
         shell: bash
         run: |
           d="${ALICE_PLUGIN_DIR:-$HOME/.claude/skills/alice}"
           "$d/skills/review/github/gh-review.sh" gate --platform macos --dir . --out "$RUNNER_TEMP/alice-gate"
-      # 자리: macOS 실사용 QA(시뮬레이터·GUI 앱). 아직 없다(계획 13h): macOS 능력 행에 확인 칸을 쓰면 judge가 ERROR로 알린다.
+      # AI 실사용 QA(iOS 시뮬레이터): route가 qa=macos일 때만(능력 ios 행의 칸 "확인" + 설정 "실사용 준비 ios" 또는 "실사용 준비").
+      # QA마다 alice-e2e-qa-* 기기를 만들어 쓰고 지운다. 장비에는 Xcode·AXe·claude CLI가 있어야 한다. 맥 데스크톱 앱(gui-macos) QA는 아직 없다(ERROR).
+      - name: AI 실사용 QA (iOS)
+        if: "!cancelled() && needs.route.outputs.qa == 'macos' && steps.gate.outcome == 'success'"
+        shell: bash
+        env:
+          # 토큰은 이 단계에만 준다(게이트 단계는 받지 않는다). claude는 시뮬레이터 화면 도구만 쓴다. GitHub 토큰은 주지 않는다
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          d="${ALICE_PLUGIN_DIR:-$HOME/.claude/skills/alice}"
+          "$d/skills/review/github/qa.sh" --dir . --gate "$RUNNER_TEMP/alice-gate/gate-macos"
+      - name: 시뮬레이터 정리
+        # QA가 취소·시간 초과로 끊겨 qa.sh가 지우지 못한 alice-e2e-qa-* 기기만 지운다(맥미니 runner는 하나라 다른 job의 기기를 건드리지 않는다)
+        if: always() && needs.route.outputs.qa == 'macos'
+        shell: bash
+        run: |
+          xcrun simctl list devices -j 2>/dev/null | jq -r '.devices[][] | select(.name | startswith("alice-e2e-qa-")) | .udid' |
+            while read -r u; do xcrun simctl shutdown "$u" >/dev/null 2>&1; xcrun simctl delete "$u" >/dev/null 2>&1 || true; done || true
       - name: 게이트 결과
         if: always()
         uses: actions/upload-artifact@v4
