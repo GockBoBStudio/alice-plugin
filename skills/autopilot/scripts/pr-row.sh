@@ -3,7 +3,10 @@
 #   로컬 검수(review 스킬)와 로컬 병합(merge-row.sh)을 대신한다. 검수와 병합은 PR 검수 job(review/github/gh-review.sh --merge-on-pass)이 한다.
 #   pr-row.sh [--root <dir>] [--state-dir <dir>] <명령> ...
 #     submit <행> --report <파일>   검사(row-check.sh)를 통과해 커밋한 행을 낸다:
+#        ⓪ 행이 origin/<대상>의 계획에 열린 행으로 있다(계획 행을 로컬 대상에만 커밋했으면 pr-row.sh plan으로 먼저 낸다).
 #        ① 행 상태가 진행(또는 같은 끝을 낸 PR 대기)이고, 행 worktree가 깨끗하고 행 브랜치("브랜치" 규칙, 대상 아님)에 서 있다.
+#           update가 스테이징해 둔 대상 반영 병합(MERGE_HEAD가 origin/<대상>의 조상, 스테이징 밖 변경 없음)은 깨끗한 것으로 보고
+#           ②보다 먼저 반영 커밋으로 끝낸다(커밋 hook이 거부하면 병합을 그대로 두고 exit 2: row-check.sh로 그 트리를 검사했는지 본다).
 #           인수가 명령인 행은 행 상태 red가 끝의 조상이어야 한다(merge-row.sh와 같은 요구).
 #        ② 완료 기록: 행 브랜치의 계획 파일에 그 행 블록(행 줄과 하위 줄)이 남아 있으면 블록을 지우고 모든 계획의 의존 목록에서 그 ID를 뺀다.
 #           커밋 "완료 기록: <행>"(트레일러 Row: <행>)을 행 worktree에 더한다. 실행자는 계획 파일을 고치지 않는다(이 커밋은 메인만 만든다).
@@ -23,13 +26,22 @@
 #     update <행>     대상 반영(병렬 행): origin/<대상>을 받아 행 worktree에서 git merge --no-ff(rebase·force push 없음).
 #        계획 파일은 대상 쪽 글에서 이 행 블록과 이 행에 대한 의존만 지운 글로 맞춘다(다른 행 PR의 완료 기록과 겹쳐도 풀린다). 그 밖의 충돌이면 되돌리고 exit 3.
 #        반영 커밋 뒤 행 상태는 진행: 메인이 row-check.sh 뒤 submit을 다시 한다(push가 PR 검수를 다시 부른다).
+#        커밋 hook이 반영 커밋을 거부하면(검사를 통과한 트리만 커밋하는 저장소: 병합한 트리는 아직 검사 전이다) 병합을 되돌리지 않고
+#        스테이징한 채 둔다(exit 0, 행 상태 진행). row-check.sh가 그 트리를 검사한 뒤 submit이 반영 커밋을 먼저 만든다.
+#        반영 병합이 스테이징된 채 다시 부르면: 같은 대상이면 할 일 없음, 대상이 더 움직였으면 되돌리고 새로 반영한다.
 #     rerun <행>      판정 ERROR 뒤 재작업 없이 그 끝의 검수 job을 다시 돌린다(gh run rerun). 마지막 판정의 base가 움직였으면 exit 4로 update를 안내한다.
+#     plan            본 worktree 대상 브랜치에서 origin에 없는 계획 커밋(계획 파일만 바꾼 커밋)을 PR로 낸다: 끝을 원격 브랜치
+#                     alice-plan-<끝 12자>로 push(대상에는 push하지 않는다)하고 Row: 없는 PR을 연다. 검수 job이 행 없이 검수해 PASS면
+#                     병합하고, 사람이 병합해도 된다. 병합된 뒤 sync가 대상을 맞추고, 새 행은 그 뒤에 시작한다(submit은 행이
+#                     origin/<대상> 계획에 열려 있어야 낸다). 계획 파일 밖을 바꾼 커밋이 섞였으면 거부한다.
 #     sync            본 worktree의 대상 브랜치를 origin/<대상>으로 fast-forward하고, PR이 있는 행(PR 대기·보류-*) 가운데 GitHub에서
 #                     병합된 것(PR head 브랜치가 그 행 브랜치인 것만)을 완료로 적는다(사람이 병합한 ESCALATE 행 포함). 다음 행을 고르기 전과 재시작 뒤에 부른다.
 #                     세션이 닫혀 있던 동안 사람이 병합한 PR은 여기서 반영된다. 아직 열린 보류-결정 PR 행은 wait --until-merged를 다시 띄운다.
 #   병합을 확인하면(wait·sync): 본 worktree를 origin/<대상>으로 fast-forward(본 worktree가 대상 브랜치에 서 있어야 한다),
 #   행 상태 status=완료 pr_merged=<병합 커밋>, 행 worktree를 지우고(--force 없음) 브랜치를 git branch -d로 지운다.
 #   본 worktree는 원격 대상과 갈라지면 안 된다(PR 모드에서 메인은 대상 브랜치에 커밋하지 않는다): fast-forward가 안 되면 exit 2.
+#   예외: origin에 없는 대상 커밋이 모두 계획 파일만 바꿨으면(사용자가 더한 계획 행, 아직 plan으로 내지 않았거나 그 PR이 열려 있다)
+#   그 커밋들을 origin/<대상> 위로 rebase한다(push하지 않은 커밋이라 다시 써도 된다. 계획 PR이 병합되면 같은 패치라 빠진다).
 # 원격은 origin, gh는 본 worktree에서 부른다(저장소를 origin에서 안다).
 # exit (submit·update·rerun·sync) 0 됨  2 거부·쓰는 법·환경 오류  3 update 충돌(병합을 되돌림)  4 rerun 대신 update 필요
 #                                   31 submit 대기: 설정 "PR 직렬"(없으면 켬)인데 다른 행이 PR 대기다. 아무것도 바꾸지 않았다
@@ -59,7 +71,7 @@ while [ $# -gt 0 ]; do
     *) break ;;
   esac
 done
-[ $# -ge 1 ] || die "사용: pr-row.sh [--root <dir>] [--state-dir <dir>] submit|wait|update|rerun|sync ..."
+[ $# -ge 1 ] || die "사용: pr-row.sh [--root <dir>] [--state-dir <dir>] submit|wait|update|rerun|plan|sync ..."
 cmd="$1"; shift
 main_wt=$(git -C "${root:-.}" worktree list --porcelain 2>/dev/null | awk '/^worktree /{ print substr($0, 10); exit }')
 [ -n "$main_wt" ] || die "git 저장소 밖이다: --root <dir>"
@@ -98,6 +110,25 @@ plan_has() {
 }
 # row_recorded <base>: 행 브랜치(wt)에 이 행의 완료 기록 커밋(Row: <행>)이 base 뒤에 있는가. 없으면 아직 한 번도 내지 않은 행이다
 row_recorded() { [ -n "$(git -C "$wt" log --format='%(trailers:key=Row,valueonly)' "$1..HEAD" | grep -Fx -- "$row")" ]; }
+# merge_commit <메시지>: 행 worktree(wt)의 스테이징한 대상 반영 병합을 커밋한다. git commit은 병합을 끝낼 때
+#   pre-merge-commit hook을 부르지 않으므로 먼저 부른다(merge-row.sh와 같다, git hook run이 없는 git이면 pre-commit·commit-msg만)
+merge_commit() {
+  if git -C "$wt" hook run -h 2>&1 | grep -q -e '--ignore-missing'; then
+    (cd "$wt" && git hook run --ignore-missing pre-merge-commit) || return 1
+  fi
+  git -C "$wt" commit -q --no-edit -m "$1"
+}
+# pending_merge: 행 worktree(wt)에 update가 스테이징해 둔 대상 반영 병합이 있으면 MERGE_HEAD를 낸다(0).
+#   없으면 1. 대상이 아닌 병합이거나 스테이징 밖 변경(충돌·작업 트리 변경·untracked)이 있으면 die
+pending_merge() {
+  local mh
+  mh=$(git -C "$wt" rev-parse -q --verify MERGE_HEAD) || return 1
+  git -C "$wt" merge-base --is-ancestor "$mh" "refs/remotes/origin/$target" 2>/dev/null ||
+    die "행 worktree $wt 에 대상이 아닌 병합(MERGE_HEAD ${mh:0:12})이 진행 중이다: 사람이 확인한다"
+  [ -z "$(git -C "$wt" diff --name-only)" ] && [ -z "$(git -C "$wt" ls-files --others --exclude-standard)" ] ||
+    die "행 worktree $wt 에 스테이징한 대상 반영 병합 밖 변경이 있다: row-commit.sh로 함께 커밋하거나 되돌린다"
+  printf '%s\n' "$mh"
+}
 # 깨끗한 행 worktree에서 바뀐 계획만 함께 커밋한다. 실패하면 인덱스와 파일을 모두 복원한다.
 commit_record() (
   cd "$wt" || exit 1
@@ -124,12 +155,39 @@ need_row() {
   [ -n "${1:-}" ] || die "행이 필요하다"
   rs exists "$1" || die "행 $1 의 상태 파일이 없다(dispatch.sh로 시작한 행만)"
 }
-# ff_target: 본 worktree의 대상 브랜치를 origin/<대상>으로 fast-forward
+# plan_only <a> <b>: a...b(공통 조상부터 b까지)가 바꾼 파일이 모두 계획 파일이면 0
+plan_only() {
+  local f n=0
+  for f in $(git -C "$main_wt" -c core.quotepath=off diff --no-renames --name-only "$1...$2"); do
+    is_plan_path "$f" || return 1; n=$((n+1))
+  done
+  [ "$n" -gt 0 ]
+}
+# ff_target: 본 worktree의 대상 브랜치를 origin/<대상>으로 fast-forward. origin에 없는 커밋이 계획 커밋뿐이면 origin 위로 rebase
 ff_target() {
-  git -C "$main_wt" fetch -q origin "refs/heads/$target:refs/remotes/origin/$target" || die "git fetch origin $target 실패"
-  git -C "$main_wt" merge-base --is-ancestor "refs/remotes/origin/$target" HEAD && return 0
-  git -C "$main_wt" merge -q --ff-only "refs/remotes/origin/$target" >/dev/null ||
-    die "본 worktree의 $target 이 origin/$target 으로 fast-forward되지 않는다: PR 모드에서 대상 브랜치에 직접 쓴 커밋이 있거나 본 worktree가 깨끗하지 않다. 사람이 확인한다"
+  local ot="refs/remotes/origin/$target" n
+  git -C "$main_wt" fetch -q origin "refs/heads/$target:$ot" || die "git fetch origin $target 실패"
+  git -C "$main_wt" merge-base --is-ancestor "$ot" HEAD && return 0
+  git -C "$main_wt" merge -q --ff-only "$ot" >/dev/null 2>&1 && return 0
+  if [ -z "$(git -C "$main_wt" status --porcelain --untracked-files=no)" ] && plan_only "$ot" HEAD; then
+    n=$(git -C "$main_wt" rev-list --count "$ot..HEAD")
+    if git -C "$main_wt" rebase -q "$ot" >/dev/null 2>&1; then
+      say "본 worktree $target 의 계획 커밋 $n 개를 origin/$target 위로 옮겼다(origin에 없다: 아직 내지 않았으면 pr-row.sh plan)"
+      return 0
+    fi
+    git -C "$main_wt" rebase --abort >/dev/null 2>&1
+    die "본 worktree $target 의 계획 커밋을 origin/$target 위로 옮기다 충돌했다(되돌렸다): 사람이 계획 파일을 맞춘다"
+  fi
+  die "본 worktree의 $target 이 origin/$target 으로 fast-forward되지 않는다: PR 모드에서 대상 브랜치에 계획 파일 밖을 바꾼 커밋이 있거나 본 worktree가 깨끗하지 않다. 사람이 확인한다"
+}
+# origin_open <행>: origin/<대상>의 계획 파일에 그 행 블록이 있으면 0
+origin_open() {
+  local f
+  for f in $(git -C "$main_wt" ls-tree -r --name-only "refs/remotes/origin/$target"); do
+    is_plan_path "$f" || continue
+    git -C "$main_wt" show "refs/remotes/origin/$target:$f" | "$here/plan-row.sh" strip "$1" >/dev/null 2>&1 && return 0
+  done
+  return 1
 }
 # landed <끝>: origin/<대상>을 받아 그 끝을 둘째 부모로 둔 병합 커밋(대상 first-parent 최근 200개 안)을 낸다. 없으면 1.
 #   검수 job의 gh pr merge가 오류를 내도 병합이 들어갔을 수 있고(PR 상태 MERGED는 몇 분 늦게 바뀐다), 끝이 원래 대상의 조상이었던 경우와 구별한다
@@ -171,11 +229,16 @@ case "$cmd" in
     [ "$branch" != "$target" ] || die "행 브랜치가 대상 브랜치 $target 이다: 대상에는 push하지 않는다"
     [ -d "$wt" ] || die "행 worktree $wt 가 없다"
     [ "$(git -C "$wt" symbolic-ref --short -q HEAD)" = "$branch" ] || die "행 worktree가 $branch 에 서 있지 않다"
-    [ -z "$(git -C "$wt" status --porcelain)" ] || die "행 worktree $wt 가 깨끗하지 않다: 검사를 통과한 트리를 커밋한 뒤 낸다"
+    git -C "$main_wt" fetch -q origin "refs/heads/$target:refs/remotes/origin/$target" || die "git fetch origin $target 실패"
+    origin_open "$row" || die "행 $row 이 origin/$target 계획에 열린 행으로 없다: 계획 행을 로컬 $target 에만 커밋했으면 pr-row.sh plan으로 내고 병합된 뒤(sync) 낸다"
+    if pending=$(pending_merge); then :; else
+      pending=""
+      [ -z "$(git -C "$wt" status --porcelain)" ] || die "행 worktree $wt 가 깨끗하지 않다: 검사를 통과한 트리를 커밋한 뒤 낸다"
+    fi
     tip=$(git -C "$wt" rev-parse HEAD)
     case "$st" in
       진행) ;;
-      "PR 대기") [ "$(rs get "$row" pr_head 2>/dev/null)" != "$tip" ] || { say "행 $row 은 이미 끝 ${tip:0:12} 을 PR #$(rs get "$row" pr)로 냈다: pr-row.sh wait $row"; exit 0; } ;;
+      "PR 대기") [ -n "$pending" ] || [ "$(rs get "$row" pr_head 2>/dev/null)" != "$tip" ] || { say "행 $row 은 이미 끝 ${tip:0:12} 을 PR #$(rs get "$row" pr)로 냈다: pr-row.sh wait $row"; exit 0; } ;;
       *) die "행 $row 은 $st 다(진행인 행만 낸다)" ;;
     esac
     [ "$tip" != "$(git -C "$wt" rev-parse "$base")" ] || die "행 브랜치에 기준 뒤 커밋이 없다: 검사를 통과한 트리를 커밋한 뒤 낸다"
@@ -198,6 +261,13 @@ case "$cmd" in
         echo "pr-row: PR 직렬: 행 $r 이 PR 대기다(PR #$(rs get "$r" pr 2>/dev/null || echo ?)). 그 wait가 끝나면 pr-row.sh update $row → row-check.sh $row → submit(설정 \"PR 직렬\": 끔이면 바로 낸다)"
         exit 31
       done
+    fi
+    # ①' update가 스테이징해 둔 반영 병합을 끝낸다(커밋 hook이 이제 검사한 트리를 본다)
+    if [ -n "$pending" ]; then
+      merge_commit "대상 반영: origin/$target" ||
+        die "반영 커밋을 커밋 hook이 거부했다(위 출력): 반영 병합은 스테이징한 채 둔다. row-check.sh $row 로 이 트리를 검사했는지 본다"
+      tip=$(git -C "$wt" rev-parse HEAD)
+      say "반영 커밋 ${tip:0:12}: 스테이징해 둔 origin/$target 반영 병합을 끝냈다"
     fi
     # ② 완료 기록
     if pf=$(plan_has "$wt" "$row"); then
@@ -399,9 +469,19 @@ case "$cmd" in
     st=$(rs get "$row" status 2>/dev/null || true)
     case "$st" in 진행|"PR 대기") ;; *) die "행 $row 은 $st 다(진행·PR 대기인 행만 갱신한다)" ;; esac
     wt=$(rs get "$row" worktree) || die "행 $row 에 worktree 기록이 없다"
-    [ -z "$(git -C "$wt" status --porcelain)" ] || die "행 worktree $wt 가 깨끗하지 않다"
     ff_target
     ot="refs/remotes/origin/$target"
+    # 지난 update가 스테이징해 둔 반영 병합: 같은 대상이면 할 일 없음, 대상이 더 움직였으면 되돌리고 새로 반영한다
+    if mh=$(pending_merge); then
+      if [ "$mh" = "$(git -C "$wt" rev-parse "$ot")" ]; then
+        rs set "$row" status=진행 || exit 2
+        say "행 $row 에 origin/$target 반영 병합이 이미 스테이징돼 있다. 다음: row-check.sh $row 뒤 pr-row.sh submit $row --report <파일>(submit이 반영 커밋을 먼저 만든다)"
+        exit 0
+      fi
+      git -C "$wt" merge --abort || die "스테이징해 둔 지난 반영 병합을 되돌리지 못했다"
+      say "스테이징해 둔 지난 반영 병합(${mh:0:12})을 되돌리고 새 origin/$target 을 반영한다"
+    fi
+    [ -z "$(git -C "$wt" status --porcelain)" ] || die "행 worktree $wt 가 깨끗하지 않다"
     base=$(rs get "$row" base) || die "행 $row 에 base 기록이 없다"
     # 아직 한 번도 내지 않은 행(PR 직렬로 줄 선 행 등)은 계획의 행 블록이 그대로 있어야 한다: 완료 기록은 첫 submit이 만든다
     if row_recorded "$base"; then recorded=1; else recorded=0; fi
@@ -426,7 +506,15 @@ case "$cmd" in
       echo "pr-row: origin/$target 과 충돌한다(되돌렸다): $(echo $left). 한 번 풀어 볼지(dispatch.sh --fix) 보류-막힘으로 둘지 메인이 정한다" >&2
       exit 3
     fi
-    git -C "$wt" commit -q --no-edit -m "대상 반영: origin/$target" || { git -C "$wt" merge --abort; die "반영 커밋을 만들지 못했다(hook 거부 등)"; }
+    if ! merge_commit "대상 반영: origin/$target"; then
+      # 커밋 hook 거부(검사하지 않은 트리): 병합을 스테이징한 채 두고 검사 뒤 submit이 커밋한다
+      if git -C "$wt" rev-parse -q --verify MERGE_HEAD >/dev/null && [ -z "$(git -C "$wt" diff --name-only)" ]; then
+        rs set "$row" status=진행 || exit 2
+        say "반영 커밋을 커밋 hook이 거부했다(위 출력, 검사하지 않은 트리): origin/$target 반영 병합을 스테이징한 채 둔다. 다음: row-check.sh $row 로 이 트리를 검사한 뒤 pr-row.sh submit $row --report <파일>(submit이 반영 커밋을 먼저 만든다)"
+        exit 0
+      fi
+      git -C "$wt" merge --abort; die "반영 커밋을 만들지 못했다(hook 거부 등)"
+    fi
     rs set "$row" status=진행 || exit 2
     say "행 $row 에 origin/$target($(git -C "$wt" rev-parse --short "$ot"))을 반영했다. 다음: row-check.sh $row 뒤 pr-row.sh submit $row --report <파일>"
     ;;
@@ -453,6 +541,30 @@ case "$cmd" in
     [ -n "$id" ] || die "끝 ${ph:0:12} 의 검수 job이 없다"
     gh_ run rerun "$id" >/dev/null || die "gh run rerun $id 실패"
     say "검수 job $id 을 다시 돌린다. 다음: pr-row.sh wait $row" ;;
+
+  plan)
+    [ $# -eq 0 ] || die "plan은 인자를 받지 않는다"
+    [ -z "$(git -C "$main_wt" status --porcelain --untracked-files=no)" ] || die "본 worktree가 깨끗하지 않다: 계획 행을 커밋한 뒤 낸다"
+    ff_target
+    ot="refs/remotes/origin/$target"
+    n=$(git -C "$main_wt" rev-list --count "$ot..HEAD")
+    [ "$n" -gt 0 ] || { say "$target 에 origin/$target 에 없는 커밋이 없다: 낼 계획이 없다"; exit 0; }
+    plan_only "$ot" HEAD || die "origin/$target 에 없는 커밋이 계획 파일 밖도 바꿨다: 계획 커밋만 낸다(사람이 확인한다)"
+    "$here/plan-lint.sh" --root "$main_wt" >/dev/null 2>&1 || die "계획 파일 형식 오류(plan-lint.sh --root $main_wt): 고친 뒤 낸다"
+    # 이미 열린 계획 PR이 있으면 새로 열지 않는다(rebase로 끝이 바뀌면 브랜치 이름도 바뀌어 같은 계획 PR이 둘 생긴다. force push는 하지 않는다)
+    open=$(gh_ pr list --state open --json number,headRefName --jq '[.[] | select(.headRefName | startswith("alice-plan-"))] | .[0].number // empty' 2>/dev/null || true)
+    if [ -n "$open" ]; then
+      say "계획 PR #$open 이 아직 열려 있다: 새로 열지 않는다. 그 PR이 병합된 뒤(sync) 남은 계획 커밋이 있으면 다시 plan"
+      exit 0
+    fi
+    h=$(git -C "$main_wt" rev-parse HEAD); pb="alice-plan-${h:0:12}"
+    git -C "$main_wt" push -q origin "$h:refs/heads/$pb" || die "계획 브랜치 $pb push가 거부됐다"
+    tmp=$(mktemp -d "${TMPDIR:-/tmp}/pr-row.XXXXXX") || die "임시 디렉터리를 만들 수 없다"
+    trap 'rm -rf "$tmp"' EXIT
+    { printf '계획 행 추가(pr-row.sh plan). 계획 파일만 바꾼다.\n\n'; git -C "$main_wt" log --reverse --format='- %s' "$ot..$h"; } > "$tmp/body.md"
+    url=$(gh_ pr create --base "$target" --head "$pb" --title "$(pr_title "계획: $(git -C "$main_wt" log -1 --format=%s "$h")")" --body-file "$tmp/body.md") || die "gh pr create 실패"
+    pr=$(printf '%s\n' "$url" | tail -1 | sed -E 's#.*/pull/([0-9]+).*#\1#')
+    say "계획 PR #$pr($pb, 커밋 $n 개)을 냈다. 검수 job(행 없이)이나 사람이 병합하면 pr-row.sh sync가 $target 을 맞춘다. 새 행은 그 뒤 시작한다" ;;
 
   sync)
     ff_target

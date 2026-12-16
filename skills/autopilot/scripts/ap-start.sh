@@ -197,8 +197,20 @@ if [ "$renv" = github-pr ]; then
   else echo "workflow ${wf#"$root"/}(--merge-on-pass)"; fi
   tb=$(git -C "$root" symbolic-ref --short -q HEAD || true)
   if [ -n "$tb" ] && git -C "$root" rev-parse -q --verify "refs/remotes/origin/$tb" >/dev/null; then
-    git -C "$root" merge-base --is-ancestor HEAD "refs/remotes/origin/$tb" ||
-      { echo "$tb 에 origin/$tb 에 없는 커밋이 있다: PR 모드에서 메인은 대상 브랜치에 쓰지 않는다. 사람이 push하거나 PR로 낸 뒤 시작한다"; rc=10; }
+    if ! git -C "$root" merge-base --is-ancestor HEAD "refs/remotes/origin/$tb"; then
+      # origin에 없는 커밋이 계획 파일만 바꿨으면(계획 PR을 기다리는 계획 행) 막지 않는다: pr-row.sh가 origin 위로 옮기고 plan으로 낸다
+      pg=$("$here/ap-config.sh" --root "$root" --optional "계획 파일" 2>/dev/null) || pg=""
+      nonplan=""
+      while IFS= read -r f; do
+        m=0; set -f; for g in $pg; do case "$f" in $g) m=1 ;; esac; done; set +f
+        [ "$m" = 1 ] || nonplan="$nonplan$f "
+      done < <(git -C "$root" -c core.quotepath=off diff --no-renames --name-only "refs/remotes/origin/$tb...HEAD")
+      if [ -n "$pg" ] && [ -z "$nonplan" ]; then
+        echo "$tb 에 origin/$tb 에 없는 계획 커밋이 있다(계획 파일만): pr-row.sh plan으로 내고, 새 행은 그 PR이 병합된 뒤 시작한다"
+      else
+        echo "$tb 에 origin/$tb 에 없는 커밋이 있다: PR 모드에서 메인은 대상 브랜치에 쓰지 않는다. 사람이 push하거나 PR로 낸 뒤 시작한다"; rc=10
+      fi
+    fi
   else
     echo "origin/${tb:-?} 을 모른다: git fetch origin 뒤 다시 본다"; rc=10
   fi
