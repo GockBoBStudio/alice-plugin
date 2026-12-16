@@ -336,7 +336,8 @@ else
     cat "$here/../reviewer.md"
     printf '\n## 검수 자료\n'
     printf -- '- 대상(base): %s, 끝(head): %s, 병합 기준: %s\n' "$base" "$head" "$mbase"
-    printf -- '- diff: git -C %s diff %s..%s (이 디렉터리가 병합 미리보기다. 파일은 여기서 읽는다)\n' "$dir" "$mbase" "$head"
+    # 검수자 권한은 명령 접두어(claude-reviewer.sh: Bash(git diff:*) 등)라 git -C·cd를 앞에 붙이면 거부된다: 작업 디렉터리에서 그대로 부르게 적는다
+    printf -- '- diff: git diff %s..%s (작업 디렉터리 %s 가 병합 미리보기다. 파일은 여기서 읽는다. git은 -C·cd 없이 그대로 부른다: 허용 명령은 git diff·git log·git show·ls로 시작하는 것뿐이다)\n' "$mbase" "$head" "$dir"
     printf -- '- PR: %s\n' "${title:-(제목 없음)}"
     [ -z "$body" ] || printf '\n### PR 본문 (작성자의 제출 보고)\n%s\n' "$body"
     printf '\n### 판정 초안(기계 게이트)\n'

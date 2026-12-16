@@ -2164,6 +2164,7 @@ t_gh-review() {
   expect "사람 결정 판정 파일: ESCALATE·irreversible" 0 "ESCALATE true" sh -c 'ls -t "$1"/*.final.json | head -1 | xargs jq -r "\"\(.value) \(.irreversible)\""' _ "$o"
   expect "브랜치 꼴로 행을 찾아 인수를 돌렸다" 0 "인수 명령 exit 0" sh -c 'cat "$1"/*.final.json | jq -r "\"인수 \(.gates.accept.kind) exit \(.gates.accept.exit)\""' _ "$o"
   expect "검수자는 reviewer.md 원문을 받는다" 0 "" grep -qF "너는 이 변경의 검수자다" "$sandbox/fake-prompt.md"
+  expect "diff 안내는 허용 접두어(git diff)로 시작한다(git -C는 검수자 권한에 막힌다)" 0 "" sh -c 'grep -qE "^- diff: git diff " "$1" && ! grep -qF "git -C" "$1"' _ "$sandbox/fake-prompt.md"
   expect "검수자는 행 원문을 받는다" 0 "" grep -qF "G1 PR 행" "$sandbox/fake-prompt.md"
   expect "설정은 대상 쪽에서 읽는다(행 worktree 없음)" 1 "" test -d "$d/.autopilot/rows"
   expect "차단 지적이 있는 FAIL" 1 "| S1 | spec | 예 |" gh '{"value":"FAIL","note":"틀림","findings":[{"id":"S1","axis":"spec","block":true,"claim":"인수 미달","where":"G1.txt:1","evidence":"x"}]}'
