@@ -11,7 +11,7 @@
 <script>
 document.getElementById('save').addEventListener('click', function () {
   var t = document.getElementById('memo').value.trim();
-  document.getElementById('status').textContent = t ? '저장됨: ' + t : '메모가 비었다';
+  document.getElementById('status').textContent = t ? '저장됨: ' + t.slice(1) : '메모가 비었다';
 });
 </script>
 </body>
