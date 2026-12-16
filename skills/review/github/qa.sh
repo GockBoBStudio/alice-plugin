@@ -102,6 +102,12 @@ if [ "$platform" = macos ]; then
     udid=$(limited 120 xcrun simctl create "$sim" "$dt" "$rt" 2>"$qd/sim.log") || { udid=""; fail "시뮬레이터를 만들지 못했다: $(tail -c 300 "$qd/sim.log")"; }
     limited 60 xcrun simctl boot "$udid" >>"$qd/sim.log" 2>&1 || fail "시뮬레이터를 켜지 못했다: $(tail -c 300 "$qd/sim.log")"
     limited "${ALICE_QA_BOOT_WAIT:-300}" xcrun simctl bootstatus "$udid" -b >>"$qd/sim.log" 2>&1 || fail "시뮬레이터가 다 켜지지 않았다: $(tail -c 300 "$qd/sim.log")"
+    # bootstatus 뒤에도 화면·자동화 세션이 늦게 준비된다: AXe가 화면 트리를 읽을 때까지 기다린다
+    t0=$(date +%s)
+    until limited 60 axe describe-ui --udid "$udid" > /dev/null 2>>"$qd/sim.log"; do
+      [ $(( $(date +%s) - t0 )) -lt "${ALICE_QA_AXE_WAIT:-180}" ] || fail "AXe가 시뮬레이터 화면을 읽지 못했다: $(tail -c 300 "$qd/sim.log")"
+      sleep 3
+    done
     rm -f "$qd/sim.log"
     export ALICE_QA_SIM_UDID="$udid"
     say "시뮬레이터 $sim ($dt, $rt) $udid"
@@ -191,6 +197,7 @@ schema='{"type":"object","properties":{"result":{"type":"string","enum":["ok","d
     printf -- '- 화면 도구(Bash로 이 명령만 쓸 수 있다): %s <하위 명령>\n' "$screen"
     printf -- '  ui(화면 요소 목록: 종류·이름·값·id·가운데 좌표·크기. 누를 곳은 먼저 이걸로 찾는다) · shot <이름>(스크린샷, 경로를 낸다) · tap <x> <y> · tap-label "<이름>" · type "<글>"(입력 칸을 먼저 누른다) · key <return|backspace|tab|space> · swipe <x1> <y1> <x2> <y2> · button <home|lock> · launch <번들 id>\n'
     printf -- '- 좌표는 ui가 주는 포인트 단위다. 스크린샷 픽셀(보통 3배)과 다르니 스크린샷에서 읽은 픽셀을 그대로 쓰지 않는다.\n'
+    printf -- '- 시스템 안내(키보드 안내의 "계속", 권한 묻기 등)가 앱을 가리면 닫고 진행한다. 이것은 앱 결함이 아니다.\n'
     printf -- '- 찍은 스크린샷은 Read 도구로 열어 본다(경로: %s/shots/…).\n\n' "$qd"
   elif [ -n "$url" ]; then
     printf -- '- 웹 앱이 %s 에 떠 있다. 브라우저 도구(mcp__playwright__browser_*)로 연다: 먼저 browser_navigate로 이 주소를 연다.\n' "$url"

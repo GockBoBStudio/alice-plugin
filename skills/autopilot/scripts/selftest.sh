@@ -4156,8 +4156,11 @@ EOF
   PATH="$fax:$PATH" ALICE_QA_SIM_UDID=ABC-123 "$here/../../review/github/qa-screen-ios.sh" type "General" >/dev/null 2>&1
   PATH="$fax:$PATH" ALICE_QA_SIM_UDID=ABC-123 "$here/../../review/github/qa-screen-ios.sh" type "일반" >/dev/null 2>&1
   PATH="$fax:$PATH" ALICE_QA_SIM_UDID=ABC-123 "$here/../../review/github/qa-screen-ios.sh" key return >/dev/null 2>&1
-  expect "qa-screen-ios.sh: 영문은 axe type, 한글은 클립보드+Cmd+V, key는 HID 코드" 0 "type General --udid ABC-123|clipboard copy --stdin --udid ABC-123|key-combo --modifiers 227 --key 25 --udid ABC-123|key 40 --udid ABC-123" sh -c 'paste -sd "|" "$1"' _ "$fax/calls"
-  expect "그 클립보드 글" 0 "일반" cat "$fax/clip"
+  expect "qa-screen-ios.sh: 영문은 그대로, 한글 음절은 호환 자모로(겹받침·겹모음은 둘로), key는 HID 코드" 0 "type General --udid ABC-123|type ㅇㅣㄹㅂㅏㄴ --udid ABC-123|key 40 --udid ABC-123" sh -c 'paste -sd "|" "$1"' _ "$fax/calls"
+  rm -f "$fax/calls"; PATH="$fax:$PATH" ALICE_QA_SIM_UDID=ABC-123 "$here/../../review/github/qa-screen-ios.sh" type "괜찮은 닭" >/dev/null 2>&1
+  expect "그 분해" 0 "type ㄱㅗㅐㄴㅊㅏㄴㅎㅇㅡㄴ ㄷㅏㄹㄱ --udid ABC-123" cat "$fax/calls"
+  printf '#!/bin/bash\necho "Error: still starting" >&2; exit 1\n' > "$fax/axe"
+  expect "qa-screen-ios.sh: ui는 axe가 실패하면 실패(exit 1)" 1 "" sh -c 'PATH="$1:$PATH" ALICE_QA_SIM_UDID=ABC-123 "$2" ui 2>/dev/null' _ "$fax" "$here/../../review/github/qa-screen-ios.sh"
   expect "qa-screen-ios.sh: key는 정한 이름만" 2 "" sh -c 'ALICE_QA_SIM_UDID=ABC-123 "$1" key 99 2>/dev/null' _ "$here/../../review/github/qa-screen-ios.sh"
   # 새 workflow 틀: judge의 "alice 검수" 단계는 ESCALATE를 성공으로, 게이트 job에는 토큰이 없다
   local yml="$here/../../review/github/alice-review-split.yml" wf="$sandbox/wfs" step

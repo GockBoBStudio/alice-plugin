@@ -4,11 +4,12 @@
 #   qa-screen-ios.sh shot <이름>              스크린샷을 $ALICE_QA_SHOTS/<이름>.png로 남기고 경로를 낸다(이름: 영문·숫자·-·_ 40자까지)
 #   qa-screen-ios.sh tap <x> <y>              그 좌표(포인트)를 누른다
 #   qa-screen-ios.sh tap-label <이름>          접근성 이름이 그것인 요소를 누른다
-#   qa-screen-ios.sh type <글>                글을 친다(입력 칸을 먼저 누른다). 영문·숫자·기호는 자판으로, 한글 등은 클립보드에 넣고 붙여 넣는다
+#   qa-screen-ios.sh type <글>                글을 친다(입력 칸을 먼저 누른다). 한글 음절은 호환 자모로 풀어 친다(시뮬레이터 자판 2SetHangul이 조합한다.
+#                                             겹모음·겹받침은 기본 자모 둘로). 붙여넣기(Cmd+V)는 시뮬레이터에서 먹지 않아 쓰지 않는다
 #   qa-screen-ios.sh key <return|backspace|tab|space>  키 하나
 #   qa-screen-ios.sh swipe <x1> <y1> <x2> <y2> 밀기
 #   qa-screen-ios.sh button <home|lock>       하드웨어 버튼
-#   qa-screen-ios.sh launch <번들 id>          앱을 (다시) 띄운다
+#   qa-screen-ios.sh launch <번들 id>          앱을 끄고 다시 띄운다
 # 기기는 qa.sh가 만든 시뮬레이터 하나(ALICE_QA_SIM_UDID)뿐이다. 조작은 AXe(cameroncooke/AXe), 스크린샷은 xcrun simctl io.
 # exit 0 성공  1 도구 실패  2 쓰는 법 오류
 main() {
@@ -16,13 +17,24 @@ set -u
 die() { echo "qa-screen-ios: $*" >&2; exit 2; }
 u="${ALICE_QA_SIM_UDID:-}"
 case "$u" in ''|*[!A-Fa-f0-9-]*) die "ALICE_QA_SIM_UDID가 없다(qa.sh 안에서만 쓴다)" ;; esac
+# jamo: 한글 음절(가-힣)을 2벌식 자판으로 칠 호환 자모열로 푼다. 다른 글자는 그대로
+jamo() {
+  perl -CSD -Mutf8 -pe '
+    BEGIN {
+      @L = qw(ㄱ ㄲ ㄴ ㄷ ㄸ ㄹ ㅁ ㅂ ㅃ ㅅ ㅆ ㅇ ㅈ ㅉ ㅊ ㅋ ㅌ ㅍ ㅎ);
+      @V = qw(ㅏ ㅐ ㅑ ㅒ ㅓ ㅔ ㅕ ㅖ ㅗ ㅗㅏ ㅗㅐ ㅗㅣ ㅛ ㅜ ㅜㅓ ㅜㅔ ㅜㅣ ㅠ ㅡ ㅡㅣ ㅣ);
+      @T = ("", qw(ㄱ ㄲ ㄱㅅ ㄴ ㄴㅈ ㄴㅎ ㄷ ㄹ ㄹㄱ ㄹㅁ ㄹㅂ ㄹㅅ ㄹㅌ ㄹㅍ ㄹㅎ ㅁ ㅂ ㅂㅅ ㅅ ㅆ ㅇ ㅈ ㅊ ㅋ ㅌ ㅍ ㅎ));
+    }
+    s/([\x{AC00}-\x{D7A3}])/my $i = ord($1) - 0xAC00; $L[int($i \/ 588)] . $V[int(($i % 588) \/ 28)] . $T[$i % 28]/ge'
+}
 num() { case "$1" in ''|*[!0-9.]*) die "숫자가 아니다: $1" ;; esac; }
 cmd="${1:-}"; [ $# -gt 0 ] && shift
 case "$cmd" in
   ui)
     [ $# -eq 0 ] || die "ui"
     # 트리를 평평하게: 이름·값·id 중 하나라도 있는 요소만, 좌표는 가운데(포인트, tap에 그대로 쓴다)
-    axe describe-ui --udid "$u" | jq -r '[.. | objects | select(has("frame") and (.frame | type) == "object")
+    raw=$(axe describe-ui --udid "$u") || exit 1
+    printf '%s' "$raw" | jq -r '[.. | objects | select(has("frame") and (.frame | type) == "object")
         | select(((.AXLabel // "") + (.AXValue // "" | tostring) + (.AXUniqueId // "")) != "")
         | [(.type // .role // "?"), (.AXLabel // ""), (.AXValue // "" | tostring), (.AXUniqueId // ""),
            "\((.frame.x + .frame.width / 2) | floor),\((.frame.y + .frame.height / 2) | floor)",
@@ -46,12 +58,7 @@ case "$cmd" in
   type)
     [ $# -eq 1 ] || die "type <글>(따옴표로 한 인자)"
     [ ${#1} -le 500 ] || die "글이 길다(500자까지)"
-    if LC_ALL=C printf '%s' "$1" | LC_ALL=C grep -q '[^ -~]'; then
-      # 시뮬레이터 자판(예 2SetHangul)으로 못 치는 글: 클립보드에 넣고 Cmd+V(HID 227 + 25)
-      printf '%s' "$1" | axe clipboard copy --stdin --udid "$u" && axe key-combo --modifiers 227 --key 25 --udid "$u"
-    else
-      axe type "$1" --udid "$u"
-    fi ;;
+    axe type "$(printf '%s' "$1" | jamo)" --udid "$u" ;;
   key)
     [ $# -eq 1 ] || die "key <return|backspace|tab|space>"
     case "$1" in return) k=40 ;; backspace) k=42 ;; tab) k=43 ;; space) k=44 ;; *) die "return·backspace·tab·space" ;; esac
@@ -67,6 +74,7 @@ case "$cmd" in
   launch)
     [ $# -eq 1 ] || die "launch <번들 id>"
     case "$1" in ''|*[!A-Za-z0-9.-]*) die "번들 id는 영문·숫자·.·- 만: $1" ;; esac
+    xcrun simctl terminate "$u" "$1" >/dev/null 2>&1 || true
     xcrun simctl launch "$u" "$1" ;;
   *) die "하위 명령: ui shot tap tap-label type key swipe button launch" ;;
 esac
