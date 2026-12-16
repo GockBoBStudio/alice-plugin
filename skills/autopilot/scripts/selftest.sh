@@ -3896,7 +3896,7 @@ SH
   expect "계획: 병합 뒤 submit은 행을 낸다" 0 "PR #17 를 열었다" "$p" --root "$d" --state-dir "$sd" submit P10 --report "$rep"
   printf -- '- [ ] P11 열하나 — 인수: true — 의존: 없음 — 영역: P11.txt\n' >> "$d/docs/plans/plan_p.md"
   git -C "$d" commit -qam "P11 행"
-  expect "계획: ap-start는 계획 커밋만 앞선 대상을 막지 않고 알린다" 0 "계획 커밋이 있다(계획 파일만)" sh -c '"$1" --root "$2" 2>&1; true' _ "$here/ap-start.sh" "$d"
+  expect "계획: ap-start는 계획 커밋만 앞선 대상을 막지 않고 알린다" 0 "계획 커밋이 있다(계획 파일만)" sh -c '"$1" --root "$2" --no-sleep-guard 2>&1; true' _ "$here/ap-start.sh" "$d"
   echo 16 > "$FAKE_GH/pr-list"; : > "$FAKE_GH/calls"
   expect "계획: 열린 계획 PR이 있으면 새로 열지 않는다" 0 "계획 PR #16 이 아직 열려" "$p" --root "$d" --state-dir "$sd" plan
   expect "계획: 그때 pr create를 부르지 않는다" 0 "" sh -c '! grep -q "pr create" "$1/calls"' _ "$FAKE_GH"
