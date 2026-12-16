@@ -4143,7 +4143,7 @@ EOF
   run gate --platform macos >/dev/null 2>&1
   jq '.qa.setup = "exit 4"' "$o/gate-macos/gate.json" > "$o/q.t" && mv "$o/q.t" "$o/gate-macos/gate.json"
   qmac x >/dev/null 2>&1
-  expect "qa.sh(iOS): 실사용 준비가 실패하면 QA 오류" 0 "실사용 준비가 실패했다(exit 4)" sh -c 'jq -r ".qa.error" "$1" | cut -c1-28' _ "$o/gate-macos/gate.json"
+  expect "qa.sh(iOS): 실사용 준비가 실패하면 QA 오류" 0 "실사용 준비가 실패했다(exit 4)" sh -c 'jq -r ".qa.error" "$1" | grep -o "실사용 준비가 실패했다(exit 4)"' _ "$o/gate-macos/gate.json"
   run gate --platform macos >/dev/null 2>&1
   jq '.caps = "gui-macos"' "$o/gate-macos/gate.json" > "$o/q.t" && mv "$o/q.t" "$o/gate-macos/gate.json"
   qmac x >/dev/null 2>&1
