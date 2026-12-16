@@ -32,6 +32,10 @@ PR에서 검사를 돌리는 CI가 없으면 `검사 check`를 쓰기 전에 만
 - workflow 단위 `paths`·`paths-ignore`로 빼지 않는다. 건너뛸 때는 job을 늘 시작하고 `if:`나 단계 안에서 성공·skipped로 끝낸다.
 - check 이름은 job 이름(`name:`이 있으면 그것)이다. 바꾸면 `검사 check`도 바꾼다.
 - 배포 전용 runner에는 CI·검수 job을 보내지 않는다(라벨을 겹치지 않게 둔다).
+- self-hosted runner는 job 사이에 장비 상태가 이어진다. job이 띄운 것은 job이 치운다.
+  - job마다 `timeout-minutes`를 둔다.
+  - 시뮬레이터·에뮬레이터·서버처럼 job 밖으로 떨어져 나가는 것은 `if: always()` 단계로 정리한다(취소돼도 돈다). iOS 시뮬레이터는 job이 `simctl create`로 만들고 끝에 `shutdown`·`delete`한다.
+  - Docker 포트는 IP 없이 열거나(`-p 0:5432`) runner 환경의 `TESTCONTAINERS_HOST_OVERRIDE`(없으면 127.0.0.1)에 열고 그 주소로 접속한다. runner 계정마다 루프백 IP가 다른 장비에서 `127.0.0.1`을 고정하면 계정 사이 포트가 겹친다.
 
 ### AI 실사용 QA (옵트인)
 계획 행에 `— 확인: <화면에서 볼 것>` 칸이 있고 설정 `실사용 준비`(앱을 띄우는 명령)가 있을 때만, gate-linux의 QA 단계(`qa.sh`)가 앱을 직접 써 보고 근거를 남긴다.
