@@ -21,4 +21,4 @@
 - [x] 4 ff_target 계획 커밋 rebase, `pr-row.sh plan`, submit의 origin 계획 확인 + selftest
 - [x] 5 문서: SKILL.md(완료 기록은 의존도 뺀다, 계획 행 추가 절차, update 스테이징), ap-start 안내
 - [x] 6 selftest 전체 통과
-- [ ] 7 커밋·push·PR
+- [x] 7 커밋·push·PR(#22 병합, 배포: 이 맥·맥미니·alice-runner-01)
