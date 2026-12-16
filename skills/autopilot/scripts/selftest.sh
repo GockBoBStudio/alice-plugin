@@ -4256,6 +4256,8 @@ if [ "${1:-}" = -j ]; then jobs_n="${2:-}"; shift 2 || { echo "-j 뒤에 수가 
 case "$jobs_n" in ''|*[!0-9]*|0) echo "작업 수는 1 이상의 정수: $jobs_n" >&2; exit 2 ;; esac
 sandbox=$(mktemp -d "${TMPDIR:-/tmp}/ap-selftest.XXXXXX") || exit 1
 export XDG_CACHE_HOME="$sandbox/xdg-cache"
+# 시험이 부르는 스크립트의 임시 파일(ask.sh의 alice-ask.*, exec-tests.sh의 잠금 등)도 모래상자에 둔다. 끝나면 함께 지워진다
+mkdir -p "$sandbox/tmp" && export TMPDIR="$sandbox/tmp"
 # macOS의 /usr/bin/git은 xcrun으로 진짜 git을 찾아 부르는 껍데기라 부를 때마다 몇 ms가 더 든다(여기서 8ms 대 3ms).
 #   시험은 git을 만 번 넘게 부르니 진짜 git을 PATH 앞에 둔다(PATH를 새로 정하는 시험은 toolbin에 같은 링크를 둔다)
 if [ "$(command -v git)" = /usr/bin/git ] && xg=$(xcrun -f git 2>/dev/null) && [ -x "$xg" ]; then
