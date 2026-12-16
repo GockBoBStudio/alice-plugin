@@ -3822,6 +3822,88 @@ SH
   expect "줄 선 행: 첫 submit이 완료 기록을 만들고 PR을 연다" 0 "PR #13 를 열었다" "$p" --root "$d" --state-dir "$sd" submit P7 --report "$rep"
   expect "줄 선 행: 완료 기록 커밋(Row: P7)" 0 "P7" git -C "$d-P7" log -1 --format='%(trailers:key=Row,valueonly)'
   git -C "$d" checkout -q -- CLAUDE.md
+  # 검사 도장 hook(검사를 통과한 트리만 커밋하는 저장소, NatCrit): 대상 반영 병합은 검사 전이라 hook이 거부한다.
+  #   update는 병합을 스테이징한 채 두고, row-check가 그 트리를 검사(도장)한 뒤 submit(P8) 또는 row-commit(P9, 재작업)이 반영 커밋을 만든다.
+  #   통합 필요는 대상 쪽이 바꾼 경로(int.txt)를 행 변경으로 세지 않는다(행 base 대비 diff가 아니다)
+  printf -- '- [ ] P8 여덟 — 인수: true — 의존: 없음 — 영역: P8.txt\n- [ ] P9 아홉 — 인수: true — 의존: 없음 — 영역: P9.txt\n' >> "$d/docs/plans/plan_p.md"
+  git -C "$d" commit -qam "P8·P9 행" && git -C "$d" push -q origin main || { echo "FAIL P8 행 준비"; fails=$((fails+1)); return; }
+  pr_row "$d" "$sd" P8 && pr_row "$d" "$sd" P9 || { echo "FAIL P8·P9 준비"; fails=$((fails+1)); return; }
+  rm -rf "$sandbox/mv-clone" && git clone -q "$o" "$sandbox/mv-clone" && echo int > "$sandbox/mv-clone/int.txt" &&
+    git -C "$sandbox/mv-clone" add -A && git -C "$sandbox/mv-clone" commit -qm int && git -C "$sandbox/mv-clone" push -q origin HEAD:main ||
+    { echo "FAIL 대상 이동"; fails=$((fails+1)); return; }
+  cat > "$sandbox/stamp-cfg" <<'MD'
+- `검사`: `git add -A && c=$(git rev-parse --git-common-dir) && mkdir -p "$c/stamps" && touch "$c/stamps/$(git write-tree)"`
+- `통합 필요`: `git diff --name-only <기준 커밋> -- int.txt`
+- `전체 검사`: `git add -A && c=$(git rev-parse --git-common-dir) && mkdir -p "$c/stamps" && touch "$c/stamps/$(git write-tree)"`
+MD
+  awk -v f="$sandbox/stamp-cfg" '$0 == "- `검사`: `true`" { while ((getline l < f) > 0) print l; next } { print }' "$d/CLAUDE.md" > "$sandbox/stamp-claude" && cat "$sandbox/stamp-claude" > "$d/CLAUDE.md"
+  expect "도장 hook 설정을 넣었다" 0 "stamps" "$here/ap-config.sh" --root "$d" "검사"
+  cat > "$d/.git/hooks/pre-commit" <<'SH'
+#!/bin/bash
+[ -z "$(git diff --cached --name-only HEAD | grep -v '^docs/plans/')" ] && exit 0
+c=$(git rev-parse --git-common-dir)
+test -f "$c/stamps/$(git write-tree)" || { echo "커밋 거부: 이 트리는 검사를 통과한 적이 없다" >&2; exit 1; }
+SH
+  chmod +x "$d/.git/hooks/pre-commit"
+  expect "도장 hook: update는 거부된 반영 병합을 스테이징한 채 둔다" 0 "스테이징한 채 둔다" "$p" --root "$d" --state-dir "$sd" update P8
+  expect "도장 hook: MERGE_HEAD = origin/main" 0 "$(git -C "$o" rev-parse main)" git -C "$d-P8" rev-parse -q --verify MERGE_HEAD
+  expect "도장 hook: 행 상태 진행" 0 "진행" $rsh get P8 status
+  expect "도장 hook: 같은 대상으로 다시 update하면 할 일 없음" 0 "이미 스테이징" "$p" --root "$d" --state-dir "$sd" update P8
+  echo 14 > "$FAKE_GH/next-pr"
+  expect "도장 hook: 검사 전 submit은 반영 커밋 거부(exit 2)" 2 "row-check.sh P8" "$p" --root "$d" --state-dir "$sd" submit P8 --report "$rep"
+  expect "도장 hook: 거부 뒤에도 반영 병합이 스테이징돼 있다" 0 "" git -C "$d-P8" rev-parse -q --verify MERGE_HEAD
+  expect "도장 hook: 스테이징한 병합 검사는 반영 커밋이 HEAD 대비 들이는 대상 쪽 통합 경로(int.txt)로 전체 검사" 0 "전체 검사로 돈다" "$here/row-check.sh" --root "$d" --state-dir "$sd" P8
+  expect "도장 hook: submit이 반영 커밋을 만들고 PR을 연다" 0 "PR #14 를 열었다" "$p" --root "$d" --state-dir "$sd" submit P8 --report "$rep"
+  expect "도장 hook: 완료 기록 커밋의 부모가 origin/main 반영 병합" 0 "$(git -C "$o" rev-parse main)" git -C "$d-P8" rev-parse HEAD~1^2
+  expect "도장 hook: 원격 행 브랜치 = 새 끝" 0 "$(git -C "$d-P8" rev-parse HEAD)" git -C "$o" rev-parse ap-P8
+  # P9: 스테이징한 반영 병합 위에 재작업(실행자 수정) → row-check → row-commit이 병합을 끝낸다
+  expect "도장 hook: P9 update 스테이징" 0 "스테이징한 채 둔다" "$p" --root "$d" --state-dir "$sd" update P9
+  echo fix >> "$d-P9/P9.txt"
+  expect "도장 hook: 재작업한 트리 검사" 0 "검사 통과" "$here/row-check.sh" --root "$d" --state-dir "$sd" P9
+  expect "도장 hook: row-commit이 대상 반영 병합을 끝낸다" 0 "" "$here/row-commit.sh" --root "$d" --state-dir "$sd" P9
+  expect "도장 hook: row-commit 뒤 병합 커밋(둘째 부모 origin/main)" 0 "$(git -C "$o" rev-parse main)" git -C "$d-P9" rev-parse HEAD^2
+  # 반영 뒤 재작업: 통합 필요는 행 base 대비가 아니라 대상 반영 뒤 기준으로 본다(대상 쪽 int.txt는 이 행의 변경이 아니다)
+  echo more >> "$d-P9/P9.txt"
+  expect "반영 뒤 재작업 검사는 대상 쪽 통합 경로로 전체 검사하지 않는다" 0 "" sh -c 'o=$("$1" --root "$2" --state-dir "$3" P9) || exit 1; ! printf "%s" "$o" | grep -q "통합 필요"' _ "$here/row-check.sh" "$d" "$sd"
+  expect "반영 뒤 재작업 커밋" 0 "" "$here/row-commit.sh" --root "$d" --state-dir "$sd" P9
+  echo 15 > "$FAKE_GH/next-pr"
+  expect "도장 hook: P9 submit" 0 "PR #15 를 열었다" "$p" --root "$d" --state-dir "$sd" submit P9 --report "$rep"
+  rm -f "$d/.git/hooks/pre-commit"
+  git -C "$d" checkout -q -- CLAUDE.md
+  # 계획 행 추가(PR 모드): 로컬 대상에만 커밋한 계획 행은 submit이 거부하고, 대상이 갈라지면 sync가 계획 커밋을 origin 위로 옮기고,
+  #   plan이 그 커밋을 PR로 낸다. 계획 PR이 병합되면 sync가 fast-forward하고 행을 낼 수 있다
+  printf -- '- [ ] P10 열 — 인수: true — 의존: 없음 — 영역: P10.txt\n' >> "$d/docs/plans/plan_p.md"
+  git -C "$d" commit -qam "P10 행" || { echo "FAIL P10 행 준비"; fails=$((fails+1)); return; }
+  pr_row "$d" "$sd" P10 || { echo "FAIL P10 준비"; fails=$((fails+1)); return; }
+  expect "계획: origin 계획에 없는 행은 submit 거부" 2 "pr-row.sh plan" "$p" --root "$d" --state-dir "$sd" submit P10 --report "$rep"
+  rm -rf "$sandbox/mv-clone" && git clone -q "$o" "$sandbox/mv-clone" && echo o2 > "$sandbox/mv-clone/other2.txt" &&
+    git -C "$sandbox/mv-clone" add -A && git -C "$sandbox/mv-clone" commit -qm other2 && git -C "$sandbox/mv-clone" push -q origin HEAD:main ||
+    { echo "FAIL 대상 이동"; fails=$((fails+1)); return; }
+  expect "계획: 갈라진 대상의 계획 커밋을 sync가 origin 위로 옮긴다" 0 "계획 커밋 1 개를 origin/main 위로" "$p" --root "$d" --state-dir "$sd" sync
+  expect "계획: 옮긴 뒤 origin/main이 main의 조상" 0 "" git -C "$d" merge-base --is-ancestor "$(git -C "$o" rev-parse main)" main
+  expect "계획: 계획 행은 main에 남았다" 0 "P10 열" cat "$d/docs/plans/plan_p.md"
+  echo 16 > "$FAKE_GH/next-pr"; : > "$FAKE_GH/calls"
+  expect "계획: plan이 계획 커밋을 PR로 낸다" 0 "계획 PR #16" "$p" --root "$d" --state-dir "$sd" plan
+  f="alice-plan-$(git -C "$d" rev-parse --short=12 main)"
+  expect "계획: 원격 계획 브랜치 = main 끝" 0 "$(git -C "$d" rev-parse main)" git -C "$o" rev-parse "$f"
+  expect "계획: PR 생성(대상 main, 계획 브랜치, Row 없음)" 0 "pr create --base main --head $f" cat "$FAKE_GH/calls"
+  expect "계획: PR 본문에 Row: 줄이 없다" 0 "" sh -c '! grep -q "^Row:" "$1/body"' _ "$FAKE_GH"
+  expect "계획: 원격 main은 그대로(대상 push 없음)" 0 "" sh -c '! git -C "$1" merge-base --is-ancestor "$2" "$(git -C "$1" rev-parse main)"' _ "$o" "$(git -C "$d" rev-parse main)"
+  m=$(gh_merge "$o" "$f") || { echo "FAIL 계획 PR 병합 흉내"; fails=$((fails+1)); return; }
+  expect "계획: 계획 PR 병합 뒤 sync는 fast-forward" 0 "동기화" "$p" --root "$d" --state-dir "$sd" sync
+  expect "계획: main = 원격 병합" 0 "$m" git -C "$d" rev-parse main
+  echo 17 > "$FAKE_GH/next-pr"
+  expect "계획: 병합 뒤 submit은 행을 낸다" 0 "PR #17 를 열었다" "$p" --root "$d" --state-dir "$sd" submit P10 --report "$rep"
+  printf -- '- [ ] P11 열하나 — 인수: true — 의존: 없음 — 영역: P11.txt\n' >> "$d/docs/plans/plan_p.md"
+  git -C "$d" commit -qam "P11 행"
+  expect "계획: ap-start는 계획 커밋만 앞선 대상을 막지 않고 알린다" 0 "계획 커밋이 있다(계획 파일만)" sh -c '"$1" --root "$2" 2>&1; true' _ "$here/ap-start.sh" "$d"
+  echo 16 > "$FAKE_GH/pr-list"; : > "$FAKE_GH/calls"
+  expect "계획: 열린 계획 PR이 있으면 새로 열지 않는다" 0 "계획 PR #16 이 아직 열려" "$p" --root "$d" --state-dir "$sd" plan
+  expect "계획: 그때 pr create를 부르지 않는다" 0 "" sh -c '! grep -q "pr create" "$1/calls"' _ "$FAKE_GH"
+  rm -f "$FAKE_GH/pr-list"
+  echo x > "$d/stray.txt"; git -C "$d" add stray.txt; git -C "$d" commit -qm stray
+  expect "계획: 계획 밖 커밋이면 plan 거부" 2 "계획 파일 밖" "$p" --root "$d" --state-dir "$sd" plan
+  git -C "$d" reset -q --hard "$m"
   unset FAKE_GH
 }
 

@@ -104,6 +104,13 @@ if [ "$staged_new" -eq 1 ]; then
   [ -n "$row" ] && [ -z "$head_arg" ] || die "--staged-new에는 행만 준다"
   area=$(plan_area "$row") || die "행 $row 의 영역을 읽지 못했다"
   set -o pipefail
+  # 대상 반영 병합 중이면 대상 쪽에서 온 새 경로는 행의 새 경로가 아니다(MERGE_HEAD에도 없는 것만)
+  if mh=$(g rev-parse -q --verify MERGE_HEAD); then
+    g diff --cached --no-renames --diff-filter=A --name-only HEAD -- | sort > "${TMPDIR:-/tmp}/cs-new.$$" || exit 2
+    g diff --cached --no-renames --diff-filter=A --name-only "$mh" -- | sort | comm -12 "${TMPDIR:-/tmp}/cs-new.$$" - | gfilter nomatch "$area"; rc=$?
+    rm -f "${TMPDIR:-/tmp}/cs-new.$$"; [ "$rc" -eq 0 ] || exit 2
+    exit 0
+  fi
   g diff --cached --no-renames --diff-filter=A --name-only HEAD -- | gfilter nomatch "$area" || exit 2
   exit 0
 fi

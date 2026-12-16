@@ -3,7 +3,9 @@
 # 행 worktree(행 상태 파일의 worktree)에서 설정 "검사"(--full이면 "전체 검사")를 ap-run.sh "시간 한도"로 돌리는 한 경로.
 #   검사·병합 잠금(<상태 디렉터리 옆>/check.lock, merge-row.sh와 같은 잠금) 안에서 돈다: 다른 검사·병합이 돌면 끝날 때까지 기다린다.
 #   설정(검사 명령·시간 한도)은 본 worktree(대상 쪽)에서 읽는다: 행 브랜치가 고친 설정으로 돌지 않게(merge-row.sh와 같다).
-#   검사 전에 행 브랜치가 기준(행 상태 base) 대비 바뀐 것이 있는지 본다: 기준 뒤 커밋도, 작업 트리 변경(untracked 포함, ignore 제외)도
+#   검사 전에 행 브랜치가 기준(행 상태 base) 대비 바뀐 것이 있는지 본다. 문서만 바꿨는지·통합 필요의 <기준 커밋>은 행이 바꾼 것만 보도록
+#   대상 반영 뒤 기준(diff_base: 스테이징한 반영 병합의 MERGE_HEAD, 또는 merge-base(HEAD, 대상))으로 본다.
+#   반영 병합이 스테이징돼 있으면 통합 필요는 HEAD 기준으로도 물어 합친다(반영 커밋이 HEAD 대비 들이는 대상 쪽 변경): 기준 뒤 커밋도, 작업 트리 변경(untracked 포함, ignore 제외)도
 #   없으면 실행자가 아무것도 하지 않은 것이라 검사를 돌리지 않고 실패(exit 1, 연속 실패로 센다)다. 기존 코드로 인수가 이미 통과해도
 #   통과로 넘기지 않는다. 저장소 밖 작업이라 브랜치에 변경이 없는 것이 맞는 행만 --allow-empty.
 #   실행자가 끝났다는 뜻이라 Claude 실행자의 점유 표지(agent_at)를 지운다.
@@ -107,10 +109,25 @@ if [ "$allow_empty" -eq 0 ]; then
 fi
 
 . "$here/gate-lib.bash"
+# diff_base: 행이 바꾼 것을 볼 기준. 대상 반영 병합이 스테이징돼 있으면(pr-row.sh update) MERGE_HEAD,
+#   아니면 행 base와 merge-base(HEAD, 대상)·merge-base(HEAD, origin/대상) 가운데 가장 뒤의 것(행 base의 자손일 때만).
+#   대상을 반영한 뒤에도 행 base 대비 diff를 쓰면 다른 행이 대상에 들인 변경까지 이 행의 변경으로 센다
+diff_base() {
+  local b t c mh r
+  if mh=$(git -C "$wt" rev-parse -q --verify MERGE_HEAD); then printf '%s\n' "$mh"; return 0; fi
+  b=$(rs get "$row" base 2>/dev/null) || return 1
+  [ -n "$b" ] || return 1
+  t=$(git -C "$main_wt" symbolic-ref --short -q HEAD) || { printf '%s\n' "$b"; return 0; }
+  for r in "refs/heads/$t" "refs/remotes/origin/$t"; do
+    c=$(git -C "$wt" merge-base HEAD "$r" 2>/dev/null) || continue
+    git -C "$wt" merge-base --is-ancestor "$b" "$c" 2>/dev/null && b="$c"
+  done
+  printf '%s\n' "$b"
+}
 # 문서만 바뀐 행: 설정 "문서 검사"가 있으면 검사 대신 그것(gate_pick, 계획이 바뀌었으면 plan-lint.sh). --full이면 고르지 않는다
 pick=검사
 if [ "$full" -eq 0 ]; then
-  pbase=$(rs get "$row" base 2>/dev/null || true)
+  pbase=$(diff_base || true)
   if [ -n "$pbase" ]; then
     pfiles=$({ git -C "$wt" -c core.quotepath=off diff --no-renames --name-only "$pbase"; git -C "$wt" -c core.quotepath=off ls-files --others --exclude-standard; } | sort -u)
     gate_pick "$main_wt" "$pfiles" || exit 2
@@ -136,9 +153,17 @@ fi
 if [ "$full" -eq 0 ] && [ "$pick" = 검사 ]; then
   need_cmd=$("$here/ap-config.sh" --root "$main_wt" "통합 필요" 2>/dev/null) || need_cmd=""
   if [ -n "$need_cmd" ]; then
-    base=$(rs get "$row" base 2>/dev/null || true)
+    base=$(diff_base || true)
     [ -n "$base" ] || die "행 $row 에 base 기록이 없어 통합 필요를 물을 수 없다"
-    need_err=$(mktemp); need_out=$(cd "$wt" && bash -c "${need_cmd//<기준 커밋>/$base}" 2>"$need_err"); need_rc=$?
+    # 대상 반영 병합이 스테이징돼 있으면 두 기준을 합친다: 대상(MERGE_HEAD) 대비 행의 변경과, 반영 커밋이 HEAD 대비 들이는 변경
+    #   (커밋 hook은 커밋을 HEAD와 견주므로 대상 쪽이 통합 경로를 바꿨으면 반영 커밋에 전체 검사 도장을 요구할 수 있다)
+    bases="$base"
+    if git -C "$wt" rev-parse -q --verify MERGE_HEAD >/dev/null; then bases="$base $(git -C "$wt" rev-parse HEAD)"; fi
+    need_err=$(mktemp); need_out=""; need_rc=0
+    for b in $bases; do
+      o=$(cd "$wt" && bash -c "${need_cmd//<기준 커밋>/$b}" 2>>"$need_err") || { need_rc=$?; break; }
+      need_out=$(printf '%s\n%s\n' "$need_out" "$o" | sed '/^$/d' | sort -u)
+    done
     if [ "$need_rc" -ne 0 ]; then
       echo "row-check: 통합 필요 명령이 실패했다(exit $need_rc): 전체 검사로 돈다" >&2
       sed 's/^/    /' "$need_err" >&2
