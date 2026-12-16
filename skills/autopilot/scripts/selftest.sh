@@ -1,7 +1,8 @@
 #!/bin/bash
 # selftest.sh [-j N] [이름...]: 스크립트별 자체 시험. 이름 없이 부르면 등록된 것을 모두 돈다.
 # 묶음이 여럿이면 동시에 N개씩 돈다(기본 6, SELFTEST_JOBS로도 정한다. -j 1이면 차례로).
-# 새 스크립트는 t_<이름> 함수를 더하고 NAMES에 이름을 적는다.
+# 새 스크립트는 t_<이름> 함수를 더하고 NAMES에 이름을 적는다. 오래 걸리는 묶음은 par_run의 먼저 띄울 목록에 둔다.
+# SELFTEST_PROFILE=1: expect마다 걸린 초(PROF)와 묶음마다 시작·끝(PROF-SUITE)을 표준 오류로 낸다(느린 시험 찾기).
 main() {
 set -u
 # CI(Actions)에서 돌아도 시험이 그 실행의 PR 이벤트를 읽지 않게 한다(gh-review.sh는 GITHUB_EVENT_PATH가 있으면 그 PR을 검수한다)
@@ -10,7 +11,7 @@ unset GITHUB_EVENT_PATH GITHUB_EVENT_NAME
 # (dispatch.sh가 넣는 것)이 "메인" 쪽 시험에 섞이지 않게 지우고 시작한다.
 unset GIT_CONFIG_PARAMETERS AUTOPILOT_GIT_COMMON_DIR AUTOPILOT_EXECUTOR AUTOPILOT_ROW XDG_CONFIG_HOME CLAUDE_PROJECT_DIR CODEX_HOME
 here=$(cd "$(dirname "$0")" && pwd)
-NAMES=(report environment row-commit ap-config changeset rowstate status start brief brief-cautions brief-sources brief-check skill-text ap-run executor-hooks exec-tests dispatch dispatch-start claude-hook review verdict verdict-sink gh-review gh-review-pr gh-split plan-row pr-row merge merge-record merge-shrink doc-check row-check abort script-form script-live)
+NAMES=(report environment row-commit ap-config changeset rowstate status start brief brief-cautions brief-sources brief-check skill-text ap-run executor-hooks exec-tests dispatch dispatch-run dispatch-start claude-hook review verdict verdict-sink gh-review gh-review-pr gh-split plan-row pr-row merge merge-2 merge-record merge-record-2 merge-shrink doc-check row-check abort script-form script-live)
 fails=0
 sandbox=""
 cleanup() { [ -n "$sandbox" ] && rm -rf "$sandbox"; }
@@ -18,8 +19,10 @@ trap cleanup EXIT
 
 # expect <설명> <기대 exit> <기대 출력 조각> <명령...>: stdout+stderr를 합쳐 비교
 expect() {
-  local desc="$1" want="$2" frag="$3" out got; shift 3
+  local desc="$1" want="$2" frag="$3" out got t0; shift 3
+  [ -z "${SELFTEST_PROFILE:-}" ] || t0=$(perl -MTime::HiRes=time -e 'printf "%.2f", time')
   out=$("$@" 2>&1); got=$?
+  [ -z "${SELFTEST_PROFILE:-}" ] || perl -MTime::HiRes=time -e 'printf STDERR "PROF %6.2f %s\n", time - $ARGV[0], $ARGV[1]' "$t0" "$desc"
   if [ "$got" -ne "$want" ]; then echo "FAIL $desc: exit $got (기대 $want): $out"; fails=$((fails+1)); return; fi
   case "$out" in *"$frag"*) echo "ok   $desc" ;; *) echo "FAIL $desc: 출력에 '$frag' 없음: $out"; fails=$((fails+1)) ;; esac
 }
@@ -1068,6 +1071,7 @@ dp_box() {
   git -C "$d" checkout -q -b srd-R5
   rm -rf "$sandbox/dp-remote.git"; git init -q --bare "$sandbox/dp-remote.git" && git -C "$d" remote add origin "$sandbox/dp-remote.git"
   ln -s "$(command -v jq)" "$tb/jq"
+  [ ! -e "$sandbox/gitbin/git" ] || ln -s "$sandbox/gitbin/git" "$tb/git"
   cat > "$fb/fake-executor" <<'SH'
 #!/bin/bash
 # 가짜 실행자: 인자·환경을 기록하고, 커밋을 시도해 거부 메시지를 남기고, 진짜 CLI 모양의 결과를 낸다
@@ -1398,6 +1402,15 @@ t_dispatch() {
   expect "codex 미리보기는 규칙 파일 내용만 보인다" 0 "codex 규칙(미리보기, 쓰지 않음)" dp --dry-run R5 --quota-json "$(quota codex)"
   dp --dry-run R5 --quota-json "$(quota agy)" > "$sandbox/agy-dry.txt" 2>&1
   expect "agy 미리보기에는 codex 규칙이 없다" 1 "" grep -qF "codex 규칙" "$sandbox/agy-dry.txt"
+}
+
+# t_dispatch-run: dispatch.sh 실제 발송의 실패·시간 한도·점유·신호·병렬·Claude 차례(t_dispatch와 모래상자를 따로 둬 동시에 돈다)
+t_dispatch-run() {
+  local d="$sandbox/dp" st="$sandbox/dpst" out="$sandbox/dry.txt" fx="$sandbox/fix.md" base l bg
+  dp_box || { echo "FAIL 모래상자 저장소를 못 만듦"; fails=$((fails+1)); return; }
+  base=$(git -C "$d" rev-parse HEAD)
+  printf '리뷰 지적: 시험 이름을 고친다.\n' > "$fx"
+
   # 실패와 시간 한도
   dpreset
   FAKE_EXIT=7 expect "실행자 실패는 exit 1" 1 "exit 7" dp R5 --skip codex --skip grok --quota-json "$(quota agy)"
@@ -2471,6 +2484,15 @@ t_merge() {
   expect "반영한 트리에서 인수가 실패하면 병합하지 않는다" 1 "검사가 exit" "$mr" --root "$d" --state-dir "$sd" RA2
   expect "인수 실패 뒤 대상 그대로" 0 "$before" git -C "$d" rev-parse main
 
+}
+
+# t_merge-2: merge-row.sh 뒷부분(잠금·거부·② 도중 멈춤·신호·설정, t_merge와 모래상자를 따로 둬 동시에 돈다)
+t_merge-2() {
+  local d="$sandbox/mr" sd="$sandbox/mrst/rows" mr="$here/merge-row.sh" before tip runs
+  export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+  mr_box "$d" "$sandbox/mrst" || { echo "FAIL 모래상자 저장소를 못 만듦"; fails=$((fails+1)); return; }
+  local cr="$d/.git/check-runs" rsh="$here/rowstate.sh --state-dir $sd"
+
   # 검사·병합 잠금: merge-row도 row-check와 같은 잠금을 잡는다(리뷰 L9)
   local lh lo mp2
   mr_row "$d" "$sd" RL1 || { echo "FAIL RL1 준비"; fails=$((fails+1)); return; }
@@ -2835,6 +2857,15 @@ t_merge-record() {
   expect "다른 행의 MERGE_HEAD는 그대로" 0 "" git -C "$d" rev-parse -q --verify MERGE_HEAD
   git -C "$d" merge --abort
 
+}
+
+# t_merge-record-2: 상태 기록 뒷부분(신호·본 worktree 변경·기록 명령 이상·hook·설정, t_merge-record와 모래상자를 따로 둬 동시에 돈다)
+t_merge-record-2() {
+  local d="$sandbox/mrr" sd="$sandbox/mrrst/rows" mr="$here/merge-row.sh" before tip rc mp red out
+  export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+  mrr_box "$d" "$sandbox/mrrst" || { echo "FAIL 모래상자 저장소를 못 만듦"; fails=$((fails+1)); return; }
+  local rsh="$here/rowstate.sh --state-dir $sd" calls="$d/.git/hook-calls"
+
   # 기록 도중 신호(TERM): 대상 병합을 되돌리고 143
   mr_row "$d" "$sd" R11 --with=RECSLOW || { echo "FAIL R11 준비"; fails=$((fails+1)); return; }
   before=$(git -C "$d" rev-parse main)
@@ -2945,6 +2976,7 @@ Row: R20"
   expect "설정 오류 뒤 대상 그대로" 0 "$before" git -C "$d" rev-parse main
 
   # 상태 기록이 없는 프로젝트: 지금처럼 행 상태만 완료, 계획 파일은 메인이 쓴다(병합 커밋에 Row 트레일러는 있다)
+  mr_row "$d" "$sd" R10 || { echo "FAIL R10 준비"; fails=$((fails+1)); return; }
   mr_cfg "$d" -e '/^- `상태 기록`/d' -e 's/^- `병합`: .*/- `병합`: `--no-ff`/'
   rm -f "$calls"
   expect "상태 기록 없이 병합" 0 "줄을 지운다" "$mr" --root "$d" --state-dir "$sd" R10
@@ -4189,7 +4221,7 @@ t_gh-review-pr() {
 par_run() {
   local max="$1" n s rc c pid busy order=() out="$sandbox/par" bad=0; shift
   mkdir -p "$out"
-  for s in dispatch merge merge-record dispatch-start abort claude-hook merge-shrink gh-review gh-split ap-run pr-row row-check environment; do
+  for s in merge dispatch-run gh-split dispatch pr-row merge-2 merge-record dispatch-start row-check merge-record-2 claude-hook gh-review merge-shrink abort ap-run verdict environment start status review gh-review-pr doc-check; do
     for n in "$@"; do [ "$n" != "$s" ] || order+=("$n"); done
   done
   for n in "$@"; do case " ${order[*]:-} " in *" $n "*) ;; *) order+=("$n") ;; esac; done
@@ -4200,7 +4232,9 @@ par_run() {
       [ "$busy" -lt "$max" ] && break
       sleep 0.2
     done
-    ( SELFTEST_JOBS=1 "$here/selftest.sh" "$n" > "$out/$n.log" 2>&1; echo $? > "$out/$n.rc" ) &
+    ( t0=$(date +%s); SELFTEST_JOBS=1 "$here/selftest.sh" "$n" > "$out/$n.log" 2>&1; rc=$?
+      [ -z "${SELFTEST_PROFILE:-}" ] || echo "PROF-SUITE $n start=$t0 end=$(date +%s)" >&2
+      echo "$rc" > "$out/$n.rc" ) &
     echo $! > "$out/$n.pid"
   done
   for n in "$@"; do
@@ -4222,6 +4256,11 @@ if [ "${1:-}" = -j ]; then jobs_n="${2:-}"; shift 2 || { echo "-j 뒤에 수가 
 case "$jobs_n" in ''|*[!0-9]*|0) echo "작업 수는 1 이상의 정수: $jobs_n" >&2; exit 2 ;; esac
 sandbox=$(mktemp -d "${TMPDIR:-/tmp}/ap-selftest.XXXXXX") || exit 1
 export XDG_CACHE_HOME="$sandbox/xdg-cache"
+# macOS의 /usr/bin/git은 xcrun으로 진짜 git을 찾아 부르는 껍데기라 부를 때마다 몇 ms가 더 든다(여기서 8ms 대 3ms).
+#   시험은 git을 만 번 넘게 부르니 진짜 git을 PATH 앞에 둔다(PATH를 새로 정하는 시험은 toolbin에 같은 링크를 둔다)
+if [ "$(command -v git)" = /usr/bin/git ] && xg=$(xcrun -f git 2>/dev/null) && [ -x "$xg" ]; then
+  mkdir -p "$sandbox/gitbin" && ln -s "$xg" "$sandbox/gitbin/git" && export PATH="$sandbox/gitbin:$PATH"
+fi
 want=("$@"); [ $# -gt 0 ] || want=("${NAMES[@]}")
 for n in "${want[@]}"; do
   if ! declare -F "t_$n" >/dev/null; then echo "시험 이름 $n 없음(있는 것: ${NAMES[*]})" >&2; exit 2; fi
