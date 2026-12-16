@@ -45,7 +45,7 @@ PR에서 검사를 돌리는 CI가 없으면 `검사 check`를 쓰기 전에 만
 - 판정: QA 보고는 PR 쪽 자료(위조 가능)로 싣는다. 재현 근거가 선 defect는 FAIL 근거, QA가 돌지 않았거나 오류·blocked면 ERROR. ok만으로 PASS가 되지 않는다. QA를 요구한 PR은 ok일 때만 판정 재사용을 한다.
 - 스크린샷: judge가 `alice-qa` 브랜치(이력 없음)의 `pr-<번호>/<끝>-<run>/`에 올려 코멘트에 건다. 못 올리면 artifact(`alice-gate-linux`의 `qa/shots`)를 가리킨다. 브랜치는 지워도 된다.
 - 게이트 장비에 필요한 것: `claude` CLI, `Xvfb`·`xdotool`·ImageMagick `import`·`setsid`·`curl`, chromium 실행 라이브러리·한글 글꼴.
-- iOS(macOS 게이트): 능력 `ios` 행의 `확인` 칸은 gate-macos의 QA 단계가 돈다. QA마다 `alice-e2e-qa-*` 시뮬레이터를 만들어 켜고(가장 최신 iOS 런타임, `iPhone <n> Pro`. `ALICE_QA_SIM_RUNTIME`·`ALICE_QA_SIM_TYPE`으로 고정), 기기 id를 `ALICE_QA_SIM_UDID`로 넘겨 `실사용 준비 ios`를 돌린다(능력 ios 행은 이 키만 본다. 없으면 QA를 하지 않는다). 그 명령이 빌드·설치·실행하고 끝나면(exit 0, 한도 `ALICE_QA_READY_WAIT` 기본 900초) claude가 화면 도구 `qa-screen-ios.sh`(ui·shot·tap·type·swipe·button·launch)로 확인한다. 끝나면 기기를 끄고 지운다. 맥 장비에 필요한 것: Xcode(iOS 런타임), AXe(`brew install cameroncooke/axe/axe`), `claude` CLI.
+- iOS(macOS 게이트): 능력 `ios` 행의 `확인` 칸은 gate-macos의 QA 단계가 돈다. QA마다 `alice-e2e-qa-*` 시뮬레이터를 만들어 켜고(가장 최신 iOS 런타임, `iPhone <n> Pro`. `ALICE_QA_SIM_RUNTIME`·`ALICE_QA_SIM_TYPE`으로 고정), 기기 id를 `ALICE_QA_SIM_UDID`로 넘겨 `실사용 준비 ios`를 돌린다(능력 ios 행은 이 키만 본다. 없으면 QA를 하지 않는다). 그 명령이 빌드·설치·실행하고 끝나면(exit 0, 한도 `ALICE_QA_READY_WAIT` 기본 900초) claude가 화면 도구 `qa-screen-ios.sh`(ui·shot·tap·tap-label·type·key·swipe·button·launch. 한글처럼 시뮬레이터 자판으로 못 치는 글은 클립보드에 넣고 붙여 넣는다)로 확인한다. 끝나면 기기를 끄고 지운다. 맥 장비에 필요한 것: Xcode(iOS 런타임), AXe(`brew install cameroncooke/axe/axe`), `claude` CLI.
 - 맥 데스크톱 앱(능력 `gui-macos`) QA는 아직 없다: 그 행에 `확인` 칸을 쓰면 ERROR다. 옛 단일 job 틀은 QA를 하지 않는다.
 
 ### 판정 재사용

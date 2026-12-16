@@ -4150,6 +4150,15 @@ EOF
   expect "qa.sh: 맥 데스크톱 앱(gui-macos) QA는 아직 없어 오류" 0 "맥 데스크톱 앱(gui-macos) QA는 아직 없다" sh -c 'jq -r ".qa.error" "$1" | grep -o "맥 데스크톱 앱(gui-macos) QA는 아직 없다"' _ "$o/gate-macos/gate.json"
   expect "qa-screen-ios.sh: 기기 id 없이는 쓰는 법 오류" 2 "" sh -c 'env -u ALICE_QA_SIM_UDID "$1" ui 2>/dev/null' _ "$here/../../review/github/qa-screen-ios.sh"
   expect "qa-screen-ios.sh: 좌표는 숫자만" 2 "" sh -c 'ALICE_QA_SIM_UDID=ABC-123 "$1" tap "1;rm" 2 2>/dev/null' _ "$here/../../review/github/qa-screen-ios.sh"
+  local fax="$sandbox/fake-axe"; mkdir -p "$fax"
+  printf '#!/bin/bash\nprintf "%%s\\n" "$*" >> "%s/calls"\n[ "$1 $2" != "clipboard copy" ] || cat >> "%s/clip"\n' "$fax" "$fax" > "$fax/axe"; chmod +x "$fax/axe"
+  rm -f "$fax/calls" "$fax/clip"
+  PATH="$fax:$PATH" ALICE_QA_SIM_UDID=ABC-123 "$here/../../review/github/qa-screen-ios.sh" type "General" >/dev/null 2>&1
+  PATH="$fax:$PATH" ALICE_QA_SIM_UDID=ABC-123 "$here/../../review/github/qa-screen-ios.sh" type "일반" >/dev/null 2>&1
+  PATH="$fax:$PATH" ALICE_QA_SIM_UDID=ABC-123 "$here/../../review/github/qa-screen-ios.sh" key return >/dev/null 2>&1
+  expect "qa-screen-ios.sh: 영문은 axe type, 한글은 클립보드+Cmd+V, key는 HID 코드" 0 "type General --udid ABC-123|clipboard copy --stdin --udid ABC-123|key-combo --modifiers 227 --key 25 --udid ABC-123|key 40 --udid ABC-123" sh -c 'paste -sd "|" "$1"' _ "$fax/calls"
+  expect "그 클립보드 글" 0 "일반" cat "$fax/clip"
+  expect "qa-screen-ios.sh: key는 정한 이름만" 2 "" sh -c 'ALICE_QA_SIM_UDID=ABC-123 "$1" key 99 2>/dev/null' _ "$here/../../review/github/qa-screen-ios.sh"
   # 새 workflow 틀: judge의 "alice 검수" 단계는 ESCALATE를 성공으로, 게이트 job에는 토큰이 없다
   local yml="$here/../../review/github/alice-review-split.yml" wf="$sandbox/wfs" step
   rm -rf "$wf"; mkdir -p "$wf/plugin/skills/review/github"

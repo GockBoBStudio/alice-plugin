@@ -189,7 +189,7 @@ schema='{"type":"object","properties":{"result":{"type":"string","enum":["ok","d
   if [ "$platform" = macos ]; then
     printf -- '- iOS 앱이 시뮬레이터(아이폰)에 떠 있다(실사용 준비가 설치·실행했다). 화면 도구로만 다룬다.\n'
     printf -- '- 화면 도구(Bash로 이 명령만 쓸 수 있다): %s <하위 명령>\n' "$screen"
-    printf -- '  ui(화면 요소 목록: 이름·종류·좌표. 누를 곳은 먼저 이걸로 찾는다) · shot <이름>(스크린샷, 경로를 낸다) · tap <x> <y> · type "<글>" · swipe <x1> <y1> <x2> <y2> · button <home|lock> · launch <번들 id>\n'
+    printf -- '  ui(화면 요소 목록: 종류·이름·값·id·가운데 좌표·크기. 누를 곳은 먼저 이걸로 찾는다) · shot <이름>(스크린샷, 경로를 낸다) · tap <x> <y> · tap-label "<이름>" · type "<글>"(입력 칸을 먼저 누른다) · key <return|backspace|tab|space> · swipe <x1> <y1> <x2> <y2> · button <home|lock> · launch <번들 id>\n'
     printf -- '- 좌표는 ui가 주는 포인트 단위다. 스크린샷 픽셀(보통 3배)과 다르니 스크린샷에서 읽은 픽셀을 그대로 쓰지 않는다.\n'
     printf -- '- 찍은 스크린샷은 Read 도구로 열어 본다(경로: %s/shots/…).\n\n' "$qd"
   elif [ -n "$url" ]; then

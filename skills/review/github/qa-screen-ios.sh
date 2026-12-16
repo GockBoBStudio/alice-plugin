@@ -1,9 +1,11 @@
 #!/bin/bash
 # qa-screen-ios.sh: AI 실사용 QA(qa.sh, macOS 게이트)의 claude가 쓰는 iOS 시뮬레이터 화면 도구. 셸 대신 이 명령만 허락된다(Bash(<이 파일>:*)).
-#   qa-screen-ios.sh ui                       화면 요소 목록(접근성 트리: 이름·종류·좌표, AXe describe-ui)
+#   qa-screen-ios.sh ui                       화면 요소 목록(한 줄에 하나: 종류, 이름, 값, id, 가운데 좌표 x,y, 크기. AXe describe-ui를 줄인 것)
 #   qa-screen-ios.sh shot <이름>              스크린샷을 $ALICE_QA_SHOTS/<이름>.png로 남기고 경로를 낸다(이름: 영문·숫자·-·_ 40자까지)
 #   qa-screen-ios.sh tap <x> <y>              그 좌표(포인트)를 누른다
-#   qa-screen-ios.sh type <글>                글을 친다(입력 칸을 먼저 누른다)
+#   qa-screen-ios.sh tap-label <이름>          접근성 이름이 그것인 요소를 누른다
+#   qa-screen-ios.sh type <글>                글을 친다(입력 칸을 먼저 누른다). 영문·숫자·기호는 자판으로, 한글 등은 클립보드에 넣고 붙여 넣는다
+#   qa-screen-ios.sh key <return|backspace|tab|space>  키 하나
 #   qa-screen-ios.sh swipe <x1> <y1> <x2> <y2> 밀기
 #   qa-screen-ios.sh button <home|lock>       하드웨어 버튼
 #   qa-screen-ios.sh launch <번들 id>          앱을 (다시) 띄운다
@@ -19,7 +21,12 @@ cmd="${1:-}"; [ $# -gt 0 ] && shift
 case "$cmd" in
   ui)
     [ $# -eq 0 ] || die "ui"
-    axe describe-ui --udid "$u" | head -c 60000 ;;
+    # 트리를 평평하게: 이름·값·id 중 하나라도 있는 요소만, 좌표는 가운데(포인트, tap에 그대로 쓴다)
+    axe describe-ui --udid "$u" | jq -r '[.. | objects | select(has("frame") and (.frame | type) == "object")
+        | select(((.AXLabel // "") + (.AXValue // "" | tostring) + (.AXUniqueId // "")) != "")
+        | [(.type // .role // "?"), (.AXLabel // ""), (.AXValue // "" | tostring), (.AXUniqueId // ""),
+           "\((.frame.x + .frame.width / 2) | floor),\((.frame.y + .frame.height / 2) | floor)",
+           "\(.frame.width | floor)x\(.frame.height | floor)"] | @tsv] | .[0:400][]' | head -c 60000 ;;
   shot)
     [ $# -eq 1 ] || die "shot <이름>"
     case "$1" in ''|*[!A-Za-z0-9_-]*) die "이름은 영문·숫자·-·_ 만: $1" ;; esac
@@ -32,10 +39,23 @@ case "$cmd" in
     [ $# -eq 2 ] || die "tap <x> <y>"
     num "$1"; num "$2"
     axe tap -x "$1" -y "$2" --udid "$u" ;;
+  tap-label)
+    [ $# -eq 1 ] && [ -n "$1" ] || die "tap-label <이름>"
+    [ ${#1} -le 200 ] || die "이름이 길다(200자까지)"
+    axe tap --label "$1" --udid "$u" ;;
   type)
     [ $# -eq 1 ] || die "type <글>(따옴표로 한 인자)"
     [ ${#1} -le 500 ] || die "글이 길다(500자까지)"
-    axe type "$1" --udid "$u" ;;
+    if LC_ALL=C printf '%s' "$1" | LC_ALL=C grep -q '[^ -~]'; then
+      # 시뮬레이터 자판(예 2SetHangul)으로 못 치는 글: 클립보드에 넣고 Cmd+V(HID 227 + 25)
+      printf '%s' "$1" | axe clipboard copy --stdin --udid "$u" && axe key-combo --modifiers 227 --key 25 --udid "$u"
+    else
+      axe type "$1" --udid "$u"
+    fi ;;
+  key)
+    [ $# -eq 1 ] || die "key <return|backspace|tab|space>"
+    case "$1" in return) k=40 ;; backspace) k=42 ;; tab) k=43 ;; space) k=44 ;; *) die "return·backspace·tab·space" ;; esac
+    axe key "$k" --udid "$u" ;;
   swipe)
     [ $# -eq 4 ] || die "swipe <x1> <y1> <x2> <y2>"
     num "$1"; num "$2"; num "$3"; num "$4"
@@ -48,7 +68,7 @@ case "$cmd" in
     [ $# -eq 1 ] || die "launch <번들 id>"
     case "$1" in ''|*[!A-Za-z0-9.-]*) die "번들 id는 영문·숫자·.·- 만: $1" ;; esac
     xcrun simctl launch "$u" "$1" ;;
-  *) die "하위 명령: ui shot tap type swipe button launch" ;;
+  *) die "하위 명령: ui shot tap tap-label type key swipe button launch" ;;
 esac
 }
 main "$@"; exit
