@@ -10,6 +10,7 @@
 - `시간 한도`: `3600`
 - `검수 환경`: `github-pr`
 - `실사용 준비`: `python3 -m http.server 8765 --bind 127.0.0.1 --directory docs/qa-fixture` (AI 실사용 QA 시험 페이지. 행에 "확인" 칸이 있을 때만 돈다)
+- `실사용 준비 ios`: `xcrun simctl launch "$ALICE_QA_SIM_UDID" com.apple.Preferences` (iOS 시뮬레이터 QA 시험: 설정 앱을 띄운다. 능력 ios 행에 "확인" 칸이 있을 때만 돈다)
 - `실사용 주소`: `http://127.0.0.1:8765/`
 - `실사용 시간`: `600`
 
