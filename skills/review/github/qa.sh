@@ -48,7 +48,7 @@ url=$(printf '%s' "$qa" | jq -r '.url // ""'); limit=$(printf '%s' "$qa" | jq -r
 qd="$gate/qa"; rm -rf "$qd"; mkdir -p "$qd/shots" || die "$qd 를 만들 수 없다"
 apid=""; xpid=""; udid=""
 cleanup() {
-  if [ -n "$udid" ]; then xcrun simctl shutdown "$udid" >/dev/null 2>&1; xcrun simctl delete "$udid" >/dev/null 2>&1 || say "시뮬레이터 $udid 를 지우지 못했다"; fi
+  if [ -n "$udid" ]; then limited 60 xcrun simctl shutdown "$udid" >/dev/null 2>&1; limited 60 xcrun simctl delete "$udid" >/dev/null 2>&1 || say "시뮬레이터 $udid 를 지우지 못했다"; fi
   if [ -n "$apid" ]; then kill -TERM -- "-$apid" 2>/dev/null || kill -TERM "$apid" 2>/dev/null; sleep 1; kill -KILL -- "-$apid" 2>/dev/null; fi
   [ -z "$xpid" ] || kill "$xpid" 2>/dev/null
   return 0

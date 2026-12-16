@@ -161,13 +161,13 @@ ci_checks=$("$lib/ap-config.sh" --root "$cfg_root" --optional "검사 check" 2>"
 qa_scn=""; qa_setup=""; qa_url=""; qa_limit=""; qa_plat=""
 [ -z "$row" ] || qa_scn=$("$lib/ap-status.sh" --root "$cfg_root" --qa "$row" 2>/dev/null) || qa_scn=""
 if [ -n "$qa_scn" ]; then
-  # macOS(iOS 시뮬레이터) 행은 "실사용 준비 ios"가 있으면 그것을 쓴다(웹·iOS를 함께 가진 저장소)
-  qa_setup=""; [ "$need_macos" != true ] || qa_setup=$("$lib/ap-config.sh" --root "$cfg_root" --optional "실사용 준비 ios" 2>/dev/null) || qa_setup=""
-  [ -n "$qa_setup" ] || qa_setup=$("$lib/ap-config.sh" --root "$cfg_root" --optional "실사용 준비" 2>/dev/null) || qa_setup=""
+  # macOS(iOS 시뮬레이터) 행은 "실사용 준비 ios"만 쓴다(웹용 "실사용 준비"를 맥에서 띄우지 않는다)
+  qkey="실사용 준비"; [ "$need_macos" != true ] || qkey="실사용 준비 ios"
+  qa_setup=$("$lib/ap-config.sh" --root "$cfg_root" --optional "$qkey" 2>/dev/null) || qa_setup=""
   qa_url=$("$lib/ap-config.sh" --root "$cfg_root" --optional "실사용 주소" 2>/dev/null) || qa_url=""
   qa_limit=$("$lib/ap-config.sh" --root "$cfg_root" --optional "실사용 시간" 2>/dev/null) || qa_limit=""
   if [ -n "$qa_setup" ]; then qa_plat=linux; [ "$need_macos" != true ] || qa_plat=macos
-  else say "행 $row 에 확인 칸이 있지만 설정 \"실사용 준비\"가 없어 실사용 QA를 하지 않는다"; fi
+  else say "행 $row 에 확인 칸이 있지만 설정 \"$qkey\"가 없어 실사용 QA를 하지 않는다"; fi
 fi
 
 if [ "$mode" = route ]; then

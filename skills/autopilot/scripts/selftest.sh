@@ -4135,6 +4135,11 @@ EOF
   expect "qa.sh(iOS): ran ok, 플랫폼 macos" 0 "ran ok macos" jq -r '.qa | "\(.state) \(.result) \(.platform)"' "$o/gate-macos/gate.json"
   expect "qa.sh(iOS): 실사용 준비가 기기 id를 받는다" 0 "ios-setup qa-test-sim" cat "$o/gate-macos/qa/app.log"
   expect "qa.sh(iOS): 지시에 시뮬레이터 화면 도구" 0 "qa-screen-ios.sh" grep -o "qa-screen-ios.sh" -m1 "$o/gate-macos/qa/prompt-seen"
+  run gate --platform linux >/dev/null 2>&1
+  gates linux macos; rm -f "$sandbox/ghs-api-x"
+  expect "judge: macOS QA ok + 검수자 PASS → PASS" 0 "판정 PASS" run judge --gates "$gs"
+  expect "검수자 지시에 macOS QA 보고" 0 "AI 실사용 QA 보고 (PR 쪽 자료, 플랫폼 macos)" cat "$o/prompt-Q2.md"
+  expect "스크린샷을 macos- 접두로 alice-qa 브랜치에 올렸다" 0 "macos-01-start.png" sh -c 'grep -o "macos-01-start.png" -m1 "$1"' _ "$sandbox/ghs-api-x"
   run gate --platform macos >/dev/null 2>&1
   jq '.qa.setup = "exit 4"' "$o/gate-macos/gate.json" > "$o/q.t" && mv "$o/q.t" "$o/gate-macos/gate.json"
   qmac x >/dev/null 2>&1

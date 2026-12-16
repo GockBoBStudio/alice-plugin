@@ -118,6 +118,13 @@ jobs:
         run: |
           d="${ALICE_PLUGIN_DIR:-$HOME/.claude/skills/alice}"
           "$d/skills/review/github/qa.sh" --dir . --gate "$RUNNER_TEMP/alice-gate/gate-macos"
+      - name: 시뮬레이터 정리
+        # QA가 취소·시간 초과로 끊겨 qa.sh가 지우지 못한 alice-e2e-qa-* 기기만 지운다(맥미니 runner는 하나라 다른 job의 기기를 건드리지 않는다)
+        if: always() && needs.route.outputs.qa == 'macos'
+        shell: bash
+        run: |
+          xcrun simctl list devices -j 2>/dev/null | jq -r '.devices[][] | select(.name | startswith("alice-e2e-qa-")) | .udid' |
+            while read -r u; do xcrun simctl shutdown "$u" >/dev/null 2>&1; xcrun simctl delete "$u" >/dev/null 2>&1 || true; done || true
       - name: 게이트 결과
         if: always()
         uses: actions/upload-artifact@v4
