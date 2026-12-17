@@ -4440,15 +4440,15 @@ EOF
   local yml="$here/../../review/github/alice-review-split.yml" wf="$sandbox/wfs" step
   rm -rf "$wf"; mkdir -p "$wf/plugin/skills/review/github"
   printf '#!/bin/bash\nexit "$FAKE_RC"\n' > "$wf/plugin/skills/review/github/gh-review.sh"; chmod +x "$wf/plugin/skills/review/github/gh-review.sh"
-  awk '/- name: alice 검수$/ { on = 1; next } on && /^      - name:/ { exit } on && /^        run: \|$/ { run = 1; next } on && run { sub(/^          /, ""); print }' "$yml" > "$wf/step.sh"
+  awk '/- name: alice review$/ { on = 1; next } on && /^      - name:/ { exit } on && /^        run: \|$/ { run = 1; next } on && run { sub(/^          /, ""); print }' "$yml" > "$wf/step.sh"
   expect "Find the new workflow's judge step" 0 "gh-review.sh\" judge" cat "$wf/step.sh"
   for step in "10 0 ESCALATE" "0 0 PASS" "1 1 FAIL" "3 3 ERROR"; do
     set -- $step
     expect "New workflow: $3 (gh-review exit $1) yields job exit $2" "$2" "" env ALICE_PLUGIN_DIR="$wf/plugin" RUNNER_TEMP="$wf" FAKE_RC="$1" bash -eo pipefail "$wf/step.sh"
   done
   expect "Gate job secrets are limited to the QA Claude credential" 0 "2 CLAUDE_CODE_OAUTH_TOKEN" sh -c 'awk "/^  judge:/ { exit } { print }" "$1" | grep "secrets\." | awk "{ n++; k = \$1 } END { sub(/:$/, \"\", k); print n, k }"' _ "$yml"
-  expect "Expose that credential only to qa.sh" 0 "qa.sh" sh -c 'awk "/- name: AI 실사용 QA/ { on = 1 } on && /^      - / && !/AI 실사용 QA/ { exit } on { print }" "$1"' _ "$yml"
-  expect "Run the gate step without the credential" 0 "" sh -c '! awk "/- name: alice 게이트/ { on = 1; next } on && /^      - / { exit } on { print }" "$1" | grep -q secrets' _ "$yml"
+  expect "Expose that credential only to qa.sh" 0 "qa.sh" sh -c 'awk "/- name: Interactive QA/ { on = 1 } on && /^      - / && !/Interactive QA/ { exit } on { print }" "$1"' _ "$yml"
+  expect "Run the gate step without the credential" 0 "" sh -c '! awk "/- name: alice gate/ { on = 1; next } on && /^      - / { exit } on { print }" "$1" | grep -q secrets' _ "$yml"
   expect "Do not use the Linux runner label in the deployed workflow" 0 "" sh -c '! grep -q "runs-on: .*Linux" "$1"' _ "$yml"
   expect "Judge runs unless cancelled" 0 "!cancelled()" grep -F "!cancelled()" "$yml"
   git -C "$d" worktree remove --force "$pv" >/dev/null 2>&1 || true
@@ -4553,7 +4553,7 @@ t_gh-review-pr() {
   local yml="$here/../../review/github/alice-review.yml" wf="$sandbox/wf" step
   rm -rf "$wf"; mkdir -p "$wf/plugin/skills/review/github"
   printf '#!/bin/bash\nexit "$FAKE_RC"\n' > "$wf/plugin/skills/review/github/gh-review.sh"; chmod +x "$wf/plugin/skills/review/github/gh-review.sh"
-  awk '/- name: alice 검수$/ { on = 1; next } on && /^      - name:/ { exit } on && /^        run: \|$/ { run = 1; next } on && run { sub(/^          /, ""); print }' "$yml" > "$wf/step.sh"
+  awk '/- name: alice review$/ { on = 1; next } on && /^      - name:/ { exit } on && /^        run: \|$/ { run = 1; next } on && run { sub(/^          /, ""); print }' "$yml" > "$wf/step.sh"
   expect "Find the workflow review step" 0 "gh-review.sh" cat "$wf/step.sh"
   for step in "10 0 ESCALATE" "0 0 PASS" "1 1 FAIL" "3 3 ERROR"; do
     set -- $step
