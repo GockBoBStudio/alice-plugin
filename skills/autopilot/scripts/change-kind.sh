@@ -3,9 +3,9 @@
 #   출력: 줄마다 "<종류><TAB><경로>". 종류는 코드·시험·문서·계획. 빈 줄은 건너뛴다.
 #   설정은 --root(대상 쪽 worktree, 기본 git 루트)의 CLAUDE.md에서 읽는다: 행 브랜치가 고친 설정으로 분류하지 않게.
 #   규칙(위에서 먼저 걸린 것):
-#     코드  프로젝트 지침(CLAUDE.md·AGENTS.md·GEMINI.md), .claude/ 아래, 설정 "T1 경로" 아래(셸 case: g, g/*, g*),
-#           설정 "코드 경로" glob(changeset.sh glob 형식: SKILL.md·프롬프트처럼 .md지만 코드인 경로)
-#     계획  설정 "계획 파일" glob
+#     코드  프로젝트 지침(CLAUDE.md·AGENTS.md·GEMINI.md), .claude/ 아래, 설정 "t1 paths" 아래(셸 case: g, g/*, g*),
+#           설정 "code paths" glob(changeset.sh glob 형식: SKILL.md·프롬프트처럼 .md지만 코드인 경로)
+#     계획  설정 "plan files" glob
 #     시험  test·tests·testdata·__tests__ 디렉터리 아래, 이름이 *_test.*·*.test.*·*_spec.*·*.spec.*
 #     문서  *.md·*.rst
 #     코드  그 밖 전부(.txt 기준선 포함)
@@ -25,9 +25,9 @@ done
 [ -n "$root" ] || root=$(git rev-parse --show-toplevel 2>/dev/null) || die "git 저장소 밖이다: --root <dir>"
 . "$here/glob-lib.bash"
 cfg() { "$here/ap-config.sh" --root "$root" "$@"; }
-t1_paths=$(cfg --optional "T1 경로") || exit 2
-code_globs=$(cfg --optional "코드 경로") || exit 2
-plan_glob=$(cfg "계획 파일") || exit 2
+t1_paths=$(cfg --optional "t1 paths") || exit 2
+code_globs=$(cfg --optional "code paths") || exit 2
+plan_glob=$(cfg "plan files") || exit 2
 read -r -a t1_globs <<< "$t1_paths"
 paths=$(sed '/^$/d')
 [ -n "$paths" ] || exit 0

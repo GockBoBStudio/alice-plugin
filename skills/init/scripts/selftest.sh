@@ -6,7 +6,7 @@ ap="$here/../../autopilot/scripts"
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 export TMPDIR="$scratch"
-row='- [ ] INIT-1 경계 검사 — 인수: go test ./internal/arch — 의존: 없음 — 영역: internal/arch/ — 등급: 중'
+row='- [ ] INIT-1 경계 검사 — accept: go test ./internal/arch — depends: none — area: internal/arch/ — grade: mid'
 rule='| 저장소 교체를 위해 코어 의존을 제한한다. | 예정 INIT-1 · 경계 시험 |'
 opts=(--row "$row" '어댑터를 교체할 수 있어야 한다.' --rule "$rule")
 
@@ -69,19 +69,19 @@ fixture requirements requirements.txt 'pytest==8' Python 'python -m pytest'
 fixture rust Cargo.toml '[package]' Rust 'cargo test'
 
 # 검수 환경 2(GitHub PR): --review-env가 설정 줄을 더한다(없으면 줄이 없고 로컬)
-! grep -q '검수 환경' "$scratch/go/CLAUDE.md"
+! grep -q 'review env' "$scratch/go/CLAUDE.md"
 (cd "$scratch/go" && "$here/init.sh" --review-env github-pr "${opts[@]}") > "$scratch/review-env"
-grep -Fq -- '+- `검수 환경`: `github-pr`' "$scratch/review-env"
+grep -Fq -- '+- `review env`: `github-pr`' "$scratch/review-env"
 ! (cd "$scratch/go" && "$here/init.sh" --review-env pr "${opts[@]}") >/dev/null 2>&1
 echo "ok review-env"
 (
   cd "$scratch/go"
   "$here/init.sh" --env-prep 'make setup' --env-doctor 'make doctor' "${opts[@]}" > "$scratch/env-preview"
-  test -z "$("$ap/ap-config.sh" --optional 환경 준비)"
+  test -z "$("$ap/ap-config.sh" --optional env setup)"
   "$here/init.sh" --apply --env-prep 'make setup' --env-doctor 'make doctor' "${opts[@]}" > "$scratch/env-applied"
   cmp "$scratch/env-preview" "$scratch/env-applied"
-  test "$("$ap/ap-config.sh" 환경 준비)" = 'make setup'
-  test "$("$ap/ap-config.sh" 환경 진단)" = 'make doctor'
+  test "$("$ap/ap-config.sh" env setup)" = 'make setup'
+  test "$("$ap/ap-config.sh" env doctor)" = 'make doctor'
   git add CLAUDE.md
 )
 echo "ok 환경 준비·진단 diff 적용"
@@ -102,19 +102,19 @@ cat > CLAUDE.md <<'MD'
 # 팀 문서
 
 ## autopilot
-- `검사`: `make verify` 팀 명령
-- `보호 원칙`: `팀 경계`
-- `주의사항`: `plans/cautions.md`
-- `계획 파일`: `plans/plan_*.md`
+- `check`: `make verify` 팀 명령
+- `guardrails`: `팀 경계`
+- `cautions`: `plans/cautions.md`
+- `plan files`: `plans/plan_*.md`
 
 ## 팀 경계
 기존 규칙 본문
 
 ## 다른 절
-- `시간 한도`: `42`
+- `time limit`: `42`
 MD
 mkdir plans
-printf '# 기존 계획\n\n## 행\n기존 작업\n' > plans/plan_test.md
+printf '# 기존 계획\n\n## Rows\n기존 작업\n' > plans/plan_test.md
 printf '# 기존 주의\n\n## 공통\n- [유효] 팀 규칙을 읽는다.\n' > plans/cautions.md
 printf 'build/' > .gitignore
 git add .
@@ -122,8 +122,8 @@ existing=(--plan-file plans/plan_test.md --executor-tests 'go test' --check-cmd 
 "$here/init.sh" "${existing[@]}" > "$scratch/preview"
 git diff --exit-code
 "$here/init.sh" --apply "${existing[@]}" >/dev/null
-test "$("$ap/ap-config.sh" 검사)" = 'make verify'
-test "$("$ap/ap-config.sh" '실행자 시험')" = 'go test'
+test "$("$ap/ap-config.sh" check)" = 'make verify'
+test "$("$ap/ap-config.sh" 'executor tests')" = 'go test'
 grep -Fxq '기존 규칙 본문' CLAUDE.md
 grep -Fxq '기존 작업' plans/plan_test.md
 grep -Fxq 'build/' .gitignore
@@ -148,14 +148,14 @@ cp CLAUDE.md "$scratch/crlf"
 cmp "$scratch/crlf" CLAUDE.md
 "$here/init.sh" --apply "${existing[@]}" --rule '| 추가 규칙 | TestBoundary |' >/dev/null
 python3 -c 'from pathlib import Path; b=Path("CLAUDE.md").read_bytes(); assert b.count(b"## autopilot\r\n")==1 and b"\n" not in b.replace(b"\r\n", b"")'
-test "$("$ap/ap-config.sh" 검사)" = 'make verify'
+test "$("$ap/ap-config.sh" check)" = 'make verify'
 "$ap/brief.sh" INIT-1 | grep -Fq 'TestBoundary'
 echo 'ok H1 CRLF 절·줄끝·브리프'
 
 plan='plans/plan_queue one.md'
 printf '# 기존 계획\n\n%s\n' "${row/INIT-1/OLD}" > "$plan"
 "$here/init.sh" --apply --plan-file "$plan" --row "${row/INIT-1/NEW}" '새 이유' >/dev/null
-test "$(grep -c '^## 행' "$plan")" = 0
+test "$(grep -c '^## Rows' "$plan")" = 0
 for id in OLD NEW; do
   test "$("$ap/ap-status.sh" --accept-cmd "$id")" = 'go test ./internal/arch'
 done
@@ -164,7 +164,7 @@ done
 test -f "$scratch/go/docs/plans/plan_team plan.md"
 echo 'ok H2·L10 절 없는 계획과 공백 든 경로'
 
-for prefix in '' '보류-결정(팀 논의) '; do
+for prefix in '' 'hold-decision(팀 논의) '; do
   printf '%s\n' "- [ ] ${prefix}**TAKEN**: 기존 행" > plans/plan_other.md
   reject "$here/init.sh" --apply --plan-file "$plan" --row "${row/INIT-1/TAKEN}" 이유
   grep -Fq '계획 행 ID가 겹칩니다: TAKEN' "$scratch/rejection"
@@ -196,7 +196,7 @@ printf '\tpython -m unittest tests.TestBoundary\n' >> Makefile
 echo 'ok H3 통합 검사 dry-run의 실제 시험 이름 대조'
 
 skill="$here/../SKILL.md"
-grep -Fq '영역: internal/arch/, Makefile — 등급:' "$skill"
+grep -Fq 'area: internal/arch/, Makefile — grade:' "$skill"
 echo 'ok M6 예제의 두 영역 구분'
 
 git init -q "$scratch/blocked"
@@ -215,7 +215,7 @@ touch gradlew
 grep -Fxq 'executor_tests=' "$scratch/detection"
 grep -Fxq 'check_cmd=./gradlew check' "$scratch/detection"
 printf 'verify:\n\t./gradlew check\n' > Makefile
-printf '## autopilot\n- `검사`: `make verify`\n' > CLAUDE.md
+printf '## autopilot\n- `check`: `make verify`\n' > CLAUDE.md
 jq -n --arg cwd "$PWD" '{cwd:$cwd,tool_name:"Bash",agent_id:"executor",tool_input:{command:"./gradlew :app:test"}}' |
   XDG_CACHE_HOME="$scratch/cache" "$ap/claude-hook.sh" |
   jq -e '.hookSpecificOutput.permissionDecision == "deny"' > "$scratch/verdict"

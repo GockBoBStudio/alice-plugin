@@ -6,18 +6,18 @@
 #                   --out <초안 파일> --runs <실행 기록 디렉터리> [--row <행>] [--target <대상 이름>] [--merge ff|clean|conflict]
 #                   [--state-dir <행 상태 디렉터리>] [--no-prep] [--no-check] [--no-accept] [--results <게이트 결과 JSON>]
 #   --dir: 끝과 대상을 합친 트리가 작업 트리(와 인덱스)로 있는 곳. 그 인덱스 트리가 preview_tree다. conflict면 게이트를 돌리지 않는다.
-#   --config-root: "환경 준비"·"환경 진단"·"검사"·"전체 검사"·"통합 필요"와 행의 인수는 여기(대상 쪽)에서 읽는다. 끝이 고친 검사로 돌지 않게 한다.
+#   --config-root: "env setup"·"env doctor"·"check"·"full check"·"needs full"와 행의 인수는 여기(대상 쪽)에서 읽는다. 끝이 고친 검사로 돌지 않게 한다.
 #   --row가 없으면(행에 묶이지 않은 PR) 인수와 영역·겹침 점검을 건너뛰고(T1 경로·의도 diff는 본다) 초안 row는 --target 이름 대신 "-"가 아닌 주어진 값을 쓴다.
-#   --no-prep: "환경 준비"·"환경 진단"을 건너뛴다(환경이 따로 준비했을 때: 예 Actions 단계).
-#   --no-check: 검사는 다른 곳(CI(설정 "검사 check") 또는 다른 플랫폼 게이트)이 돈다. 검사·통합 필요·문서 검사를 돌리지 않고 check는 {kind: "외부", external: true}.
+#   --no-prep: "env setup"·"env doctor"을 건너뛴다(환경이 따로 준비했을 때: 예 Actions 단계).
+#   --no-check: 검사는 다른 곳(CI(설정 "check runs") 또는 다른 플랫폼 게이트)이 돈다. 검사·통합 필요·문서 검사를 돌리지 않고 check는 {kind: "외부", external: true}.
 #     준비·진단은 돌릴 인수가 있을 때만 돈다. 검사 결과가 없으므로 이 초안의 gates_ok는 false다(판정 job이 CI 결과로 다시 만든다).
 #   --no-accept: 인수는 다른 게이트(플랫폼)가 돈다. accept는 {kind, cmd: null, elsewhere: true}.
 #   --results <파일>: 아무 명령도 돌리지 않고(준비·진단·검사·인수·통합 필요) 파일의 {prep, doctor, check, accept, prerequisite, error, platforms}를
 #     게이트 결과로 쓴다. 변경 집합·T1·영역은 여기서 다시 계산한다(PR 검수 판정 job: 게이트 결과는 PR 코드가 돈 곳에서 오므로 실행 결과만 받는다).
 # 순서: 환경 준비 → 환경 진단 → 검사(통합 필요가 출력을 내면 전체 검사) → 인수 명령 → changeset.sh --head --base <병합 기준>(읽기 전용) → 초안.
-#   병합 기준..끝이 문서만 바꿨으면(gate-lib.bash gate_pick: 설정 "문서 검사"가 있고 "도장 확인"이 없을 때) 준비·진단·검사 대신 문서 검사
-#   (계획이 바뀌었으면 plan-lint.sh 먼저), 돌릴 것이 없으면 생략. 초안 gates.check.kind = 검사·전체 검사·문서·생략(생략은 exit 0, cmd null).
-#   명령은 ap-run.sh "시간 한도"로 --dir에서 돈다. 출력은 마지막 줄에 초안 경로.
+#   병합 기준..끝이 문서만 바꿨으면(gate-lib.bash gate_pick: 설정 "docs check"가 있고 "stamp check"이 없을 때) 준비·진단·검사 대신 문서 검사
+#   (계획이 바뀌었으면 plan-lint.sh 먼저), 돌릴 것이 없으면 생략. 초안 gates.check.kind = check·full check·문서·skip(생략은 exit 0, cmd null).
+#   명령은 ap-run.sh "time limit"로 --dir에서 돈다. 출력은 마지막 줄에 초안 경로.
 # exit 0 게이트 통과·판단 항목 없음  1 게이트 실패  10 전제 없음(초안 prerequisite) 또는 판단 항목 있음  3 게이트를 돌리지 못함(초안 error)  2 쓰는 법 오류(초안 없음)
 main() {
 set -u
@@ -48,7 +48,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ -n "$p" ] && [ -n "$cfg_root" ] && [ -n "$tip" ] && [ -n "$target_sha" ] && [ -n "$vf" ] && [ -n "$runs" ] ||
-  die "사용: review-gates.sh --dir <미리보기> --config-root <대상 쪽> --head <끝> --base <대상> --out <초안> --runs <기록> [--row <행>] [--target <이름>] [--merge ff|clean|conflict] [--state-dir <dir>] [--no-prep]"
+  die "사용: review-gates.sh --dir <미리보기> --config-root <대상 쪽> --head <tip> --base <target> --out <초안> --runs <기록> [--row <행>] [--target <이름>] [--merge ff|clean|conflict] [--state-dir <dir>] [--no-prep]"
 case "$merge" in ff|clean|conflict) ;; *) die "--merge는 ff·clean·conflict" ;; esac
 [ -z "$results" ] || jq -e 'type == "object"' "$results" >/dev/null 2>&1 || die "--results $results 가 JSON 객체가 아니다"
 [ -d "$p" ] || die "미리보기 디렉터리 $p 가 없다"
@@ -59,11 +59,11 @@ cfg() { "$here/ap-config.sh" --root "$cfg_root" "$@"; }
 acc_kind=""; acc_cmd=""
 if [ -n "$row" ]; then
   acc_kind=$("$here/ap-status.sh" --root "$cfg_root" --accept-kind "$row") || die "행 $row 이 대상 계획 파일에 열린 행 줄로 없다"
-  [ "$acc_kind" != 명령 ] || acc_cmd=$("$here/ap-status.sh" --root "$cfg_root" --accept-cmd "$row") || die "행 $row 의 인수 명령을 읽지 못했다"
+  [ "$acc_kind" != command ] || acc_cmd=$("$here/ap-status.sh" --root "$cfg_root" --accept-cmd "$row") || die "행 $row 의 인수 명령을 읽지 못했다"
 fi
-check_cmd=$(cfg "검사") || exit 2
-full_cmd=$(cfg --optional "전체 검사") || exit 2
-need_cmd=$(cfg --optional "통합 필요") || exit 2
+check_cmd=$(cfg "check") || exit 2
+full_cmd=$(cfg --optional "full check") || exit 2
+need_cmd=$(cfg --optional "needs full") || exit 2
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
 mkdir -p "$(dirname "$vf")" "$runs" || die "초안·기록 디렉터리를 만들 수 없다"
 tmpd=$(mktemp -d "${TMPDIR:-/tmp}/ap-gates.XXXXXX") || die "임시 디렉터리를 만들 수 없다"
@@ -84,7 +84,7 @@ if [ -n "$results" ]; then
   marker=$(jq -r '.prerequisite // ""' "$results")
   [ -n "$error" ] || error=$(jq -r '.error // ""' "$results")
 else
-# 문서만 바뀐 끝(병합 기준..끝): 설정 "문서 검사"가 있으면 준비·진단·검사 대신 그것(gate_pick)
+# 문서만 바뀐 끝(병합 기준..끝): 설정 "docs check"가 있으면 준비·진단·검사 대신 그것(gate_pick)
 pick=검사; pick_cmd=""
 [ "$no_check" -eq 0 ] || pick=CI
 if [ "$merge" != conflict ] && [ -z "$error" ] && [ "$no_check" -eq 0 ]; then
@@ -96,20 +96,20 @@ fi
 if [ "$merge" != conflict ] && [ -z "$error" ] && [ "$pick" = CI ]; then
   say "검사는 다른 곳(CI 또는 다른 게이트)이 돈다: 돌리지 않는다"
   check=$(jq -n '{kind: "외부", cmd: null, exit: null, out: null, external: true}')
-elif [ "$merge" != conflict ] && [ -z "$error" ] && [ "$pick" = 생략 ]; then
-  say "문서만 바뀌었다(문서 검사: 생략): 검사를 건너뛴다"
+elif [ "$merge" != conflict ] && [ -z "$error" ] && [ "$pick" = skip ]; then
+  say "문서만 바뀌었다(docs check: skip): 검사를 건너뛴다"
   check=$(gate_skipped)
 elif [ "$merge" != conflict ] && [ -z "$error" ] && [ "$pick" = 문서 ]; then
   check=$(run_gate "$cfg_root" "$p" "$prefix-check" "$pick_cmd" | jq '. + {kind: "문서"}')
   [ "$(printf '%s' "$check" | jq '.exit')" != null ] || error="문서 검사를 띄우지 못했다($(printf '%s' "$check" | jq -r '.out'))"
   [ -n "$error" ] || marker=$(gate_marker "$prefix-check/output")
 elif [ "$merge" != conflict ] && [ -z "$error" ]; then
-  key_cmd="$check_cmd"; key=검사
+  key_cmd="$check_cmd"; key=check
   if [ -n "$need_cmd" ]; then
-    if ! nout=$(cd "$p" && bash -c "${need_cmd//<기준 커밋>/$mb}" 2>&1) || [ -n "$nout" ]; then
-      # 통합 시험이 필요하다: "전체 검사"가 없으면 일반 검사로 대신하지 않는다(통합 시험 없이 병합되지 않게, row-check.sh와 같다)
-      if [ -n "$full_cmd" ]; then key_cmd="$full_cmd"; key="전체 검사"
-      else error="설정 \"통합 필요\"가 통합 시험을 요구했는데 \"전체 검사\"가 없다: 대상 쪽 CLAUDE.md ## autopilot에 \"전체 검사\"를 더한다"; fi
+    if ! nout=$(cd "$p" && bash -c "${need_cmd//<base>/$mb}" 2>&1) || [ -n "$nout" ]; then
+      # 통합 시험이 필요하다: "full check"가 없으면 일반 검사로 대신하지 않는다(통합 시험 없이 병합되지 않게, row-check.sh와 같다)
+      if [ -n "$full_cmd" ]; then key_cmd="$full_cmd"; key="full check"
+      else error="설정 \"needs full\"가 통합 시험을 요구했는데 \"full check\"가 없다: 대상 쪽 CLAUDE.md ## autopilot에 \"full check\"를 더한다"; fi
     fi
   fi
   if [ -z "$error" ]; then
@@ -156,7 +156,7 @@ jq -n --arg row "${row:--}" --arg head "$tip" --arg tree "$(git -C "$p" rev-pars
    findings: []}
   | .gates_ok = (.error == null and .prerequisite == null and $merge != "conflict" and ($check != null and $check.exit == 0) and ok($prep) and ok($doctor)
                  and ($accept == null or $accept.cmd == null or $accept.exit == 0))' > "$vf.tmp" && mv "$vf.tmp" "$vf" || die "초안 $vf 를 쓰지 못했다"
-summary=$(jq -r '"merge=\(.gates.merge) check=\(.gates.check.exit // "-")\(if (.gates.check.kind // "검사") == "검사" then "" else "(" + .gates.check.kind + ")" end) accept=\(.gates.accept.kind // "-"):\(.gates.accept.exit // "-") gates_ok=\(.gates_ok) t1=\(.t1) 판단=\(.needs_judgment | length)"' "$vf")
+summary=$(jq -r '"merge=\(.gates.merge) check=\(.gates.check.exit // "-")\(if (.gates.check.kind // "check") == "check" then "" else "(" + .gates.check.kind + ")" end) accept=\(.gates.accept.kind // "-"):\(.gates.accept.exit // "-") gates_ok=\(.gates_ok) t1=\(.t1) 판단=\(.needs_judgment | length)"' "$vf")
 say "행 ${row:--} 끝 ${tip:0:12} · 대상 ${target_sha:0:12} · $summary"
 [ -z "$error" ] || say "게이트를 돌리지 못했다: $error"
 [ -z "$marker" ] || printf '%s\n' "$marker"

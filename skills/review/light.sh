@@ -54,11 +54,11 @@ cmd=""
 if git cat-file -e "$base:CLAUDE.md" 2>/dev/null; then
   git show "$base:CLAUDE.md" > "$tmp/CLAUDE.md" || exit 2
   if grep -Eq $'^## autopilot\r?$' "$tmp/CLAUDE.md"; then
-    cmd=$(cfg 검사) || exit 2
+    cmd=$(cfg check) || exit 2
   fi
 fi
 if [ -z "$cmd" ]; then echo "검사 설정 없음 — 건너뜀"; exit 0; fi
-limit=$(cfg "시간 한도") || exit 2
+limit=$(cfg "time limit") || exit 2
 git clone -q --shared --no-checkout . "$tmp/tree" && git -C "$tmp/tree" checkout -q --detach "$tip" || exit 2
 (cd "$tmp/tree" && "$here/ap-run.sh" --out "$tmp/run" "${limit:-7200}" -- bash -c "$cmd") >/dev/null
 rc=$?

@@ -1,5 +1,5 @@
 #!/bin/sh
-# init.sh [--root DIR] [--apply] [--name NAME] [--check-cmd CMD] [--env-prep CMD] [--env-doctor CMD] [--executor-tests PREFIXES] [--review-env 로컬|github-pr]
+# init.sh [--root DIR] [--apply] [--name NAME] [--check-cmd CMD] [--env-prep CMD] [--env-doctor CMD] [--executor-tests PREFIXES] [--review-env local|github-pr]
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 stage=$(mktemp -d)
@@ -25,12 +25,12 @@ parser.add_argument("--check-cmd")
 parser.add_argument("--env-prep")
 parser.add_argument("--env-doctor")
 parser.add_argument("--executor-tests")
-parser.add_argument("--branch", default="ap-{행}")
+parser.add_argument("--branch", default="ap-{row}")
 parser.add_argument("--merge", default="--no-ff")
 parser.add_argument("--timeout", default="7200")
 parser.add_argument("--guard-title", default="서브에이전트 브리프에 항상 넣을 규칙")
 parser.add_argument("--cautions", default="docs/plans/cautions.md")
-parser.add_argument("--review-env", choices=["로컬", "github-pr"])
+parser.add_argument("--review-env", choices=["local", "github-pr"])
 parser.add_argument("--rule", action="append", default=[], metavar="'| 규칙과 의도 | 검사 |'")
 parser.add_argument("--row", action="append", nargs=2, default=[], metavar=("ROW", "WHY"))
 args = parser.parse_args(sys.argv[3:])
@@ -79,10 +79,10 @@ md = project_file("CLAUDE.md")
 original = read(md)
 check = args.check_cmd if args.check_cmd is not None else config["check_cmd"]
 prefixes = args.executor_tests if args.executor_tests is not None else config["executor_tests"]
-settings = {"계획 파일": "docs/plans/plan_*.md", "검사": check, "실행자 시험": prefixes,
-            "환경 준비": args.env_prep, "환경 진단": args.env_doctor,
-            "브랜치": args.branch, "병합": args.merge, "시간 한도": args.timeout,
-            "보호 원칙": args.guard_title, "주의사항": args.cautions, "검수 환경": args.review_env}
+settings = {"plan files": "docs/plans/plan_*.md", "check": check, "executor tests": prefixes,
+            "env setup": args.env_prep, "env doctor": args.env_doctor,
+            "branch": args.branch, "merge": args.merge, "time limit": args.timeout,
+            "guardrails": args.guard_title, "cautions": args.cautions, "review env": args.review_env}
 
 
 def missing(body):
@@ -90,7 +90,7 @@ def missing(body):
     for key, value in settings.items():
         if re.search(r"^- `" + key + r"`", body, re.M):
             continue
-        if key in ("실행자 시험", "검수 환경", "환경 준비", "환경 진단") and not value:
+        if key in ("executor tests", "review env", "env setup", "env doctor") and not value:
             continue
         if not value or any(c in value for c in "\r\n`"):
             parser.error(f"{key}: 한 줄 값을 지정하세요 (--check-cmd 등)")
@@ -124,15 +124,15 @@ def rules(body):
     return "".join(line + "\n" for line in rows)
 
 
-doc = section(doc, setting("보호 원칙"), rules)
+doc = section(doc, setting("guardrails"), rules)
 if not re.fullmatch(r"[\w. -]+", args.name):
     parser.error("--name에는 파일 이름만 지정하세요")
 plan = project_file(args.plan_file or f"docs/plans/plan_{args.name}.md")
-plan_glob = setting("계획 파일")
+plan_glob = setting("plan files")
 project_file(plan_glob)
 if not plan.match(str(root / plan_glob)) or any(c in str(plan) for c in "\t\r\n"):
     parser.error("기존 계획 파일 glob에 맞는 --plan-file을 지정하세요")
-cautions = project_file(setting("주의사항"))
+cautions = project_file(setting("cautions"))
 ignore = project_file(".gitignore")
 if len({md, plan, cautions, ignore}) != 4:
     parser.error("설정 파일 경로가 겹칩니다")
@@ -140,7 +140,7 @@ if len({md, plan, cautions, ignore}) != 4:
 
 def scan_plan(path, content):
     lines = content.splitlines(keepends=True)
-    has_section = any(re.match(r"^## 행(?: |$)", line) for line in lines)
+    has_section = any(re.match(r"^## Rows(?: |$)", line) for line in lines)
     active = not has_section
     fenced = False
     insert = None if has_section else 0
@@ -149,9 +149,9 @@ def scan_plan(path, content):
             fenced = not fenced
         elif not fenced:
             if has_section and line.startswith("## "):
-                active = bool(re.match(r"^## 행(?: |$)", line))
+                active = bool(re.match(r"^## Rows(?: |$)", line))
             if active:
-                match = re.match(r"^- \[ \] (?:보류-[^ (]+(?:\([^)]*\))? )?\s*(\S+)", line)
+                match = re.match(r"^- \[ \] (?:hold-(?:decision|blocked)(?:\([^)]*\))? )?\s*(\S+)", line)
                 if match:
                     row_id = re.sub(r"[:.]$", "", match[1].replace("*", ""))
                     if row_id in rows:
@@ -168,11 +168,11 @@ for other in root.glob(plan_glob):
         project_file(other.relative_to(root))
         scan_plan(other, read(other))
 
-plan_doc = read(plan) if plan.exists() else f"# {plan.stem}\n\n## 행\n"
+plan_doc = read(plan) if plan.exists() else f"# {plan.stem}\n\n## Rows\n"
 lines, insert = scan_plan(plan, plan_doc)
 blocks = []
 for row, why in args.row:
-    match = re.fullmatch(r"- \[ \] ([^./\s-][^/\s]*) .+ — 인수: .+ — 의존: .+ — 영역: .+ — 등급: [상중하]", row)
+    match = re.fullmatch(r"- \[ \] ([^./\s-][^/\s]*) .+ — accept: .+ — depends: .+ — area: .+ — grade: (high|mid|low)", row)
     if not match or any(ord(c) < 32 or ord(c) == 127 for c in row):
         parser.error(f"계획 행 형식: {row}")
     row_id = match[1]
@@ -192,7 +192,7 @@ if blocks:
         parser.error("계획 파일에 코드 펜스 밖의 행 절이 필요합니다")
     staged_plan = stage / plan.relative_to(root)
     staged_plan.parent.mkdir(parents=True, exist_ok=True)
-    staged_plan.write_text("## 행\n" + "".join(blocks))
+    staged_plan.write_text("## Rows\n" + "".join(blocks))
     if subprocess.run([scripts / "plan-lint.sh", "--root", stage], stdout=sys.stderr).returncode:
         parser.error("추가할 계획 행을 확인하세요")
     prefix = "".join(lines[:insert])

@@ -3,6 +3,7 @@
 # 계획 파일은 행 줄(열린 행·보류 접두·지운 행)만 갖고 상태 글자를 쓰지 않는다. 행의 기계 상태는 여기 하나다(ap-status.sh가 둘을 대조).
 #   rowstate.sh [--root <dir>] [--state-dir <dir>] <명령> ...
 #     dir                         상태 디렉터리 경로(기본: 본 저장소 worktree의 .autopilot/rows)
+#     migrate-status [--dry-run]  옛 상태만 이관한다(migrate-en.sh)
 #     fields                      스키마 표(필드, 형식, 쓰는 도구, 뜻)
 #     rows                        상태 파일이 있는 행 ID를 줄마다
 #     exists <행>                 있으면 exit 0, 없으면 1
@@ -21,15 +22,15 @@ set -u
 die() { echo "rowstate: $*" >&2; exit 2; }
 command -v jq >/dev/null || die "jq가 필요하다"
 
-# spec: "필드<TAB>형식<TAB>쓰는 도구<TAB>뜻" 줄들. 형식: str, sha, int, time, path, status, list
+# spec: "필드<TAB>형식<TAB>쓰는 도구<TAB>뜻" 줄들. 형식: str, sha, int, time, path, status, grade, list
 spec() {
   printf '%s\t%s\t%s\t%s\n' \
     row      str    "rowstate(만들 때)"       "행 ID. 파일 이름과 같다" \
-    status   status "메인·merge-row.sh·pr-row.sh" "기계 상태: 진행, 병합 대기, PR 대기(PR 모드: push해 PR 검수를 기다림), 완료, 보류-결정, 보류-막힘, 취소" \
+    status   status "메인·merge-row.sh·pr-row.sh" "기계 상태: in-progress, merge-pending, pr-pending(PR 모드: push해 PR 검수를 기다림), done, hold-decision, hold-blocked, cancelled" \
     branch   str    "dispatch.sh"              "행 브랜치 이름" \
     worktree path   "dispatch.sh"              "행 worktree 절대 경로" \
     base     sha    "dispatch.sh"              "행을 시작한 기준 커밋" \
-    head     sha    "메인(병합 대기로 올릴 때)" "그때 브랜치 끝 커밋" \
+    head     sha    "메인(merge-pending로 올릴 때)" "그때 브랜치 끝 커밋" \
     red      sha    "이전 버전" "기존 행 상태 파일과의 호환을 위한 필드" \
     grade    str    "dispatch.sh"              "계획 행 등급" \
     model    str    "dispatch.sh"              "실행 모델" \
@@ -53,16 +54,16 @@ spec() {
     pr_head  sha    "pr-row.sh submit"         "PR 모드: 마지막으로 push한 끝. 검수 판정은 이 끝에 묶인 코멘트만 센다" \
     pr_verdict str  "pr-row.sh wait"           "PR 모드: 마지막으로 처리한 검수 판정(PASS·FAIL·ESCALATE·ERROR)" \
     pr_comment str  "pr-row.sh wait"           "PR 모드: 마지막으로 처리한 판정 코멘트 id(같은 판정을 두 번 세지 않는다)" \
-    review_errors int "pr-row.sh wait"         "PR 모드: 연속 검수 ERROR 횟수(다른 판정이면 0). 2가 되면 pr-row.sh가 exit 13(보류-막힘(검수 환경))" \
+    review_errors int "pr-row.sh wait"         "PR 모드: 연속 검수 ERROR 횟수(다른 판정이면 0). 2가 되면 pr-row.sh가 exit 13(hold-blocked(검수 환경))" \
     pr_merged sha   "pr-row.sh(병합을 확인할 때)" "PR 모드: GitHub 병합 커밋" \
     folded   list   "changeset.sh"             "실행자가 몰래 만든 커밋을 접은 기록(끝에만 더한다)"
 }
 # required <상태>: 그 상태에서 있어야 하는 필드(공백 구분)
 required() {
   case "$1" in
-    진행) echo "branch worktree base executor started_at" ;;
-    "병합 대기") echo "branch worktree base executor started_at head" ;;
-    "PR 대기") echo "branch worktree base executor started_at head pr pr_head" ;;
+    in-progress) echo "branch worktree base executor started_at" ;;
+    "merge-pending") echo "branch worktree base executor started_at head" ;;
+    "pr-pending") echo "branch worktree base executor started_at head pr pr_head" ;;
     *) echo "" ;;
   esac
 }
@@ -72,11 +73,12 @@ ftype() { spec | awk -F'\t' -v f="$1" '$1 == f { print $2; found = 1 } END { exi
 # valid_value <형식> <값>
 valid_value() {
   case "$1" in
+    grade) case "$2" in high|mid|low) return 0 ;; *) return 1 ;; esac ;;
     str|path) [ -n "$2" ] ;;
     sha) printf '%s' "$2" | grep -Eq '^[0-9a-f]{7,40}$' ;;
     int) printf '%s' "$2" | grep -Eq '^[0-9]+$' ;;
     time) printf '%s' "$2" | grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$' ;;
-    status) case "$2" in 진행|"병합 대기"|"PR 대기"|완료|보류-결정|보류-막힘|취소) return 0 ;; *) return 1 ;; esac ;;
+    status) case "$2" in in-progress|"merge-pending"|"pr-pending"|done|hold-decision|hold-blocked|cancelled) return 0 ;; *) return 1 ;; esac ;;
     *) return 1 ;;
   esac
 }
@@ -89,7 +91,7 @@ while [ $# -gt 0 ]; do
     *) break ;;
   esac
 done
-[ $# -ge 1 ] || die "사용: rowstate.sh [--root <dir>] [--state-dir <dir>] dir|fields|rows|exists|get|set|begin|unset|fold|check ..."
+[ $# -ge 1 ] || die "사용: rowstate.sh [--root <dir>] [--state-dir <dir>] dir|migrate-status|fields|rows|exists|get|set|begin|unset|fold|check ..."
 cmd="$1"; shift
 
 if [ -z "$state_dir" ] && [ "$cmd" != fields ]; then
@@ -123,18 +125,56 @@ atomic() {
   rm -f "$tmp"; die "$f 에 쓰지 못했다"
 }
 
+legacy='{"진행":"in-progress","PR 대기":"pr-pending","병합 대기":"merge-pending",
+         "완료":"done","보류-결정":"hold-decision","보류-막힘":"hold-blocked","취소":"cancelled"}'
+
+# 호출자가 누락된 필드와 옛 상태를 구분할 수 있도록 값이나 목록을 내기 전에 멈춘다.
+guard='if type == "object" and (.status | type == "string") and $map[.status] then
+         "rowstate: 옛 상태 기록이 있다. migrate-en.sh로 옮겨라 (\(input_filename))\n" | halt_error(2)
+       else . end'
+files=()
 case "$cmd" in
+  dir|rows)
+    for f in "$state_dir"/*.json; do [ ! -f "$f" ] || files+=("$f"); done ;;
+  exists|set|begin|unset|fold|check)
+    f=$(file_of "${1:-}") || exit 2
+    [ ! -f "$f" ] || files+=("$f") ;;
+esac
+if [ "${#files[@]}" -gt 0 ]; then
+  jq --argjson map "$legacy" "$guard | empty" "${files[@]}" || {
+    rc=$?
+    if [ "$cmd" = check ] && [ "$rc" != 2 ]; then echo "JSON 객체가 아니다"; exit 10; fi
+    exit 2
+  }
+fi
+
+case "$cmd" in
+  migrate-status)
+    [ $# -eq 0 ] || { [ $# -eq 1 ] && [ "$1" = --dry-run ]; } || die "사용: migrate-status [--dry-run]"
+    for f in "$state_dir"/*.json; do
+      [ -f "$f" ] || continue
+      [ ! -L "$f" ] || die "$f"
+      change=$(jq -r --argjson map "$legacy" '
+        select(.status | type == "string") | select($map[.status]) | [.status, $map[.status]] | @tsv' "$f") || exit 2
+      [ -n "$change" ] || continue
+      IFS=$'\t' read -r before after <<< "$change"
+      if [ $# -eq 1 ]; then
+        row=${f##*/}; printf '%s: %s -> %s\n' "${row%.json}" "$before" "$after"
+      else
+        atomic "$f" jq --arg before "$before" --arg after "$after" 'if .status == $before then .status = $after else error("status") end' "$f"
+      fi
+    done ;;
   dir) printf '%s\n' "$state_dir" ;;
   fields) spec | awk -F'\t' '{ printf "%-10s %-7s %-34s %s\n", $1, $2, $3, $4 }' ;;
   rows)
-    for f in "$state_dir"/*.json; do if [ -f "$f" ]; then basename "$f" .json; fi; done
+    if [ "${#files[@]}" -gt 0 ]; then for f in "${files[@]}"; do basename "$f" .json; done; fi
     exit 0 ;;
   exists) [ $# -eq 1 ] || die "사용: exists <행>"; [ -f "$(file_of "$1")" ] ;;
   get)
     [ $# -eq 2 ] || die "사용: get <행> <필드>"
     ftype "$2" >/dev/null || die "스키마에 없는 필드 $2"
     f=$(file_of "$1"); [ -f "$f" ] || exit 1
-    v=$(jq -er --arg k "$2" '.[$k] | select(. != null) | if type == "array" then tojson else tostring end' "$f" 2>/dev/null) || exit 1
+    v=$(jq -er --argjson map "$legacy" --arg k "$2" "$guard | "'.[$k] | select(. != null) | if type == "array" then tojson else tostring end' "$f") || { [ "$?" != 2 ] || exit 2; exit 1; }
     printf '%s\n' "$v" ;;
   set|begin)
     [ $# -ge 2 ] || die "사용: $cmd <행> <필드=값>..."
@@ -150,6 +190,7 @@ case "$cmd" in
       [ "$t" != list ] || die "$k 는 set으로 못 쓴다(fold)"
       [ "$k" != row ] || die "row는 파일 이름이 정한다"
       [ "$k" != reviewed_tree ] || die "reviewed_tree는 직접 쓰지 않는다: reviews를 쓰면 rowstate가 행 worktree의 트리를 적는다"
+      [ "$k" != grade ] || t=grade
       valid_value "$t" "$v" || die "필드 $k 의 값 '$v' 가 형식 $t 에 맞지 않는다"
       case "$k" in reviews) reviewing=1 ;; worktree) wt_rec="$v" ;; esac
       n=$((n+1))

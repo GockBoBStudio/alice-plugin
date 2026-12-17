@@ -13,7 +13,7 @@
 #                  (임시 인덱스 → commit-tree, 부모는 그때 HEAD라 기준 뒤 커밋도 그 ref에서 닿는다. 브랜치에는 커밋하지 않는다)
 #     --discard-commits  보존하지 않고 기준 커밋으로 되돌린다(기준 뒤 커밋은 reflog에만 남는다)
 #     --park       보류용: 브랜치 커밋은 그대로 두고 미커밋 변경(untracked 포함)만 wip ref에 둔 뒤 작업 트리를 HEAD로 깨끗이 한다.
-#                  보류-결정·보류-막힘 행은 이것으로 멈춘다(브랜치 보존)
+#                  hold-decision·hold-blocked 행은 이것으로 멈춘다(브랜치 보존)
 #   복원: git diff --binary <ref>^ <ref> | git apply(지운 파일까지), 또는 git checkout <ref> -- <경로>
 # 단계: 위치·브랜치 확인과 기준 뒤 커밋 확인(먼저, 아무것도 멈추기 전에) →
 #   ① 기록된 pid가 이 행의 것일 때만(아래) kill -0으로 기다린 뒤 TERM한다. 이 행의 것: pid_start가 기록돼 있으면 시작 시각이

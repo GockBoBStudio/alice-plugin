@@ -3,9 +3,9 @@
 #   dispatch.sh [옵션] <행> [--resume <세션>] [--fix <지시 파일>]
 #   --root <dir>         행 worktree(기본: 지금 git 루트). 실행자가 도는 곳이다. 설정·브리프 출처(CLAUDE.md·주의사항·계획 행과 등급)는
 #                        대상 브랜치에 선 본 worktree에서 읽는다: 행 worktree는 갈라진 뒤 메인이 대상에 고친 행 줄·등급·영역·주의사항을 모른다
-#   --start <디렉터리>   새 행을 시작한다: 본 worktree가 선 대상 브랜치 끝에서 설정 "브랜치" 이름의 행 브랜치와 이 디렉터리의
+#   --start <디렉터리>   새 행을 시작한다: 본 worktree가 선 대상 브랜치 끝에서 설정 "branch" 이름의 행 브랜치와 이 디렉터리의
 #                        worktree를 만들고 거기서 위임한다(--root는 저장소 안 아무 곳). 브랜치·디렉터리가 이미 있거나 행 상태가
-#                        진행·병합 대기면 거부. 브리프·등급·사전 점검·병렬·실행자 고르기는 본 worktree(같은 트리)에서 먼저 끝내고,
+#                        진행·merge-pending면 거부. 브리프·등급·사전 점검·병렬·실행자 고르기는 본 worktree(같은 트리)에서 먼저 끝내고,
 #                        거부(2·30·31·20 전 모든 판정)가 없을 때만 잠금 안에서 만든 뒤 곧바로 행 상태(branch·worktree·base)를 적는다.
 #                        만든 뒤 행 상태에 적기 전에 거부·오류·신호로 끝나면 만든 worktree·브랜치를 지운다. 행 상태는 지난 기록(보류 뒤
 #                        다시 여는 행 등)을 잇지 않고 새로 쓴다. 그래서 거부되면 아무것도 남지 않고 다시 --start로 부른다. --dry-run이면 만들지 않고 말만 한다
@@ -18,25 +18,25 @@
 #                        실행자에게 인계한다. 인계는 기준 커밋 위에 남은 작업을 이어받아 고친다(깨끗한 트리를 요구하지 않는다)
 #   --resume <세션>      기록된 실행자의 이 세션을 잇는다
 #   --skip <실행자>      이 실행자를 빼고 새로 고른다(여러 번). 기록된 세션을 잇지 않는다(실행자 교체)
-#   --grade 상|중|하     행 줄에 "등급: 상|중|하"가 없을 때만 준다(하는 모델 표의 하 칸, 없으면 중 칸 모델)
+#   --grade high|mid|low     행 줄에 "grade: high|mid|low"가 없을 때만 준다(low는 모델 표의 low 칸, 없으면 mid 칸 모델)
 #   --quota-json <파일>  잔량 JSON(시험용). 없으면 python3 -I scripts/agent-quota.py
 #   --dry-run            방식·실행자·모델·명령과 보낼 프롬프트 전문을 stdout에 내고 끝낸다(아무것도 띄우거나 쓰지 않음, exit 0)
 #   --sent <실행 디렉터리> [--session <id>]
 #                        Claude 차례(exit 20) 뒤 메인이 실제로 보냈음을 적는다: 그 실행의 브리프를 "지난 발송"(재개 때 새 주의사항
 #                        차이의 기준)으로 삼고, --session이 있으면 세션(agent id)을 적는다. 셸 실행자는 dispatch.sh가 띄운 뒤 스스로 적는다
 # 새 위임(인계 포함)은 행이 시작할 수 있어야 한다(ap-status.sh --can-start: 열린 행, 보류 접두 없음, 의존 칸이 있고 의존한 행이
-#   모두 닫힘). 설정 "병렬"이 끔이면 다른 행이 진행·병합 대기·PR 대기인 동안 새 위임을 미룬다(exit 31). 재개·수정은 이 둘을 보지 않는다.
-# 설정 "사전 점검"이 있으면 실행자를 띄우기 전에(미리보기 제외) 행 worktree(--start면 본 worktree)에서 돌리고 실패하면 거부한다(exit 2).
+#   모두 닫힘). 설정 "parallel"이 끔이면 다른 행이 진행·merge-pending·pr-pending인 동안 새 위임을 미룬다(exit 31). 재개·수정은 이 둘을 보지 않는다.
+# 설정 "preflight"이 있으면 실행자를 띄우기 전에(미리보기 제외) 행 worktree(--start면 본 worktree)에서 돌리고 실패하면 거부한다(exit 2).
 # 프롬프트: 브리프 전문. 재개면 앞에 "다시 읽어라" 머리를, 뒤에 지난 발송 뒤 생긴 유효 주의사항을 붙이고, --fix면 그 지시를 붙인다.
 #   보내기 전 brief.sh --check를 통과해야 한다.
-# 실행자 고르기(새 위임): 모델 표(models.sh)에서 상·중이 있는 도구를 잔량 JSON의 weekly_remaining_pct(주간 남은 %)가 큰 순서로 보고,
+# 실행자 고르기(새 위임): 모델 표(models.sh)에서 high·mid이 있는 도구를 잔량 JSON의 weekly_remaining_pct(주간 남은 %)가 큰 순서로 보고,
 #   잔량 eligible이고 다른 행이 점유하지 않은 첫 실행자. 같으면 모델 표 줄 순서, 잔량 값이 없는 도구(조회기 없음 등)는 맨 뒤.
 #   점유: 실행자가 실제로 일하는 동안만이다. 다른 행 상태 파일의 실행자 가운데 그 행의 pid가 살아 있는 dispatch.sh·ap-run.sh이거나
-#   (셸 실행자), 상태 진행이고 pending(발송 대기)·agent_at(보낸 뒤 row-check.sh 전)이 있는 것(Claude 실행자, 보낸 지 "시간 한도"가 지나면
-#   서브에이전트가 끊긴 것으로 보고 놓는다). 상태 "진행"만으로는 점유하지 않는다:
-#   검사·검수·FAIL 수정 대기·PR 대기 중인 행과 끊긴 행(pid가 죽음)은 실행자를 놓고, FAIL 지적을 받은 행은 수정 위임(--fix) 때 다시 잡는다.
+#   (셸 실행자), 상태 진행이고 pending(발송 대기)·agent_at(보낸 뒤 row-check.sh 전)이 있는 것(Claude 실행자, 보낸 지 "time limit"가 지나면
+#   서브에이전트가 끊긴 것으로 보고 놓는다). 상태 "in-progress"만으로는 점유하지 않는다:
+#   검사·검수·FAIL 수정 대기·pr-pending 중인 행과 끊긴 행(pid가 죽음)은 실행자를 놓고, FAIL 지적을 받은 행은 수정 위임(--fix) 때 다시 잡는다.
 #   고르기부터 점유 기록(상태·자기 pid)까지는 전역 잠금(<상태 디렉터리 옆>/dispatch.lock) 안에서 한다.
-# 셸 실행자는 ap-run.sh(시간 한도 = 설정 "시간 한도")로 감싸 행 worktree에서 띄우고 끝날 때까지 기다린다.
+# 셸 실행자는 ap-run.sh(시간 한도 = 설정 "time limit")로 감싸 행 worktree에서 띄우고 끝날 때까지 기다린다.
 #   환경에 GIT_CONFIG_PARAMETERS로 core.hooksPath=<스킬>/executor-githooks를 더해 커밋·병합·푸시를 막는다(E2).
 #   hook은 AUTOPILOT_GIT_COMMON_DIR(이 저장소의 git common dir)인 저장소만 지킨다(시험이 만드는 임시 저장소는 그대로 둔다).
 #   pre-push는 --no-verify로 건너뛸 수 있어서 이 저장소의 원격 push URL(과 이 저장소 경로)을 막힌 URL로 바꾸는 url.<막힘>.pushInsteadOf
@@ -59,8 +59,8 @@
 #         보내기를 기다리는 동안 행 상태에 pending(실행 디렉터리)·pending_sha(프롬프트 sha256, 끝 줄바꿈 뺌)를 적는다: claude-hook.sh가
 #         Agent·SendMessage 프롬프트를 이것과 대조한다. --sent가 지운다
 #      30 잔량 게이트를 통과한 실행자가 없다(대기, recheck_at 출력)
-#      31 통과한 실행자가 모두 다른 행에 점유됨(새 위임), 이어 갈 실행자가 다른 행에 점유됨(재개·수정), 또는 병렬 끔인데 다른 행이
-#         진행·병합 대기(새 위임). 대기다: 행을 포기·보류하지 않고, 다른 작업의 완료 알림이 오면 같은 명령을 다시 부른다
+#      31 통과한 실행자가 모두 다른 행에 점유됨(새 위임), 이어 갈 실행자가 다른 행에 점유됨(재개·수정), 또는 parallel off인데 다른 행이
+#         진행·merge-pending(새 위임). 대기다: 행을 포기·보류하지 않고, 다른 작업의 완료 알림이 오면 같은 명령을 다시 부른다
 #      128+신호  dispatch.sh가 신호를 받아 실행을 멈춤
 main() {
 set -u
@@ -87,7 +87,7 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$row" ] || die "사용: dispatch.sh [옵션] <행> [--resume <세션>] [--fix <지시 파일>]"
 case "$row" in */*|.*) die "행 ID가 올바르지 않다: '$row'" ;; esac
-case "$grade" in ""|상|중|하) ;; *) die "--grade는 상·중·하" ;; esac
+case "$grade" in ""|high|mid|low) ;; *) die "--grade는 high·mid·low" ;; esac
 [ -z "$resume" ] || [ "$skips" = " " ] || die "--resume과 --skip은 함께 줄 수 없다(이어 가기와 실행자 교체)"
 [ -z "$sent_sess" ] || [ -n "$sent" ] || die "--session은 --sent와 함께 준다"
 [ -z "$fix" ] || [ -f "$fix" ] || die "수정 지시 파일 $fix 이 없다"
@@ -178,9 +178,9 @@ check_can_start() {
 # --start: 대상 브랜치 끝에서 행 브랜치·worktree를 만든다
 if [ -n "$start_dir" ]; then
   check_can_start
-  case "$(rs get "$row" status 2>/dev/null || true)" in 진행|"병합 대기"|"PR 대기") die "행 $row 은 이미 $(rs get "$row" status) 다: 기록된 worktree에서 --root로 부른다" ;; esac
-  pattern=$(cfg "브랜치") || exit 2
-  want="${pattern//\{행\}/$row}"
+  case "$(rs get "$row" status 2>/dev/null || true)" in in-progress|"merge-pending"|"pr-pending") die "행 $row 은 이미 $(rs get "$row" status) 다: 기록된 worktree에서 --root로 부른다" ;; esac
+  pattern=$(cfg "branch") || exit 2
+  want="${pattern//\{row\}/$row}"
   target=$(git -C "$main_wt" symbolic-ref --short -q HEAD) || die "본 worktree $main_wt 가 브랜치에 서 있지 않다(대상 브랜치에 둔다)"
   git -C "$main_wt" rev-parse -q --verify "refs/heads/$want" >/dev/null && die "행 브랜치 $want 이 이미 있다: 그 worktree에서 --root로 부르거나 abort-row.sh로 정리한다"
   [ ! -e "$start_dir" ] || die "$start_dir 이 이미 있다: 새 디렉터리를 준다"
@@ -264,14 +264,15 @@ else
   "$here/brief.sh" --root "$main_wt" "$row" > "$tmp/brief.md" || exit 2
 fi
 
-# 2. 등급: 행 줄의 "등급: 상|중|하"
-row_line=$(awk '/^## 행 \(/ { getline; print; exit }' "$tmp/brief.md")
-row_grade=$(printf '%s\n' "$row_line" | sed -n -E 's/.*등급: *(상|중|하).*/\1/p' | head -1)
+# 2. grade: 행 줄의 "grade: high|mid|low"
+row_line=$(awk '/^## Rows \(/ { getline; print; exit }' "$tmp/brief.md")
+row_grade=$(printf '%s\n' "$row_line" | awk -F ' — ' '{ for (i=2; i<=NF; i++) if (sub(/^grade: */, "", $i)) { sub(/ +$/, "", $i); print $i; exit } }')
+case "$row_grade" in ""|high|mid|low) ;; *) die "행 $row 등급은 high·mid·low" ;; esac
 if [ -n "$row_grade" ]; then
   [ -z "$grade" ] || [ "$grade" = "$row_grade" ] || die "행 $row 의 등급은 $row_grade 인데 --grade $grade 를 줬다: 행 줄을 고친다"
   grade="$row_grade"
 fi
-[ -n "$grade" ] || die "행 $row 줄(본 worktree $main_wt 의 계획 파일)에 '등급: 상|중|하'가 없다: 대상 브랜치의 행 줄에 적는다(상: 엔진·룰셋 구조·저장소·여러 영역에 걸치는 변경·설계 판단, 중: 범위가 분명한 콘텐츠·클라이언트·문서, 하: 설정 몇 줄처럼 작고 기계적인 변경). 계획 형식 검사가 없는 프로젝트만 --grade 상|중|하"
+[ -n "$grade" ] || die "행 $row 줄(본 worktree $main_wt 의 계획 파일)에 'grade: high|mid|low'가 없다: 대상 브랜치의 행 줄에 적는다(high: 엔진·룰셋 구조·저장소·여러 영역에 걸치는 변경·설계 판단, mid: 범위가 분명한 콘텐츠·클라이언트·문서, low: 설정 몇 줄처럼 작고 기계적인 변경). 계획 형식 검사가 없는 프로젝트만 --grade high|mid|low"
 
 # 3. 행 상태와 방식
 alive() { [ -n "$1" ] && kill -0 "$1" 2>/dev/null && ps -o command= -p "$1" 2>/dev/null | grep -qE '(ap-run|dispatch)\.sh'; }
@@ -290,22 +291,22 @@ if [ "$mode" = new ] && [ -z "$start_dir" ]; then check_can_start; fi
 
 # 사전 점검: 실행자를 띄우기 전에 행 worktree(--start면 만들기 전이라 본 worktree)에서(잠금 밖: 느릴 수 있다)
 if [ "$dry" -eq 0 ]; then
-  pre=$(cfg --optional "사전 점검") || exit 2
+  pre=$(cfg --optional "preflight") || exit 2
   if [ -n "$pre" ] && ! pout=$(cd "$root" && bash -c "$pre" 2>&1); then
     printf '%s\n' "$pout" | tail -20 >&2
     die "사전 점검 실패($pre): 위 출력대로 고친 뒤 다시 부른다"
   fi
 fi
 
-# 4. 모델 표·실행자 표(models.sh가 해석한다): 형식, 켜진 도구의 정의·명령 존재. 실행자 후보는 모델 표에서 상·중이 -가 아닌 도구(고르는 순서는 주간 남은 %)
+# 4. 모델 표·실행자 표(models.sh가 해석한다): 형식, 켜진 도구의 정의·명령 존재. 실행자 후보는 모델 표에서 high·mid이 -가 아닌 도구(고르는 순서는 주간 남은 %)
 models() { "$here/models.sh" "$@"; }
 models check >&2 || die "모델 표·실행자 표 문제(위 줄). 모델 표: $(models file)"
-tsv_names() { models list --role 상; }
+tsv_names() { models list --role high; }
 # claude_stale <행>: 그 행의 Claude 발송(agent_at, 없으면 started_at)이 시간 한도보다 오래됐으면 0
 claude_stale() {
   local t lim
   t=$(rs get "$1" agent_at 2>/dev/null || rs get "$1" started_at 2>/dev/null) || return 1
-  lim=$(cfg "시간 한도" 2>/dev/null) || return 1
+  lim=$(cfg "time limit" 2>/dev/null) || return 1
   jq -en --arg t "$t" --argjson lim "$lim" '(now - ($t | fromdateiso8601)) > $lim' >/dev/null 2>&1
 }
 busy_by() { # <실행자>: 점유한 다른 행 ID(실행자가 실제로 일하는 행: pid가 살아 있거나, Claude 발송 대기·보낸 뒤 검사 전)
@@ -317,8 +318,8 @@ busy_by() { # <실행자>: 점유한 다른 행 ID(실행자가 실제로 일하
     p=$(rs get "$r" pid 2>/dev/null || true)
     if alive "$p"; then echo "$r"; return 0; fi
     # Claude 실행자: 진행 중인 행의 발송 대기·보낸 뒤 검사 전(다른 상태로 옮긴 행은 서브에이전트가 끝났다).
-    #   보낸 지(agent_at, 없으면 started_at) 설정 "시간 한도"가 지났으면 서브에이전트가 끊긴 것으로 보고 점유하지 않는다(중단으로 함께 죽은 경우)
-    [ "$(rs get "$r" status 2>/dev/null || true)" = 진행 ] || continue
+    #   보낸 지(agent_at, 없으면 started_at) 설정 "time limit"가 지났으면 서브에이전트가 끊긴 것으로 보고 점유하지 않는다(중단으로 함께 죽은 경우)
+    [ "$(rs get "$r" status 2>/dev/null || true)" = in-progress ] || continue
     if rs get "$r" pending >/dev/null 2>&1 || rs get "$r" agent_at >/dev/null 2>&1; then
       claude_stale "$r" || { echo "$r"; return 0; }
     fi
@@ -335,15 +336,15 @@ fi
 if [ "$dry" -eq 0 ]; then take_lock; read_state; fi
 alive "$st_pid" && die "행 $row 은 이미 실행 중이다(pid $st_pid, 실행자 $st_exec). 같은 행을 두 번 띄우지 않는다"
 why=""
-# 병렬 끔: 다른 행이 진행·병합 대기면 새 위임을 미룬다
-if [ "$mode" = new ] && [ "$(cfg --optional "병렬")" = 끔 ]; then
+# parallel off: 다른 행이 진행·merge-pending면 새 위임을 미룬다
+if [ "$mode" = new ] && [ "$(cfg --optional "parallel")" = off ]; then
   for r in $(rs rows); do
     [ "$r" != "$row" ] || continue
     s=$(rs get "$r" status 2>/dev/null || true)
     case "$s" in
-      진행|"병합 대기"|"PR 대기")
-        if [ "$dry" -eq 1 ]; then why="${why}병렬 끔: 행 $r 이 $s"$'\n'
-        else echo "dispatch: 병렬 끔: 행 $r 이 $s 다. 그 행이 끝나면 다시 부른다(가로채지 않는다)"; exit 31; fi ;;
+      in-progress|"merge-pending"|"pr-pending")
+        if [ "$dry" -eq 1 ]; then why="${why}parallel off: 행 $r 이 $s"$'\n'
+        else echo "dispatch: parallel off: 행 $r 이 $s 다. 그 행이 끝나면 다시 부른다(가로채지 않는다)"; exit 31; fi ;;
     esac
   done
 fi
@@ -371,7 +372,7 @@ if [ "$mode" = new ]; then
     exit 30
   fi
 else
-  tsv_names | grep -qxF "$executor" || die "기록된 실행자 $executor 가 모델 표($(models file))의 실행자(상·중)에 없다"
+  tsv_names | grep -qxF "$executor" || die "기록된 실행자 $executor 가 모델 표($(models file))의 실행자(high·mid)에 없다"
   case "$skips" in *" $executor "*) die "기록된 실행자 $executor 를 --skip했다" ;; esac
   if b=$(busy_by "$executor"); then
     echo "dispatch: 실행자 $executor 는 행 $b 이 점유하고 있다. 비면 다시 부른다(가로채지 않는다)"; exit 31
@@ -427,10 +428,10 @@ wt_section() {
 "$here/brief.sh" --root "$main_wt" --check "$prompt" || die "프롬프트가 brief.sh --check를 통과하지 못했다(위 누락 목록)"
 
 # 7. 명령과 환경
-secs=$(cfg "시간 한도") || exit 2
-# {allow_tests}: 시험 설정을 허용 규칙 JSON 조각 ,"command(…)"… 으로. "실행자 시험"은 명령 앞말이라 "command(<앞말> *)",
-# "기준선 시험"은 완전한 명령이라 "command(<명령>*)".
-# 전체 검사(설정 "검사")는 agy에게 주지 않는다: 실행자는 바꾼 패키지 시험과 기준선 시험만 돌리고 전체 검사는 메인이 한 번에 하나씩 돈다.
+secs=$(cfg "time limit") || exit 2
+# {allow_tests}: 시험 설정을 허용 규칙 JSON 조각 ,"command(…)"… 으로. "executor tests"은 명령 앞말이라 "command(<앞말> *)",
+# "baseline tests"은 완전한 명령이라 "command(<명령>*)".
+# 전체 검사(설정 "check")는 agy에게 주지 않는다: 실행자는 바꾼 패키지 시험과 기준선 시험만 돌리고 전체 검사는 메인이 한 번에 하나씩 돈다.
 # allow_rules <키> <명령 뒤 꼬리>: 설정 키(;로 나눈 명령)의 허용 규칙 조각. 명령 나누기는 exec-tests.sh list 하나가 한다.
 #   JSON 문자열 안이라 " 나 \ 가 든 값은 그쪽이 거부한다(exit 2)
 allow_rules() {
@@ -448,8 +449,8 @@ codex_rules() {
   case "$(basename "${argv[0]}")" in codex) ;; *) return 0 ;; esac
   "$here/exec-tests.sh" --root "$main_wt" codex-rules "$@" || echo "dispatch: codex 검사 허용 규칙을 갱신하지 못했다(실행자는 그대로 띄운다)" >&2
 }
-allow_tests=$(allow_rules "실행자 시험" " *") || exit 2
-allow_tests="$allow_tests$(allow_rules "기준선 시험" "*")" || exit 2
+allow_tests=$(allow_rules "executor tests" " *") || exit 2
+allow_tests="$allow_tests$(allow_rules "baseline tests" "*")" || exit 2
 # agy 허용 목록에만 그 행의 인수 명령을 더한다.
 allow_tests="$allow_tests$("$here/exec-tests.sh" --root "$main_wt" ${state_dir:+--state-dir "$state_dir"} accept-allow "$row")"
 if [ "$mode" = resume ]; then tpl="$t_resume"; else tpl="$t_start"; fi
@@ -488,7 +489,7 @@ make_env
 
 if [ "$dry" -eq 1 ]; then
   echo "== dispatch --dry-run (아무것도 띄우거나 쓰지 않는다)"
-  echo "행: $row  방식: $([ "$mode" = resume ] && echo "재개(세션 $session)" || echo "새 위임$([ "$handover" = 1 ] && echo "(인계)")")  등급: $grade"
+  echo "행: $row  방식: $([ "$mode" = resume ] && echo "재개(세션 $session)" || echo "새 위임$([ "$handover" = 1 ] && echo "(인계)")")  grade: $grade"
   [ -z "$why" ] || { echo "고르는 중 건너뛴 실행자:"; printf '%s' "$why" | sed 's/^/- /'; }
   if [ -z "$executor" ]; then
     echo "실행자: 없음(실제로는 exit 30 또는 31)"
@@ -522,8 +523,8 @@ fi
 # 새 행(--start)은 지난 기록의 worktree를 잇지 않는다(begin이 새로 쓴다)
 [ -z "$st_wt" ] || [ "$st_wt" = "$root" ] || die "행 $row 의 기록된 worktree는 $st_wt 다: 그 worktree에서 부른다(--root)"
 if [ "$mode" = new ]; then
-  pattern=$(cfg "브랜치") || exit 2
-  want="${pattern//\{행\}/$row}"
+  pattern=$(cfg "branch") || exit 2
+  want="${pattern//\{row\}/$row}"
   branch=$(git -C "$root" symbolic-ref --short -q HEAD || true)
   [ "$branch" = "$want" ] || die "행 브랜치 $want 에서 띄운다(지금 '${branch:-분리된 HEAD}')"
   head=$(git -C "$root" rev-parse HEAD) || die "HEAD를 읽을 수 없다"
@@ -548,7 +549,7 @@ elif [ "$mode" = new ]; then
 fi
 if [ "$mode" = new ]; then
   # 새 시도: 지난 시도의 head·red·reviews·check_fails·session·pending을 넘기지 않는다
-  rs begin "$row" status=진행 branch="$branch" worktree="$root" base="$base" executor="$executor" grade="$grade" model="$model" rework_count="$reworks" started_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)" || exit 2
+  rs begin "$row" status=in-progress branch="$branch" worktree="$root" base="$base" executor="$executor" grade="$grade" model="$model" rework_count="$reworks" started_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)" || exit 2
   created_wt=""; created_branch=""
 else
   rs set "$row" grade="$grade" model="$model" rework_count="$reworks" || exit 2

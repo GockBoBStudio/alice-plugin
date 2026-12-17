@@ -21,8 +21,8 @@
 #     none의 종료 코드: PASS 0, FAIL 1, ESCALATE 10, ERROR 3(차단기 12는 없다)
 # exit 0  PASS 확정      1  FAIL 확정(연속 1회): 지적을 재작업 지시로 보낸다
 #      12 차단기: 검수 FAIL이 같은 문제로 두 번(막는 지적의 축·파일이 직전 FAIL과 겹침, fail-sig.sh) 또는 연속 상한(5).
-#         행을 보류-막힘(<원인>)으로 두고 abort-row.sh <행> --park
-#      10 ESCALATE 확정: 행을 보류-결정(<질문>)으로 두고 사용자에게 묻는다
+#         행을 hold-blocked(<원인>)으로 두고 abort-row.sh <행> --park
+#      10 ESCALATE 확정: 행을 hold-decision(<질문>)으로 두고 사용자에게 묻는다
 #      3  ERROR 확정: 검수만 다시 시도한다(재작업 아님)
 #      2  거부·쓰는 법 오류(초안 없음·이미 확정·끝이 움직임·규칙 위반)
 main() {
@@ -48,10 +48,10 @@ rs() { "$here/rowstate.sh" --root "$main_wt" ${state_dir:+--state-dir "$state_di
 approved() {
   local glob globs g files spec paths=()
   git -C "$main_wt" diff --quiet "$2" -- CLAUDE.md || return 1
-  glob=$("$here/ap-config.sh" --root "$main_wt" "계획 파일") || return 1
+  glob=$("$here/ap-config.sh" --root "$main_wt" "plan files") || return 1
   read -r -a globs <<< "$glob"
   for g in "${globs[@]}"; do paths+=(":(glob)$g"); done
-  files=$(git -C "$main_wt" -c core.quotepath=off grep -lF '승인:' "$2" -- "${paths[@]}") || return 1
+  files=$(git -C "$main_wt" -c core.quotepath=off grep -lF 'approved:' "$2" -- "${paths[@]}") || return 1
   while IFS= read -r spec; do
     git -C "$main_wt" show "$spec" | "$here/plan-row.sh" approval "$1" >/dev/null && return 0
   done <<< "$files"
@@ -90,7 +90,7 @@ case "$cmd" in
     case "$rev" in ""|true|false) ;; *) die "--reversible은 true·false" ;; esac
     row=$(jq -r '.row' "$draft")
     if [ "$sink" = local ]; then
-    [ -z "$rev_arg" ] || die "로컬 가역성은 --review에서만 읽는다"
+    [ -z "$rev_arg" ] || die "local 가역성은 --review에서만 읽는다"
     if [ -n "$review_f" ]; then
       review=$(jq -cse 'if length == 1 then .[0] | select(type == "object" and (.findings | type == "array")
         and (.reversible | type == "boolean") and (.reversible_why == null or (.reversible_why | type == "string"))) else empty end' "$review_f") ||
@@ -148,7 +148,7 @@ case "$cmd" in
         if [ "$sink" = local ] && [ "$t1_ok" = true ]; then
           target=$(git -C "$main_wt" symbolic-ref --short -q HEAD) || die "대상 브랜치가 없다"
           [ "$target" = "$(jq -r '.target' "$draft")" ] && approved "$row" "$(git -C "$main_wt" rev-parse HEAD)" ||
-            die "PASS 거부: 대상 브랜치의 행 $row 아래에 사용자 승인: 줄이 필요하다"
+            die "PASS 거부: 대상 브랜치의 행 $row 아래에 사용자 approved: 줄이 필요하다"
         fi
         jq -e '(.gates.changeset // {}) as $cs |
           (($cs.outside_area // []) - ($cs.listed_outside // []) | length == 0) and
@@ -184,11 +184,11 @@ case "$cmd" in
         rm -f "$it"
         if [ "$jrc" -eq 12 ] || { [ "$jrc" -ne 0 ] && [ "$n" -ge 2 ]; }; then
           case "$j" in same*) why="같은 문제로 다시 FAIL이다(겹친 지적: ${j#same }, 연속 $n 회)" ;; *) why="연속 $n 회 FAIL이다(상한)" ;; esac
-          echo "verdict: 차단기: 행 $row 의 검수가 $why($final). 행을 보류-막힘(<원인>)으로 두고 abort-row.sh $row --park" >&2
+          echo "verdict: 차단기: 행 $row 의 검수가 $why($final). 행을 hold-blocked(<원인>)으로 두고 abort-row.sh $row --park" >&2
           exit 12
         fi
         echo "verdict: 행 $row FAIL 확정(연속 $n 회, $final): 차단 지적을 재작업 지시(dispatch.sh $row --fix)로 보낸다"; exit 1 ;;
-      ESCALATE) echo "verdict: 행 $row ESCALATE 확정($final): 행을 보류-결정(<질문>)으로 두고 사용자에게 묻는다"; exit 10 ;;
+      ESCALATE) echo "verdict: 행 $row ESCALATE 확정($final): 행을 hold-decision(<질문>)으로 두고 사용자에게 묻는다"; exit 10 ;;
       ERROR) echo "verdict: 행 $row ERROR 확정($final): 작업 결함이 아니다. 원인을 풀고 검수만 다시 한다"; exit 3 ;;
     esac ;;
   *) die "알 수 없는 명령 $cmd" ;;

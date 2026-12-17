@@ -3,7 +3,7 @@
 #   caps.sh vocab                      아는 능력을 공백으로 낸다
 #   caps.sh norm <글>                  쉼표·공백으로 나눈 목록을 정렬·중복 제거한 쉼표 목록으로 낸다(비면 빈 줄). 모르는 능력이 있으면 exit 1과 사유
 #   caps.sh row [--root <설정 루트>] [<행>]
-#                                      능력: 열린 행 줄의 "— 능력: …" 칸, 칸이 없거나 행이 없으면 설정 선택 키 "능력", 둘 다 없으면 빈 줄
+#                                      caps: 열린 행 줄의 "— caps: …" 칸, 칸이 없거나 행이 없으면 설정 선택 키 "caps", 둘 다 없으면 빈 줄
 #   caps.sh platforms <쉼표 목록>      그 능력이 요구하는 게이트 플랫폼을 공백으로(linux는 늘, macos는 macOS 능력이 있을 때)
 # 어휘: gui-macos(Aqua GUI 세션), ios(Xcode 시뮬레이터) → macOS 게이트. android → Linux 게이트(Android SDK).
 # exit 0  1 모르는 능력  2 쓰는 법·설정 오류
@@ -18,7 +18,7 @@ norm() {
   for t in $(printf '%s' "$1" | tr ',' ' '); do
     case " $VOCAB " in *" $t "*) out="$out$t"$'\n' ;; *) bad="$bad $t" ;; esac
   done
-  [ -z "$bad" ] || { echo "caps: 모르는 능력:$bad (아는 것: $VOCAB)" >&2; return 1; }
+  [ -z "$bad" ] || { echo "caps: 모르는 caps:$bad (아는 것: $VOCAB)" >&2; return 1; }
   printf '%s' "$out" | sed '/^$/d' | sort -u | paste -sd, - | sed 's/^$//'
 }
 cmd="${1:-}"; [ $# -gt 0 ] && shift
@@ -36,7 +36,7 @@ case "$cmd" in
     row="${1:-}"; raw=""; src=""
     if [ -n "$row" ] && raw=$("$here/ap-status.sh" ${root:+--root "$root"} --caps "$row" 2>/dev/null) && [ -n "$raw" ]; then src="행 $row"
     else
-      raw=$("$here/ap-config.sh" ${root:+--root "$root"} --optional "능력") || exit 2
+      raw=$("$here/ap-config.sh" ${root:+--root "$root"} --optional "caps") || exit 2
       src="설정 능력"
     fi
     out=$(norm "$raw") || { echo "caps: $src 의 능력을 읽지 못했다" >&2; exit 1; }

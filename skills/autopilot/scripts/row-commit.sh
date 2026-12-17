@@ -29,8 +29,8 @@ rs() { "$here/rowstate.sh" --root "$root" ${state_dir:+--state-dir "$state_dir"}
 wt=$(rs worktree) && branch=$(rs branch) || die "행 $row 의 worktree·브랜치 기록이 필요하다"
 main_wt=$(git -C "$root" worktree list --porcelain | head -1 | cut -c10-)
 [ -n "$main_wt" ] && [ "$wt" != "$main_wt" ] || die "본 worktree에서는 커밋하지 않는다"
-pattern=$("$here/ap-config.sh" --root "$main_wt" 브랜치) || exit 2
-[ "$branch" = "${pattern//\{행\}/$row}" ] || die "행 브랜치 이름이 설정과 다르다"
+pattern=$("$here/ap-config.sh" --root "$main_wt" branch) || exit 2
+[ "$branch" = "${pattern//\{row\}/$row}" ] || die "행 브랜치 이름이 설정과 다르다"
 git -C "$root" worktree list --porcelain | grep -Fxq "worktree $wt" || die "등록된 worktree가 아니다"
 cd "$wt" || die "행 worktree로 갈 수 없다"
 [ "$(git symbolic-ref -q --short HEAD)" = "$branch" ] || die "행 브랜치 $branch 에 서 있지 않다"
@@ -38,7 +38,7 @@ cd "$wt" || die "행 worktree로 갈 수 없다"
 #   로컬 모드의 병합 중(merge-row.sh ②가 멈추며 남긴 것)은 merge-row가 되돌린다
 merging=0
 if mh=$(git rev-parse -q --verify MERGE_HEAD); then
-  [ "$("$here/ap-config.sh" --root "$main_wt" --optional "검수 환경")" = github-pr ] || die "병합 중이다"
+  [ "$("$here/ap-config.sh" --root "$main_wt" --optional "review env")" = github-pr ] || die "병합 중이다"
   t=$(git -C "$main_wt" symbolic-ref --short -q HEAD) || die "병합 중이다(대상 브랜치를 알 수 없다)"
   { git merge-base --is-ancestor "$mh" "refs/heads/$t" 2>/dev/null || git merge-base --is-ancestor "$mh" "refs/remotes/origin/$t" 2>/dev/null; } ||
     die "병합 중이다(MERGE_HEAD가 대상 $t 의 커밋이 아니다)"

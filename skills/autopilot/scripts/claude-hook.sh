@@ -9,11 +9,11 @@
 # 거부: git ... --no-verify(commit -n 포함), 쓰기 명령(commit·merge·push·am·rebase·cherry-pick·revert·pull)과 함께 쓴
 #       git -c core.hooksPath=..., git branch -D, 그리고 agent_id가 있는(서브에이전트) Bash의 git commit|push|merge, 전체 검사,
 #       행 worktree·행 상태를 지우거나 옮기는 명령(아래).
-#       전체 검사 = 본 worktree(첫 worktree, 대상 쪽) 설정 "검사"·"전체 검사"의 명령: make 타깃이면 그 타깃을 부르는 make
+#       전체 검사 = 본 worktree(첫 worktree, 대상 쪽) 설정 "check"·"full check"의 명령: make 타깃이면 그 타깃을 부르는 make
 #       (-C·--directory는 도는 곳, -f의 Makefile 디렉터리는 저장소를 볼 곳), 경로 명령이면 그 스크립트, 그 밖은 핵심 낱말 앞부분이
 #       같은 명령. make 타깃이면 본 worktree Makefile의 그 레시피가 부르는 스크립트(/가 든 첫 낱말)도. 스크립트는 저장소의 어느
 #       worktree 경로로 부르든(직접·bash·sh·source·., 상대·절대) 실제 경로로 맞춘다. bash -n(문법 검사)은 돌리는 것이 아니다.
-#       단, 그 행의 실행자에게는 행의 인수 명령을 허용한다: hook 입력의 agent_id가 "진행" 행 상태의 session(dispatch.sh --sent
+#       단, 그 행의 실행자에게는 행의 인수 명령을 허용한다: hook 입력의 agent_id가 "in-progress" 행 상태의 session(dispatch.sh --sent
 #       --session이 적은 agent id)과 같고, 그 행의 인수 명령(ap-status.sh --accept-cmd, 본 worktree 계획 파일)을 행 worktree에서
 #       본 사실 가운데 종류·디렉터리·전체 낱말이 같은 것이 있을 때. session이 없는 행, 다른 서브에이전트, 다른 디렉터리는 허용하지 않는다.
 # 지움 보호(서브에이전트만): cmdscan.pl의 remove 사실(rm·rmdir·unlink·trash·mv·find -delete|-exec rm·git worktree remove|move·
@@ -83,7 +83,7 @@ chk_load() {
   [ "$main" != "$CHK_MAIN" ] || return 0
   CHK_MAIN="$main"; CHK_CMDS=""; CHK_TARGETS=""; CHK_SCRIPTS=""
   CHK_WTS=$(git -C "$main" worktree list --porcelain | awk '/^worktree /{ print substr($0, 10) }' | while IFS= read -r w; do (cd "$w" 2>/dev/null && pwd -P); done)
-  for k in "검사" "전체 검사"; do
+  for k in "check" "full check"; do
     v=$("$HERE/ap-config.sh" --root "$main" --optional "$k" 2>/dev/null) || continue
     [ -n "$v" ] || continue
     read -r -a ws <<< "$v"
@@ -107,7 +107,7 @@ chk_load() {
   return 0
 }
 
-# allow_set <agent id>: 그 agent id가 session인 "진행" 행의 인수 명령을 행 worktree에서 본 사실의 "종류RS디렉터리RS전체 낱말" 줄
+# allow_set <agent id>: 그 agent id가 session인 "in-progress" 행의 인수 명령을 행 worktree에서 본 사실의 "종류RS디렉터리RS전체 낱말" 줄
 ALLOW=""; ALLOW_DONE=0
 allow_set() {
   local f st sess r wt cmd fs
@@ -116,8 +116,12 @@ allow_set() {
   [ -n "$1" ] && [ -n "$CHK_MAIN" ] || return 0
   for f in "$CHK_MAIN/.autopilot/rows"/*.json; do
     [ -f "$f" ] || continue
-    st=$(jq -r '.status // empty' "$f" 2>/dev/null) || { incomplete=1; continue; }
-    [ "$st" = 진행 ] || continue
+    r=${f##*/}
+    st=$("$HERE/rowstate.sh" --state-dir "$CHK_MAIN/.autopilot/rows" get "${r%.json}" status 2>&1) || {
+      if [ "$?" = 2 ]; then ALLOW=""; VERDICT="$VERDICT $st"; incomplete=1; return 0; fi
+      incomplete=1; continue
+    }
+    [ "$st" = in-progress ] || continue
     sess=$(jq -r '.session // empty' "$f" 2>/dev/null) || { incomplete=1; continue; }
     [ "$sess" = "$1" ] || continue
     r=$(jq -r '.row // empty' "$f" 2>/dev/null) || { incomplete=1; continue; }
@@ -129,7 +133,7 @@ allow_set() {
   done
 }
 
-deny_msg() { VERDICT="실행자(서브에이전트)는 전체 검사($1)를 돌리지 않는다: 바꾼 패키지의 시험(설정 \"실행자 시험\"), 끝내기 전에 늘 도는 시험(설정 \"기준선 시험\"), 행의 인수 명령만 돌리고 결과를 보고한다. 전체 검사는 메인이 한 번에 하나씩 돌린다"; }
+deny_msg() { VERDICT="실행자(서브에이전트)는 전체 검사($1)를 돌리지 않는다: 바꾼 패키지의 시험(설정 \"executor tests\"), 끝내기 전에 늘 도는 시험(설정 \"baseline tests\"), 행의 인수 명령만 돌리고 결과를 보고한다. 전체 검사는 메인이 한 번에 하나씩 돌린다"; }
 
 # check_verdict <종류> <디렉터리> <핵심 낱말(US)> <덧붙임(US)>: 설정 전체 검사면 VERDICT에 사유
 check_verdict() {

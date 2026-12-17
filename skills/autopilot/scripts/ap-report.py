@@ -164,8 +164,8 @@ def main():
     record = a.setup is None and not a.pull
     if record:
         root = Path(git(a.root, "worktree", "list", "--porcelain").splitlines()[0][9:])
-        if subprocess.check_output([HERE / "ap-config.sh", "--root", root, "--optional", "리포트"],
-                                   text=True).strip() != "켜기":
+        if subprocess.check_output([HERE / "ap-config.sh", "--root", root, "--optional", "reports"],
+                                   text=True).strip() != "on":
             return
         if not a.kind or not a.row:
             raise ValueError("kind/row")

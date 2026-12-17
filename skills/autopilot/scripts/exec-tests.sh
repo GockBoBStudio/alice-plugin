@@ -4,7 +4,7 @@
 #                                                 dispatch.sh의 {allow_tests}(agy 허용 목록)가 쓴다.
 #                                                 값에 " 나 \ 가 있으면 exit 2(허용 규칙 JSON 문자열에 넣을 수 없다)
 #   exec-tests.sh [--root <dir>] codex-rules [--dry-run|--if-exists]
-#                                                 설정 "codex 규칙"이 "켜기"면 파일을 교체하고 아니면 지운다. --dry-run은 미리보기, --if-exists는 기존 파일만 갱신한다.
+#                                                 설정 "codex rules"이 "on"면 파일을 교체하고 아니면 지운다. --dry-run은 미리보기, --if-exists는 기존 파일만 갱신한다.
 #     파일: ${CODEX_HOME:-~/.codex}/rules/alice-<저장소 이름>-<본 저장소 경로 sha256 앞 8자>.rules
 #       본 저장소(git worktree list의 첫 worktree)의 실제 경로로 정하므로 행 worktree가 몇 개여도 프로젝트마다 한 파일이고,
 #       같은 기계의 다른 프로젝트 파일은 건드리지 않는다.
@@ -68,14 +68,14 @@ EOF
 }
 
 # agy의 인수 명령은 본 worktree의 계획 파일에서 읽는다(행 브랜치가 계획을 고쳐
-#   자기 허용을 넓히지 못하게, claude-hook.sh와 같다). 설정 "검사"·"전체 검사"와 같거나 그 명령으로 시작하는 인수는 빼고 경고한다
+#   자기 허용을 넓히지 못하게, claude-hook.sh와 같다). 설정 "check"·"full check"와 같거나 그 명령으로 시작하는 인수는 빼고 경고한다
 #   (전체 검사는 메인 몫). " 나 \ 가 든 인수도 빼고 경고한다(허용 규칙 문자열에 넣을 수 없다)
 accept_of() { # <행>: 허용해도 되는 인수 명령을 내거나 1
   local r="$1" c k chk
   c=$("$here/ap-status.sh" --root "$main_wt" ${state_dir:+--state-dir "$state_dir"} --accept-cmd "$r" 2>/dev/null) || return 1
   c=$(printf '%s' "$c" | sed -e 's/^ *//' -e 's/ *$//'); [ -n "$c" ] || return 1
   case "$c" in *'"'*|*\\*) echo "허용 규칙: 경고: 행 $r 의 인수에 \" 나 \\ 가 있어 허용하지 않는다: $c" >&2; return 1 ;; esac
-  for k in "검사" "전체 검사"; do
+  for k in "check" "full check"; do
     chk=$("$here/ap-config.sh" --root "$main_wt" --optional "$k" 2>/dev/null) || chk=""
     [ -n "$chk" ] || continue
     case "$c" in "$chk"|"$chk "*) echo "허용 규칙: 경고: 행 $r 의 인수가 설정 \"$k\"이라 허용하지 않는다(메인 몫): $c" >&2; return 1 ;; esac
@@ -96,13 +96,13 @@ codex_rules() {
     . "$here/aplock.sh"
     lock_take "${TMPDIR:-/tmp}/alice-codex-rules-$repo-$(sha8 "$main_wt").lock" 0 "exec-tests.sh codex-rules" || { echo "codex 규칙: 잠금을 잡지 못했다" >&2; return 1; }
   fi
-  enabled=$("$here/ap-config.sh" --root "$main_wt" --optional "codex 규칙") || exit 2
-  if [ "$enabled" = 켜기 ]; then
+  enabled=$("$here/ap-config.sh" --root "$main_wt" --optional "codex rules") || exit 2
+  if [ "$enabled" = on ]; then
     if ! command -v codex >/dev/null 2>&1; then echo "codex 규칙: 건너뜀(codex가 PATH에 없다)" >&2; return 0; fi
-    for k in "검사" "전체 검사" "문서 검사"; do
+    for k in "check" "full check" "docs check"; do
       c=$("$here/ap-config.sh" --root "$main_wt" --optional "$k") || exit 2
       [ -n "$c" ] || continue
-      [ "$k" != "문서 검사" ] || [ "$c" != 생략 ] || continue
+      [ "$k" != "docs check" ] || [ "$c" != skip ] || continue
       case "$c" in *'"'*|*\\*) echo "codex 규칙: 경고: 따옴표나 역빗금이 있는 $k 명령을 건너뛴다" >&2; continue ;; esac
       if r=$(rule_of "$c"); then
         case "$rules" in *"$r"*) ;; *) rules="$rules$r"$'\n'; n=$((n + 1)) ;; esac
@@ -115,7 +115,7 @@ codex_rules() {
     else echo "codex 규칙: 파일 없음" >&2; fi
     return 0
   fi
-  body=$(printf '# alice dispatch.sh(exec-tests.sh)가 만든다. 손으로 고치지 않는다: 실행자를 띄울 때마다 통째로 다시 쓴다.\n# 출처 프로젝트: %s\n# 출처 설정: CLAUDE.md "## autopilot"의 "검사"·"전체 검사"·"문서 검사". 끄려면 "codex 규칙"을 "끄기"로 설정한다.\n%s' "$main_wt" "$rules")
+  body=$(printf '# alice dispatch.sh(exec-tests.sh)가 만든다. 손으로 고치지 않는다: 실행자를 띄울 때마다 통째로 다시 쓴다.\n# 출처 프로젝트: %s\n# 출처 설정: CLAUDE.md "## autopilot"의 "check"·"full check"·"docs check". 끄려면 "codex rules"을 "off"로 설정한다.\n%s' "$main_wt" "$rules")
   if [ "$dry" -eq 1 ]; then
     echo "codex 규칙(미리보기, 쓰지 않음): $f (규칙 ${n}개)" >&2
     printf '%s\n' "$body"
