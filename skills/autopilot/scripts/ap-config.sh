@@ -38,7 +38,6 @@ docs check	optional	Light command or skip for docs-only changes. Plans still get
 t1 paths	optional	Space-separated globs for potentially irreversible changes.	server/internal/store/migrations/ docs/design.md
 review levels	optional	Nonnegative levels for code, test and docs (defaults shown). Any positive maximum requires a matching PASS verdict.	code=2 test=1 docs=0
 time limit	required	Positive timeout in seconds per executor or check.	7200
-reports	optional	on or off (default off).	on
 parallel	optional	on or off (default on). When off, defer dispatch during active work or pending merges.	off
 check target	optional	Positive check duration in seconds above which to warn.	600
 review accounts	optional	Space-separated trusted GitHub verdict authors (default github-actions).	github-actions
@@ -62,7 +61,7 @@ valid() {
   case "$k" in
     "qa url") case "$v" in http://?*|https://?*) case "$v" in *[[:space:]]*) return 1 ;; esac ;; *) return 1 ;; esac ;;
     "time limit"|"check target"|"qa timeout") case "$v" in *[!0-9]*) return 1 ;; esac; [ "$v" -gt 0 ] ;;
-    "reports"|"codex rules"|"parallel"|"serial prs") [ "$v" = "on" ] || [ "$v" = "off" ] ;;
+    "codex rules"|"parallel"|"serial prs") [ "$v" = "on" ] || [ "$v" = "off" ] ;;
     "review env") [ "$v" = "local" ] || [ "$v" = "github-pr" ] ;;
     "check runs") printf '%s;' "$v" | awk 'BEGIN { RS = ";" } { gsub(/^[ \t\n]+|[ \t\n]+$/, "") } $0 == "" { bad = 1 } END { exit bad || NR == 0 }' ;;
     "caps") "$(dirname "$0")/caps.sh" norm "$v" >/dev/null 2>&1 ;;

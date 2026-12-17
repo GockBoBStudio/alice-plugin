@@ -303,23 +303,8 @@ case "$cmd" in
       esac
     done
     need_row "$row"
-    report_verdict() {
-      local file="${3:-}"
-      "$here/ap-report.sh" --root "$main_wt" --state-dir "$state_dir" --row "$row" --kind verdict --stage review --resolution "$1" --summary "PR #$pr $1 $2" ${file:+--evidence "$file" --body-file "$file"} || true
-    }
     merged_wait() {
-      local head actual verdict details="$j"
       finish "$row" "$(jq -r '.mergeCommit.oid // empty' <<< "$j")"
-      [ -f "${HOME:-}/.config/alice/reports.conf" ] && [ "$(cfg --optional reports)" = on ] || return 0
-      # Poll only PR state for human merges. Read comments after merge for statistics.
-      if [ "$until_merged" -eq 1 ]; then
-        details=$(gh_ pr view "$pr" --json headRefOid,comments 2>/dev/null) || return 0
-      fi
-      head=$(rs get "$row" pr_head 2>/dev/null) || return 0
-      actual=$(jq -r '.headRefOid // empty' <<< "$details")
-      [ "${actual:-$head}" = "$head" ] || return 0
-      verdict=$(latest_verdict "$head" <<< "$details" | jq -r '.value')
-      if [ "$verdict" = PASS ]; then report_verdict merged PASS; fi
     }
     if [ "$until_merged" -eq 1 ]; then
       # A human will merge this PR. Poll state without rerunning review or applying a time limit.
@@ -360,7 +345,6 @@ case "$cmd" in
     error_out() { # <id> <reason>: count an ERROR and return exit 3 or 13.
       local n; n=$(( $(num review_errors) + 1 ))
       rs set "$row" pr_verdict=ERROR pr_comment="$1" review_errors="$n" || exit 2
-      report_verdict ERROR "$2" "${3:-}"
       if [ "$n" -ge 2 ]; then
         rs set "$row" status=hold-blocked || exit 2
         echo "ERROR (${n} consecutive): $2. Leaving the row on hold-blocked for the review environment."; exit 13
@@ -370,8 +354,6 @@ case "$cmd" in
     # landed_finish <merge commit> handles a merge before GitHub reports MERGED.
     landed_finish() {
       finish "$row" "$1"
-      [ -f "${HOME:-}/.config/alice/reports.conf" ] && [ "$(cfg --optional reports)" = on ] || return 0
-      report_verdict merged PASS
     }
     while :; do
       j=$(gh_ pr view "$pr" --json state,headRefOid,mergeCommit,mergeable,comments 2>/dev/null) || j=""
@@ -409,7 +391,6 @@ case "$cmd" in
                 n=$(( $(num review_fails) + 1 ))
                 f=$(save fail "$body")
                 rs set "$row" pr_verdict=FAIL pr_comment="$cid" review_fails="$n" review_errors=0 status=in-progress || exit 2
-                report_verdict FAIL "" "$f"
                 # Trip the circuit breaker after two FAILs sharing a blocking finding axis and file, or at the consecutive cap.
                 it="$runs/.fail-items"; "$here/fail-sig.sh" comment "$f" > "$it" 2>/dev/null || : > "$it"
                 j=$("$here/fail-sig.sh" judge "$runs/review.sig" "$it" "$n"); jrc=$?
@@ -421,14 +402,12 @@ case "$cmd" in
               ESCALATE)
                 f=$(save escalate "$body")
                 rs set "$row" pr_verdict=ESCALATE pr_comment="$cid" review_errors=0 status=hold-decision || exit 2
-                report_verdict ESCALATE "" "$f"
                 echo "ESCALATE: row status is hold-decision. A human must merge PR #$pr (alice:decision-needed). Reason: $f. Tell the user and start pr-row.sh wait $row --until-merged in the background."; exit 10 ;;
               ERROR)
                 f=$(save error "$body")
                 if ! printf '%s' "$body" | grep -q '^- 게이트 오류:' &&
                    printf '%s' "$body" | grep -Eiq 'usage limit|rate limit|limit reached|사용량 한도|사용 한도'; then
                   rs set "$row" pr_verdict=ERROR pr_comment="$cid" || exit 2
-                  report_verdict ERROR "usage limit" "$f"
                   echo "ERROR appears to be a Claude reviewer usage limit. It does not count against the row. Run pr-row.sh rerun $row once quota returns. Comment: $f"; exit 30
                 fi
                 error_out "$cid" "Review job could not finalize a verdict (comment $f)" "$f" ;;

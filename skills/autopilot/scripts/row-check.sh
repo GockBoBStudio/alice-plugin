@@ -41,14 +41,7 @@ done
 [ -n "$row" ] || die "Usage: row-check.sh [--root <dir>] [--state-dir <dir>] [--full] [--allow-empty] <row>"
 [ -n "$root" ] || root=.
 rs() { "$here/rowstate.sh" --root "$root" ${state_dir:+--state-dir "$state_dir"} "$@"; }
-stage=check; log=""; reason="Check configuration or execution error"
-report_failure() {
-  local status=$?
-  lock_release
-  [ "$status" -ne 0 ] || return 0
-  "$here/ap-report.sh" --root "${main_wt:-$root}" --state-dir "$state_dir" --kind gate-fail --row "$row" --stage "$stage" --exit "$status" --summary "$reason" ${log:+--evidence "$log" --body-file "$log"} || true
-}
-trap report_failure EXIT
+trap lock_release EXIT
 state_dir=$(rs dir) || exit 2
 rs exists "$row" || die "No state file for row $row ($state_dir). Run dispatch.sh first."
 wt=$(rs get "$row" worktree 2>/dev/null) || die "No recorded worktree for row $row"
@@ -147,8 +140,6 @@ fi
 error=""
 [ "$pick" != check ] || gate_environment "$main_wt" "$wt" "$out" || exit 2
 if [ -n "$error" ]; then
-  reason=${error%%$'\n'*}
-  case "$error" in "ERROR env setup"*) stage=setup; log="$out-prep/output" ;; *) stage=doctor; log="$out-doctor/output" ;; esac
   printf 'row-check: %s\n' "$error" >&2; exit 3
 fi
 # Check needs full before execution when --full was not requested, to select the right verification stamp.
@@ -189,10 +180,8 @@ t0=$(date +%s)
 rc=$?
 took=$(( $(date +%s) - t0 ))
 [ -f "$out/exit" ] || die "Could not launch the check (ap-run exit $rc). Fix the configuration and retry. The failure count is unchanged."
-log="$out/output"
 marker=$(gate_marker "$out/output")
 if [ -n "$marker" ]; then
-  reason="$marker"
   printf 'row-check: ESCALATE\n%s\n' "$marker" >&2
   exit 10
 fi

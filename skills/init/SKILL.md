@@ -35,8 +35,6 @@ Write review reports, PR verdict comments, final reports and questions in the us
 
    Show the actual plugin root and suggested `permissions.allow` and `statusLine` from stderr. Follow [setup](../autopilot/SETUP.md) for settings.
 
-Then ask via `AskUserQuestion` whether to enable report collection (default off). First explain [data scope](../autopilot/SETUP.md#report-collection) and that a private repository will combine events, hostnames and log excerpts across projects. If enabled, add or update ``- `reports`: `on` `` under `## autopilot` and verify with `../autopilot/scripts/ap-config.sh --check`. If `~/.config/alice/reports.conf` is absent, ask which private repository the user created (no default) and run `../autopilot/scripts/ap-report.sh --setup <owner/repo>`. Otherwise identify the repository and verify via `--setup` without arguments. Exclude runners.
-
 5b. For machine model settings, if `../autopilot/scripts/models.sh file` points to `~/.config/alice/models.tsv`, show `models.sh table` and continue. Otherwise run `models.sh detect` and use `AskUserQuestion` to select only detected CLIs. Recommend including claude. Skip priority questions. Fill other tools' `<…>` placeholders with high, mid and advisory candidates from each CLI's model list. Write `~/.config/alice/models.tsv` (tab-separated header `도구 high mid 자문`) and verify via `models.sh check`. Use only user-confirmed model names and `-` for unknowns. Explain that projects on this machine share the table and PR runners have separate settings.
 
 6. Ask one question about [review environments](../review/SKILL.md#environments), 1 local or 2 GitHub PR. Default silently to 1 for non-GitHub remotes or unauthenticated `gh`. For 2 follow these steps.
