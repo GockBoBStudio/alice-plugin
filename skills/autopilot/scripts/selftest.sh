@@ -570,9 +570,17 @@ t_brief() {
   expect "Omit the project section describing full checks" 1 "" grep -qF "Require a check stamp before committing." "$out"
   expect "Omit the full check command" 1 "" grep -qF "make verify" "$out"
   expect "Include executor test commands" 0 "" grep -qF '`go test`, `dart format`' "$out"
-  expect "Preserve instructions to test changed packages and files" 0 "" grep -qF 'Run these only for changed packages or files. Run row acceptance and report results.' "$out"
-  expect "Always include a configured baseline test command" 0 "" grep -qxF -- "- Always run before finishing regardless of changed packages (\`baseline tests\`): \`go test ./x -count=1 -run '^TestR$|^TestS$'\`, \`go -C server test ./y -count=1\`." "$out"
+  expect "Point executor tests only at the diff's paths" 0 "" grep -qF 'Point them only at the diff'"'"'s paths. Run row acceptance and report results.' "$out"
+  expect "Always include a configured baseline test command" 0 "" grep -qxF -- "- Always run before finishing regardless of the diff (\`baseline tests\`): \`go test ./x -count=1 -run '^TestR$|^TestS$'\`, \`go -C server test ./y -count=1\`." "$out"
   expect "Assign the full check to the main agent" 0 "" grep -qF "Do not run full checks" "$out"
+  cp "$sandbox/CLAUDE.md" "$sandbox/CLAUDE.md.local"
+  sed -i.bak '/^- `guardrails`/a\
+- `review env`: `github-pr`
+' "$sandbox/CLAUDE.md" && rm -f "$sandbox/CLAUDE.md.bak"
+  brief R5 > "$out" 2>&1
+  expect "PR mode limits local tests to those exercising the diff" 0 "" grep -qF 'Locally run only the tests that exercise your diff: test files in the diff and tests the test tool selects from the diff'"'"'s paths (`executor tests`: `go test`, `dart format`). Never search for other tests.' "$out"
+  expect "PR mode omits the local-mode test instruction" 1 "" grep -qF 'Point them only at the diff'"'"'s paths. Run row acceptance and report results.' "$out"
+  mv "$sandbox/CLAUDE.md.local" "$sandbox/CLAUDE.md"
   expect "Include working rules" 0 "" grep -qxF "## Working rules" "$out"
   expect "Include instructions for failed intent checks" 0 "" grep -qF "Never change checks or exception markers" "$out"
   expect "Include reporting requirements" 0 "" grep -qF "Report: changed files" "$out"
@@ -3351,6 +3359,10 @@ t_doc-check() {
   expect "Treat globs covering instructions as code" 1 "" lint_row : "*.md"
   expect "Allow true for docs-only acceptance" 0 "" lint_row true "docs/{a,b}.md, x.rst"
   expect "Warn when acceptance duplicates the check command" 0 "Warning" lint_row ./check.sh "src/**"
+  expect "The duplicate-acceptance warning omits the PR note in local mode" 1 "" grep -q "the PR runs it" <(lint_row ./check.sh "src/**" 2>&1)
+  printf -- '- \140review env\140: \140github-pr\140\n' >> "$d/CLAUDE.md"
+  expect "The duplicate-acceptance warning says the PR runs it in PR mode" 0 "duplicates the configured check (the PR runs it)" lint_row ./check.sh "src/**"
+  git -C "$d" checkout -q -- CLAUDE.md
   expect "Lint a valid plan" 0 "Plan files passed: 1" "$pl" --root "$d"
   mkdir -p "$sandbox/dc-bad/docs/plans"
   printf '## Rows\n- [ ] RW1 duplicate — accept: x — depends: none\n- [ ] Z1 missing fields\n- [ ] hold- Z2 x — accept: x — depends: none\n- [ ] Z3 x — accept: x — depends: a b\n\140\140\140\n- [ ] inside-fence\n\140\140\140\n## Other section\n- [ ] outside-section\n' > "$sandbox/dc-bad/docs/plans/plan_bad.md"
@@ -3384,7 +3396,13 @@ t_doc-check() {
   [ "$(runs_of "$runs")" = "$before" ] && echo "ok   The docs path avoids running the code check" || { echo "FAIL The docs path ran the code check"; fails=$((fails+1)); }
   printf -- '- [ ] Q9 malformed row\n' >> "$d-RW2/docs/plans/plan_rv.md"
   expect "Fail a malformed plan row" 1 "check failed" "$rck" --root "$d" --state-dir "$sd" RW2
-  git -C "$d-RW2" checkout -q -- docs/plans/plan_rv.md; "$here/rowstate.sh" --state-dir "$sd" set RW2 check_fails=0
+  "$here/rowstate.sh" --state-dir "$sd" set RW2 check_fails=0
+  printf -- '- \140review env\140: \140github-pr\140\n' >> "$d/CLAUDE.md"
+  expect "PR mode still lints changed plans" 1 "check failed (plan-lint" "$rck" --root "$d" --state-dir "$sd" RW2
+  git -C "$d-RW2" checkout -q -- docs/plans/plan_rv.md; git -C "$d" checkout -q -- CLAUDE.md; "$here/rowstate.sh" --state-dir "$sd" set RW2 check_fails=0
+  printf -- '- \140review env\140: \140github-pr\140\n' >> "$d/CLAUDE.md"
+  expect "PR mode skips the check after a valid plan change" 0 "PR mode: skipped" "$rck" --root "$d" --state-dir "$sd" RW2
+  git -C "$d" checkout -q -- CLAUDE.md
   echo code > "$d-RW1/x.go"
   expect "Run the normal check when code is included" 0 "check passed (./check.sh)" "$rck" --root "$d" --state-dir "$sd" RW1
   rm -f "$d-RW1/x.go"
@@ -3471,6 +3489,12 @@ t_row-check() {
   expect "A successful check exits 0" 0 "check passed (./check.sh)" "$rck" --root "$d" --state-dir "$sd" R1
   expect "A successful check clears the failure count" 0 "0" $rsh get R1 check_fails
   expect "Record the duration of a successful check" 0 "R1" cat "$st/check-times.tsv"
+  printf -- '- \140review env\140: \140github-pr\140\n' >> "$d/CLAUDE.md"
+  before=$(wc -l < "$d/.git/check-runs" | tr -d ' ')
+  expect "PR mode skips the check and says the PR runs it" 0 "PR mode: skipped setup, diagnosis and check for row R1. The PR runs them." "$rck" --root "$d" --state-dir "$sd" R1
+  expect "PR mode starts no check run" 0 "$before" sh -c 'wc -l < "$1/.git/check-runs" | tr -d " "' _ "$d"
+  expect "PR mode skips even a failing check" 0 "PR mode: skipped" sh -c 'echo x > "$1-R1/FAIL"; "$2" --root "$1" --state-dir "$3" R1; rc=$?; rm -f "$1-R1/FAIL"; exit $rc' _ "$d" "$rck" "$sd"
+  git -C "$d" checkout -q -- CLAUDE.md
   printf -- '- \140check target\140: \1401\140\n' >> "$d/CLAUDE.md"
   sed -i.bak 's#`check`: `./check.sh`#`check`: `./check.sh \&\& sleep 2`#' "$d/CLAUDE.md" && rm -f "$d/CLAUDE.md.bak"
   expect "A run exceeding the target passes with a warning" 0 "row-check: Warning: Check exceeded its time target" "$rck" --root "$d" --state-dir "$sd" R1
@@ -3992,8 +4016,8 @@ SH
   expect "Update preserves dependency removals on both branches" 0 "depends: none — area: Q2.txt" cat "$d-P6/docs/plans/plan_q.md"
   expect "Update merges and keeps the previous tip as an ancestor" 0 "" git -C "$d-P6" merge-base --is-ancestor "$tip" HEAD
   expect "Update returns the row to in-progress" 0 "in-progress" $rsh get P6 status
-  expect "Check after update with the new setup and diagnosis" 0 "check passed" "$here/row-check.sh" --root "$d" --state-dir "$sd" P6
-  expect "The row worktree includes the updated dependencies" 0 "" test -f "$d-P6/.gitignored-ready"
+  expect "PR mode confirms the updated row without running checks" 0 "PR mode: skipped" "$here/row-check.sh" --root "$d" --state-dir "$sd" P6
+  expect "PR mode does not run the environment setup" 0 "" test ! -f "$d-P6/.gitignored-ready"
   expect "Resubmission pushes the updated head" 0 "Pushed PR #12 head" "$p" --root "$d" --state-dir "$sd" submit P6 --report "$rep"
   expect "The remote row branch points to the new tip" 0 "$(git -C "$d-P6" rev-parse HEAD)" git -C "$o" rev-parse ap-P6
   expect "Update affects the row branch and preserves the P5 merge on main" 0 "$m" git -C "$o" rev-parse main
@@ -4020,7 +4044,7 @@ SH
   $rsh set P1 status=done >/dev/null
   expect "Update merges the target into the row branch" 0 "Merged origin/main" "$p" --root "$d" --state-dir "$sd" update P7
   expect "Updating a queued row preserves its plan entry" 0 "P7 Seventh" cat "$d-P7/docs/plans/plan_p.md"
-  expect "Check a queued row after update" 0 "check passed" "$here/row-check.sh" --root "$d" --state-dir "$sd" P7
+  expect "Check a queued row after update" 0 "PR mode: skipped" "$here/row-check.sh" --root "$d" --state-dir "$sd" P7
   echo 13 > "$FAKE_GH/next-pr"
   expect "Create the completion record and open the queued row PR" 0 "Opened PR #13" "$p" --root "$d" --state-dir "$sd" submit P7 --report "$rep"
   expect "The queued row gets a completion commit with Row P7" 0 "P7" git -C "$d-P7" log -1 --format='%(trailers:key=Row,valueonly)'
@@ -4067,7 +4091,8 @@ SH
   expect "The integration commit has origin/main as second parent" 0 "$(git -C "$o" rev-parse main)" git -C "$d-P9" rev-parse HEAD^2
   # Evaluate integration paths relative to the integrated target after rework.
   echo more >> "$d-P9/P9.txt"
-  expect "Rework checks ignore integration paths introduced only by the target" 0 "" sh -c 'o=$("$1" --root "$2" --state-dir "$3" P9) || exit 1; ! printf "%s" "$o" | grep -q "needs full"' _ "$here/row-check.sh" "$d" "$sd"
+  expect "Rework after integration skips checks in PR mode" 0 "PR mode: skipped" "$here/row-check.sh" --root "$d" --state-dir "$sd" P9
+  rm -f "$d/.git/hooks/pre-commit"
   expect "Commit the rework after integration" 0 "" "$here/row-commit.sh" --root "$d" --state-dir "$sd" P9
   echo 15 > "$FAKE_GH/next-pr"
   expect "Submit P9 after committing the checked rework" 0 "Opened PR #15" "$p" --root "$d" --state-dir "$sd" submit P9 --report "$rep"

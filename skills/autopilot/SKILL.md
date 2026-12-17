@@ -51,7 +51,7 @@ Classify each executor proposal, review finding and main agent choice. Raise unc
 - Never run autopilot in `claude -p` because completion notifications are unavailable.
 
 1. Pick a row from `ap-status.sh --next` and delegate via `dispatch.sh --start <worktree-directory> <row>` (§5).
-2. On completion run `row-check.sh <row>` (add `--full` for integration tests). Use target configuration in the row worktree for `env setup` → `env doctor` → check, or `docs check` for docs only.
+2. On completion run `row-check.sh <row>` (add `--full` for integration tests). Use target configuration in the row worktree for `env setup` → `env doctor` → check, or `docs check` for docs only. In PR mode it only confirms changes (and lints changed plans); the PR runs the checks.
    - On 1 request fixes and retry. On 12 use §4's circuit breaker. On 3 (environment ERROR) or 10 (missing prerequisite ESCALATE) skip committing and follow §4. On 2 inspect configuration and state first. For `--full` add a missing `full check` required by `needs full`.
    - An empty branch also returns 1. Inspect dispatch output and delegate again (use `--skip` for permission denial). Use `--allow-empty` only for intentionally empty changes such as work outside the repository.
    - Copy check duration warnings on success into the submission report. Request reductions if the row added slow tests.
@@ -76,7 +76,7 @@ Never implement directly or review rows in batches. `brief.sh` includes the [wor
 
 ## 3b. PR mode (`review env` set to `github-pr`)
 
-Keep §3 steps 1–2 (delegate, check, commit). The [PR review job](../review/github/README.md) handles review and merging in place of steps 3–5. Skip duplicate local review.
+Keep §3 steps 1–2 (delegate, confirm changes, commit). Run no `check` or `full check` locally. Executors run only the tests that exercise their diff. The [PR review job](../review/github/README.md) handles review and merging in place of steps 3–5. Skip duplicate local review.
 
 1. Save the submission report (changes, acceptance results, remaining work and T2 decision lines) in a fresh `mktemp -d` directory. Run `pr-row.sh submit <row> --report <file>`. On 31 (`serial prs`, another row pr-pending) leave this row committed. Submit one at a time after the earlier wait finishes. If it merged, run `pr-row.sh update <row>`, then `row-check.sh <row>` before submit. Serialize submission only. Implementation and checks remain parallel. Resubmit to the same PR after rework.
 2. Immediately after submit in the same turn, launch `pr-row.sh wait <row>` in the background and end the turn. This is mandatory. Follow the exit code.
@@ -111,6 +111,6 @@ Keep §3 steps 1–2 (delegate, check, commit). The [PR review job](../review/gi
 ## 6. Completion and reporting
 
 - Report one line per row with merge hash (also PR number in PR mode), verdict, rework count, fixes from review, checks and next row.
-- When all rows finish or none can run, background `env setup` → `env doctor` → `full check` on target. Handle environment issues per §4. Allow up to two repairs for code failures. If still failing, lead with the failure and withhold completion.
+- When all rows finish or none can run, background `env setup` → `env doctor` → `full check` on target (skip in PR mode). Handle environment issues per §4. Allow up to two repairs for code failures. If still failing, lead with the failure and withhold completion.
 - Order the final report by (1) hold-decision questions, options, recommendations and affected rows, (2) blocked rows including dependencies, causes and branches, (3) consult decisions with choice, rationale and reversal, (4) completed rows and merge hashes, (5) unconventional T3 choices and (6) check duration warnings. If over `check target`, propose a row to shorten checks for user decision. The main agent must not add it directly to the plan.
 - For every task reproduce executor and model exactly from the model table and explain any switches.

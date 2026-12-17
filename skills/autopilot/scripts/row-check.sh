@@ -14,6 +14,8 @@
 # Once changes are confirmed, run setup, diagnosis and checks under the lock.
 # For eligible docs-only rows, use docs check instead of setup, diagnosis and needs full. Conditions include no --full and no stamp check.
 # Run plan-lint.sh first if plans changed; skip the check entirely if no docs command remains.
+# In PR mode ("review env" github-pr), skip setup, diagnosis and checks and say the PR runs them. Run plan-lint.sh when plans changed.
+# Keep the checks while a target merge is staged, since commit hooks need the checked tree.
 # Exit 0 on success.
 #      1 on check failure that can be retried after rework.
 #      3 for environment setup or diagnosis errors. Do not increment check_fails.
@@ -129,6 +131,18 @@ if [ "$full" -eq 0 ]; then
   fi
 fi
 
+if [ "$("$here/ap-config.sh" --root "$main_wt" --optional "review env")" = github-pr ] && ! git -C "$wt" rev-parse -q --verify MERGE_HEAD >/dev/null; then
+  lbase=$(diff_base || true)
+  if [ -n "$lbase" ] && { git -C "$wt" -c core.quotepath=off diff --no-renames --name-only "$lbase"; git -C "$wt" -c core.quotepath=off ls-files --others --exclude-standard; } |
+     "$here/change-kind.sh" --root "$main_wt" | cut -f1 | grep -qx plan; then
+    lint=$(mktemp "${TMPDIR:-/tmp}/row-check-lint.XXXXXX") || exit 2
+    "$here/plan-lint.sh" --root "$main_wt" --dir "$wt" > "$lint" 2>&1 || { cat "$lint" >&2; fail_count "plan-lint" "$lint"; }
+    rm -f "$lint"
+  fi
+  rs set "$row" check_fails=0 || exit 2
+  echo "row-check: PR mode: skipped setup, diagnosis and check for row $row. The PR runs them."
+  exit 0
+fi
 lock_take "$(dirname "$state_dir")/check.lock" 0 "row-check.sh (row $row)" || die "Could not acquire the check and merge lock"
 out="$(dirname "$state_dir")/runs/$row/$(date -u +%Y%m%dT%H%M%SZ)-check-$$"
 if [ "$pick" = skip ]; then
