@@ -14,7 +14,15 @@ git clone https://github.com/GockBoBStudio/alice-plugin.git "$HOME/alice-plugin"
 claude --plugin-dir "$HOME/alice-plugin"
 ```
 
-설치 뒤 프로젝트에서 새 Claude Code 세션을 연다. `/alice:init`으로 설계 의도·검사·계획 행을 설정하고, `/alice:autopilot`으로 남은 행을 진행한다. autopilot은 행마다 [작업 스킬](skills/work/SKILL.md)(실행자가 구현·제출 보고)과 [검수 스킬](skills/review/SKILL.md)(문맥을 나눈 판정, 형식은 [verdict.md](skills/review/verdict.md))을 차례로 돌린다. PR 검수 job도 같은 검수 스킬을 쓴다.
+설치 뒤 프로젝트에서 새 Claude Code 세션을 연다. 현재 브랜치의 커밋을 검수하려면 다음 한 줄만 입력한다.
+
+```text
+/alice:review
+```
+
+대상(origin/HEAD → main → master)과의 공통 조상부터 새 문맥에서 검수한다. 초기 설정이나 계획 행 없이도 쓸 수 있다. 대상의 `검사`가 있으면 실행하고 없으면 생략했다고 보고한다. 판정만 알려주며 병합하지 않는다. [브랜치·커밋 범위·PR 번호 지정](skills/review/SKILL.md#가벼운-검수)도 가능하다.
+
+계획 행을 진행하려면 `/alice:init`으로 설계 의도·검사·계획 행을 설정하고, `/alice:autopilot`으로 남은 행을 진행한다. autopilot은 행마다 [작업 스킬](skills/work/SKILL.md)(실행자가 구현·제출 보고)과 [검수 스킬](skills/review/SKILL.md)(문맥을 나눈 판정, 형식은 [verdict.md](skills/review/verdict.md))을 차례로 돌린다. PR 검수 job도 같은 검수 스킬을 쓴다.
 
 | 검수 환경 | 누가 쓰나 | 검수를 시작시키는 것 | 판정 기록 | 병합 |
 |---|---|---|---|---|
