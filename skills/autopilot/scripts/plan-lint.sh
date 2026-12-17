@@ -32,7 +32,8 @@ for f in $glob; do [ -f "$f" ] && local_files+=("$f"); done
 shopt -u nullglob
 [ "${#local_files[@]}" -gt 0 ] || { echo "plan-lint: No plan files match $glob in $dir. Nothing to check." >&2; exit 0; }
 check=$("$here/ap-config.sh" --root "$root" --optional check) || exit 2
-suspects=$(CHECK="$check" awk -v vocab="$("$here/caps.sh" vocab)" '
+prmode=$("$here/ap-config.sh" --root "$root" --optional "review env") || exit 2
+suspects=$(CHECK="$check" PRMODE="$prmode" awk -v vocab="$("$here/caps.sh" vocab)" '
   function bad(msg) { printf "%s:%d: %s\n", FILENAME, FNR, msg > "/dev/stderr"; errs++ }
   function noop(cmd,   count, commands, j, part) {
     sub(/[[:space:]]+#.*/, "", cmd)
@@ -90,7 +91,7 @@ suspects=$(CHECK="$check" awk -v vocab="$("$here/caps.sh" vocab)" '
       else if (sub(/^grade: */, "", p)) { gsub(/ +$/, "", p); if (p != "high" && p != "mid" && p != "low") bad("Grade must be high, mid or low: \"" p "\" (required by dispatch.sh)") }
     }
     if (area !~ /[^,[:space:]]/) bad("Row " raw " has no area paths")
-    if (acc != "" && acc == ENVIRON["CHECK"]) printf "%s:%d: Warning: acceptance for row %s duplicates the configured check\n", FILENAME, FNR, raw > "/dev/stderr"
+    if (acc != "" && acc == ENVIRON["CHECK"]) printf "%s:%d: Warning: acceptance for row %s duplicates the configured check%s\n", FILENAME, FNR, raw, (ENVIRON["PRMODE"] == "github-pr" ? " (the PR runs it)" : "") > "/dev/stderr"
     if (acc != "" && noop(acc)) {
       # Commas inside braces are part of the path glob.
       depth = 0; path = ""
