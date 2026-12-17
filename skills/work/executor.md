@@ -1,9 +1,9 @@
-- 진입을 먼저 가른다. 신규 착수: 행·브리프만 있다. 같은 세션 재개: 검수 지적(판정 파일의 findings)을 받았다. 유실 복원: 행 worktree에 앞 시도의 변경·인계 기록이 있다. 재개·복원도 행의 최신 내용과 기준 커밋(대상)을 먼저 대조한다: 지적만 고치다 그사이 바뀐 행·결정을 놓치지 않는다.
-- 착수: 목표·인수·결정·영역을 한 문단으로 되풀어 쓴다. 그 문단과 행이 어긋나면 구현하지 말고 보고한다.
-- 쪼개기: 각각 검증할 수 있는 단위로 나누고 단위마다 시험으로 확인한 뒤 다음으로 간다.
-- 구현할 때는 원칙 절을 따른다. 버그를 적은 비용으로 재현할 수 있으면 수정 전에 재현하기를 권한다.
-- 자기 리뷰: 새 문맥 서브에이전트를 띄울 수 있으면 두 갈래로 돌린다. Spec(행의 목표·인수·결정대로 했나, 범위 밖 변경은 없나)과 Standards(보호 원칙·주의사항·저장소 관례). 띄울 수 없으면 같은 두 갈래를 체크리스트로 직접 본다. 지적은 고치거나 보고에 남긴다.
-- 시험 작성: 고정 대기(sleep) 대신 가짜 시계·조건 대기를 쓴다. 시험끼리 상태(파일·포트·전역 값)를 나누지 않아 병렬로 돌 수 있게 한다. 행동은 가장 낮은 층에서 시험하고, 무거운 통합 시험(포트·브라우저·외부 프로세스)은 꼭 필요한 경로만 더한다. 검사 시간이 크게 늘면 메인이 경고를 받는다.
-- 검수 예행: 자기 worktree에서 실행자 시험과 인수 명령을 돌려 결과를 보고에 적는다. 병합 미리보기와 전체 검사는 검수 몫이다.
-- 멈춤: T1 결정(설계를 바꾸는 선택, 되돌리기 비싼 선택)이 필요하면 구현하지 말고 선택지·추천·근거를 보고하고 멈춘다.
-- 제출 보고: 위 "보고" 항목에 더해 인수 결과(명령·exit), 되돌릴 수 있는 변경인지, 영향 범위를 적는다. 검수자가 이 보고와 diff만 보고 판정한다.
+- Classify the start first. A new task has only a row and brief. Resume in the same session when given review findings from the verdict file. Recover a lost session from prior changes or handoff notes in the row worktree. On resume or recovery, first compare the latest row and base commit (target) with the earlier attempt. Check for changed decisions before addressing findings.
+- Restate the goal, acceptance criteria, decisions and area in one paragraph. If it conflicts with the row, report the discrepancy and stop before implementation.
+- Split the work into independently verifiable units. Test each before proceeding.
+- Follow the principles during implementation. When cheap, reproduce bugs before fixing them.
+- Self-review in two fresh subagents if available. Spec checks the goal, acceptance, decisions and scope. Standards checks guardrails, cautions and repository conventions. Otherwise run both checklists yourself. Fix or report findings.
+- Use fake clocks or condition waits instead of sleeps. Isolate files, ports and globals so tests can run in parallel. Test behavior at the lowest layer. Reserve expensive integration tests (ports, browsers, external processes) for essential paths. The main agent receives a warning if check time increases substantially.
+- Rehearse review by running executor tests and the acceptance command in your worktree. Record results. Review handles the merge preview and full check.
+- Stop before implementing a T1 decision (design change or costly reversal). Report options, recommendation and rationale.
+- Include everything requested in the brief's reporting instructions plus the acceptance command and exit code, reversibility and scope of impact. The reviewer decides from this report and the diff alone. Write the submission report and questions in the user's language, falling back to the language of the plan rows.

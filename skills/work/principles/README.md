@@ -1,26 +1,26 @@
-# 원칙
+# Principles
 
-alice 작업 스킬의 원칙 문서다. autopilot이 실행자에게 보내는 작업 브리프의 "## 원칙" 절에 실린다.
+Autopilot includes these work skill instructions in the principles section of each executor brief.
 
-## 출처
+## Attribution
 
-초기 원칙 13개는 [cursor/plugins의 pstack](https://github.com/cursor/plugins/tree/c6a1d76/pstack)에서 가져왔다. 원본은 `skills/principle-*/SKILL.md`이며, 현재 문서는 alice의 작업 절차에 맞춰 한국어로 다시 썼다. 원본의 Lauren Tan 저작권과 MIT 라이선스는 [LICENSE-pstack](LICENSE-pstack)에 있다.
+The original 13 principles come from [pstack in cursor/plugins](https://github.com/cursor/plugins/tree/c6a1d76/pstack), under `skills/principle-*/SKILL.md`. They were adapted in Korean for the alice workflow and translated into English. See [LICENSE-pstack](LICENSE-pstack) for Lauren Tan's copyright and the MIT license.
 
-## 브리프에 실리는 방식
+## How briefs include principles
 
-- `../principles.tsv`가 행의 `종류:`(기능·버그·리팩터·운영, 없으면 기본)마다 실을 원칙 묶음을 정한다. "공통" 묶음은 늘 먼저 싣고, 같은 원칙은 한 번만 싣는다.
-- `brief.sh`는 파일 머리(frontmatter)를 빼고 본문만 싣는다. 본문의 `# 제목`은 `### 제목`으로 바뀐다.
-- 브리프에는 실은 파일마다 출처 해시가 적힌다. 파일을 바꾸면 해시가 달라져 dispatch가 그 원칙을 실은 브리프를 다시 만든다.
+- [principles.tsv](../principles.tsv) selects a bundle by row `kind:` (feature `기능`, bug `버그`, refactor `리팩터`, operations `운영`, default `기본`). The common bundle (`공통`) comes first. Each principle appears once.
+- `brief.sh` strips frontmatter and converts each `# Title` to `### Title`.
+- Briefs record source hashes. Editing a file changes its hash so dispatch rebuilds briefs that include it.
 
-## 파일 형식
+## Format
 
-- 머리: `name`(파일명에서 `.md`를 뺀 것), `description`(언제 적용하는지 한 줄).
-- 본문: `# 제목` 하나와 글머리 목록. 읽는 사람은 행 하나를 맡아 worktree에서 구현하고 제출 보고를 내는 실행자다.
+- Frontmatter contains `name` (filename without `.md`) and `description` (one line on when to apply it).
+- Use one `# Title` and bullets. Address an executor implementing one row in a worktree and submitting a report.
 
-## 고칠 때의 규칙
+## Editing
 
-- 실행자의 행동을 바꾸는 지시만 쓴다. 배경 설명과 다짐은 넣지 않는다.
-- 짧게 쓴다. 브리프마다 실리므로 한 줄이 늘면 모든 위임이 그만큼 길어진다.
-- 다른 원칙, 작업 절차(`../executor.md`), 보호 원칙과 겹치지 않게 한다. 겹치면 한 곳에만 둔다.
-- 실행자가 할 수 없는 일(커밋·푸시·병합·전체 검사)을 시키지 않는다.
-- 제목을 바꾸면 그 제목을 단언하는 selftest도 함께 고친다. 새 원칙은 `../principles.tsv`에 넣어야 실린다.
+- Give actionable instructions only. Omit background and pledges.
+- Keep it short. Every extra line adds to each affected delegation.
+- Avoid overlap with other principles, [the procedure](../executor.md) and guardrails. Keep each instruction in one place.
+- Never assign commits, pushes, merges or full checks to executors.
+- When renaming a heading, update selftest assertions. Register new principles in `../principles.tsv` to include them.

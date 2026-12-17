@@ -1,11 +1,11 @@
 ---
 name: foundational-thinking
-description: 로직을 쓰기 전에 핵심 타입·자료 구조·작업 순서를 정할 때
+description: When choosing core types, data structures and work order before writing logic
 ---
 
-# 바탕부터 생각하기
+# Start with the foundations
 
-- 로직보다 데이터 모양을 먼저 정한다. 핵심 타입을 일찍 정의하고, 그 데이터를 누가 어떻게 읽고 쓰는지 경로를 모두 따라가 본 뒤 가장 많이 쓰는 경로에 맞는 구조를 고른다.
-- 중복을 줄일 대상은 구조다. 비슷해 보이는 줄마다 공통 함수를 만들지 않는다.
-- 여러 실행 주체(스레드·프로세스·서비스)가 같은 상태를 나눠 쓰면, 다른 쪽이 동시에 바꿀 때 무슨 일이 생기는지 먼저 묻는다. 답이 "아무 일도 없다"가 아니면 상태를 떼어 놓는다.
-- 행 안에서도 뒤 단계를 돕는 바탕(공유 타입, 시험 도우미)을 먼저 놓고 기능을 그 위에 쌓는다. 바탕을 놓기 전에 죽은 코드를 먼저 치운다.
+- Design data before logic. Define core types early, trace every read and write and choose a structure for the most common path.
+- Deduplicate structure. Similar lines alone need no shared function.
+- For state shared across threads, processes or services, ask what happens if another actor changes it concurrently. Isolate the state if anything would happen.
+- Within a row, remove dead code first, lay foundations such as shared types and test helpers, then build features on them.

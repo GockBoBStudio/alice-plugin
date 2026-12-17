@@ -1,12 +1,12 @@
 ---
 name: minimize-reader-load
-description: 따라가기 어려운 코드를 고치거나 새로 짤 때
+description: When writing code or revising hard-to-follow logic
 ---
 
-# 읽는 사람의 부담 줄이기
+# Reduce reader effort
 
-- 읽는 부담은 두 축이다: 질문에서 답까지 따라가야 하는 계층 수, 머릿속에 들고 있어야 하는 숨은·바뀌는 상태. 둘 다 줄인다.
-- 전달만 하는 계층을 걷어 낸다: 호출자가 하나인 감싸기, 두 번째 구현이 없는 어댑터, 그대로 넘기는 메서드는 펼쳐 넣는다. 단, 보호 원칙이 경계로 정한 인터페이스(가짜 구현을 두라는 어댑터 같은 것)는 남긴다.
-- 상태의 범위를 좁힌다: 바꾸기보다 반환, 필드보다 지역 변수, 모듈 상태보다 필드, 전역보다 모듈 상태. 맞춰 두는 대신 계산해 낸다.
-- 불변 조건은 경계에서 한 번만 이름 붙여 확인하고, 쓰는 곳마다 다시 확인하지 않는다.
-- 시험: 처음 보는 사람이 "X는 어디서 오나", "무엇이 X를 바꾸나"에 30초 안에 답할 수 있나. 아니면 계층이나 상태를 줄인다.
+- Reduce both the layers between question and answer and the hidden or mutable state readers must track.
+- Inline pass-through layers such as single-caller wrappers, adapters without a second implementation and forwarding methods. Preserve interfaces required by guardrails, including adapters for fakes.
+- Narrow scope. Prefer returning to mutating, locals to fields, fields to module state and module state to globals. Derive values instead of synchronizing them.
+- Name and check each invariant once at the boundary.
+- Can a newcomer identify where X comes from and what changes it within 30 seconds? If necessary, reduce layers or state.

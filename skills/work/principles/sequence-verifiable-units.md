@@ -1,12 +1,12 @@
 ---
 name: sequence-verifiable-units
-description: 여러 단계로 나뉘는 행(비슷한 수정의 반복, 옮기기, 여러 파일에 걸친 변경)을 진행할 때
+description: When a row involves repeated edits, migration or changes across files
 ---
 
-# 검증 가능한 단위로 나누기
+# Sequence verifiable units
 
-- 일을 작은 단위로 자르고, 단위마다 끝 상태를 확인할 수 있게 한다. 확인이 통과하기 전에는 다음 단위로 가지 않는다.
-- 단위 하나의 모양: 통과하는 상태에서 시작 → 변경 하나 → 관련 시험 실행 → 통과하면 다음. 도구로 일괄 수정했어도 단위마다 시험을 돌린다.
-- 지울 것을 먼저 지우고, 그다음 모양을 바꾼다.
-- 중간에 시험이 깨지면 다음 단위로 넘어가지 말고 그 단위 안에서 해결하거나 되돌린다.
-- 제출 보고에 단위별로 무엇을 확인했는지(명령과 결과)를 적어 검수자가 순서를 따라 읽을 수 있게 한다.
+- Split work into small units with verifiable end states. Proceed only once each passes.
+- Start green, make one change, run relevant tests and continue on success. Test each unit even after bulk edits.
+- Delete first, then reshape.
+- Resolve or revert failures within the current unit before moving on.
+- Report commands and results by unit so reviewers can follow the sequence.

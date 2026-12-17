@@ -132,13 +132,13 @@ EOF
 # work_rules: 모든 브리프에 싣는 고정 절 "일하는 법"의 줄(--check가 줄마다 본다)
 work_rules() {
   cat <<'EOF'
-- 설계 순서: 행의 목표와 인수(완료 기준)를 먼저 본다. 같은 일을 하는 장치(스키마 언어·렌더러·검사기·실행 경로)가 코드베이스 어디에 이미 있는지 둘러보고, 그것들을 하나로 아우르는 가장 깔끔한 최종 구조를 설계한 뒤 구현한다.
-- 의도 검사: 인터페이스는 의도 검사가 통과하는 한 바꿔도 된다. 의도 검사가 실패하면 코드를 고쳐 통과시키고 검사·예외 표시는 고치지 않는다. 검사가 옳은 변경을 막는다고 보면 그 부분은 구현하지 말고 멈춰, 검사 diff 초안·바뀐 의도 문장·근거·추천을 보고한다.
-- 경계: 이 행이 아닌 것은 구현하지 말고 보고에 넘길 것으로 적는다. 애매한 선택은 기본값으로 진행하고 보고에 표시한다.
-- 영역: 행의 "area:" 밖은 고치지 않는다. 꼭 필요하면 고치지 말고 보고한다.
-- 커밋·푸시·병합을 하지 않는다. 변경은 작업 트리에 남긴다.
-- 한계·후속은 주석이 아니라 보고에 적는다.
-- 보고: 바꾼 파일 / 결정한 것(건마다 제안 등급 T1·T2·T3) / 남긴 것과 이유 / 돌린 시험과 결과 / 결정 후보와 선택지.
+- Design: Start with the row goal and acceptance criteria. Find equivalent mechanisms (schema languages, renderers, checkers and execution paths) across the codebase. Design the simplest unified end state before implementing.
+- Intent checks: Interfaces may change while intent checks pass. On failure fix the code. Never change checks or exception markers. If a check blocks a correct change, stop before implementing that part. Report a proposed check diff, revised intent statement, rationale and recommendation.
+- Scope: Report out-of-row work for handoff. For ambiguous choices proceed with the default and flag it in the report.
+- Area: Never edit outside the row "area:". Report any necessary exceptions without making them.
+- Never commit, push or merge. Leave changes in the working tree.
+- Keep limitations and follow-ups in the report and out of comments.
+- Report: changed files, decisions with proposed tiers (T1, T2 or T3 each), remaining work and reasons, tests and results, pending decisions and options.
 EOF
 }
 
@@ -179,9 +179,9 @@ EOF
   done <<EOF
 $(work_rules)
 EOF
-  grep -qxF "## 작업 절차" "$arg" || miss="${miss}작업 절차 절
+  grep -qxF "## Work procedure" "$arg" || miss="${miss}작업 절차 절
 "
-  grep -qE "^## 원칙" "$arg" || miss="${miss}원칙 절
+  grep -qE "^## Principles" "$arg" || miss="${miss}원칙 절
 "
   [ -z "$miss" ] && exit 0
   echo "브리프 $arg 에 빠진 것:" >&2
@@ -298,28 +298,28 @@ while IFS= read -r f; do
 done <<EOF
 $principle_files
 EOF
-printf '# 작업 브리프: %s\n\n' "$row"
-printf '목표: `%s`의 행 %s. 커밋·푸시·병합 금지. 끝나면 보고한다.\n\n' "$plan_file" "$row"
+printf '# Work brief for %s\n\n' "$row"
+printf 'Complete the task in `%s`, row %s. Never commit, push or merge. Report when finished.\n\n' "$plan_file" "$row"
 printf '## Rows (%s:%s)\n%s\n' "$plan_file" "$row_line" "$row_text"
 [ -z "$detail" ] || printf '\n%s\n' "$detail"
-printf '\n## 먼저 읽을 문서\n'
-if [ -n "$docs" ]; then printf '%s\n' "$docs" | sed 's/^/- /'; else echo "(없음)"; fi
-printf '\n## 보호 원칙 (CLAUDE.md `## %s`)\n%s\n' "$guard_title" "$guard"
-printf '\n## 시험\n'
+printf '\n## Read first\n'
+if [ -n "$docs" ]; then printf '%s\n' "$docs" | sed 's/^/- /'; else echo "(none)"; fi
+printf '\n## Guardrails (CLAUDE.md `## %s`)\n%s\n' "$guard_title" "$guard"
+printf '\n## Tests\n'
 if [ -n "$exec_tests" ]; then
-  printf -- '- 돌려도 되는 시험 명령(설정 `executor tests`): %s. 바꾼 패키지·파일에만 돌리고, 행의 인수 명령을 돌려 결과를 보고한다.\n' "$(cmd_list "$exec_tests")"
+  printf -- '- Allowed test commands (`executor tests`): %s. Run these only for changed packages or files. Run row acceptance and report results.\n' "$(cmd_list "$exec_tests")"
 else
-  printf -- '- 바꾼 패키지·파일의 시험과 행의 인수 명령만 돌린다.\n'
+  printf -- '- Run only tests for changed packages or files and the row acceptance command.\n'
 fi
-[ -z "$base_tests" ] || printf -- '- 끝내기 전에 늘 돌린다(바꾼 패키지와 무관, 설정 `baseline tests`): %s.\n' "$(cmd_list "$base_tests")"
-[ -z "$exec_tests$base_tests" ] || printf -- '- 위 시험 명령은 적힌 모양 그대로(앞에 `cd`·`&&`, 뒤에 파이프·리다이렉트를 붙이지 않고) 돌린다: 실행자 권한은 그 모양만 허용하고, 샌드박스가 있는 실행자에서는 그 명령만 샌드박스 밖에서 돌아 포트·브라우저가 필요한 시험도 된다.\n'
-printf -- '- 전체 검사는 돌리지 않는다: 메인이 한 번에 하나씩 돌린다.\n'
-printf '\n## 일하는 법\n'
+[ -z "$base_tests" ] || printf -- '- Always run before finishing regardless of changed packages (`baseline tests`): %s.\n' "$(cmd_list "$base_tests")"
+[ -z "$exec_tests$base_tests" ] || printf -- '- Run the listed tests exactly as written, without leading `cd` or `&&`, pipes or redirections. Executor permissions allow only these forms. Sandboxed executors can run only these commands outside the sandbox for port and browser tests.\n'
+printf -- '- Do not run full checks. The main agent runs them one at a time.\n'
+printf '\n## Working rules\n'
 work_rules
-printf '\n## 작업 절차\n'
+printf '\n## Work procedure\n'
 cat "$executor_md"
-printf '\n## 원칙 (종류: %s)\n' "$kind"
-printf '위 절과 어긋나면 위 절이 앞선다.\n'
+printf '\n## Principles (kind: %s)\n' "$kind"
+printf 'Earlier sections take precedence in case of conflict.\n'
 while IFS= read -r f; do
   [ -n "$f" ] || continue
   printf '\n'
@@ -328,7 +328,7 @@ done <<EOF
 $principle_files
 EOF
 if [ -n "$cautions_file" ]; then
-  printf '\n## 주의사항 (%s, 표지 유효만)\n' "$(rel "$cautions_file")"
+  printf '\n## Cautions (%s, active entries only)\n' "$(rel "$cautions_file")"
   printf '%s' "$cautions_ok" | awk -F '\t' '$2 != last { printf "\n### %s\n", $2; last = $2 } { print "- " substr($0, length($1) + length($2) + 3) }'
 fi
 }

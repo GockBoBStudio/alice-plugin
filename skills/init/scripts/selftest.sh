@@ -50,7 +50,7 @@ fixture() {
   "$ap/brief.sh" INIT-1 > "$scratch/brief"
   "$ap/brief.sh" --check "$scratch/brief"
   grep -Fq -- "$rule" "$scratch/brief"
-  grep -Fq '왜: 어댑터' "$scratch/brief"
+  grep -Fq '  why: 어댑터' "$scratch/brief"
   git add .
   "$here/init.sh" --apply "${opts[@]}" > "$scratch/repeat"
   test ! -s "$scratch/repeat"
@@ -67,6 +67,18 @@ fixture node package.json '{"packageManager":"pnpm@9","scripts":{"lint":"eslint 
 fixture python pyproject.toml '[tool.ruff]' Python 'ruff format --check .'
 fixture requirements requirements.txt 'pytest==8' Python 'python -m pytest'
 fixture rust Cargo.toml '[package]' Rust 'cargo test'
+
+(
+  cd "$scratch/rust"
+  grep -Fxq '## Rules for every subagent brief' CLAUDE.md
+  grep -Fxq '| Rule and intent | Enforcing check |' CLAUDE.md
+  grep -Fq 'Executors run tests for the changed scope' docs/plans/cautions.md
+  sed -i.bak 's/^  why: /  왜: /' docs/plans/plan_setup.md
+  sed -i.bak 's/Rule and intent | Enforcing check/규칙과 의도 | 지키는 검사/' CLAUDE.md
+  "$here/init.sh" "${opts[@]}" --rule '| Another rule | TestBoundary |' > "$scratch/legacy"
+  grep -Fxq '+| Another rule | TestBoundary |' "$scratch/legacy"
+  if grep -Eq '^\+(\| Rule and intent|  why: )' "$scratch/legacy"; then exit 1; fi
+)
 
 # 검수 환경 2(GitHub PR): --review-env가 설정 줄을 더한다(없으면 줄이 없고 로컬)
 ! grep -q 'review env' "$scratch/go/CLAUDE.md"

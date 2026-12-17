@@ -1,12 +1,12 @@
 ---
 name: attack-the-premise
-description: 같은 가정을 깐 고침이 두 번 이상 같은 시험이나 인수에서 실패했을 때
+description: When fixes based on the same assumption fail the same test or acceptance command at least twice
 ---
 
-# 전제를 의심하기
+# Challenge the premise
 
-- 같은 가정 위에 선 고침이 두 번 이상 같은 관문(같은 시험, 같은 인수 명령)에서 실패하면, 고침이 아니라 그 가정을 의심한다.
-- 가정을 한 문장으로 적는다: 실패한 고침들이 모두 믿고 있던 것.
-- 다음 고침보다 먼저 그 가정을 직접 시험한다. 가정이 틀렸다면 다르게 나왔을 관찰을 찾아 실제로 해 본다. 실패의 크기만이 아니라 어떤 경우에 몰려 실패하는지 분포를 본다.
-- 증거가 가정과 어긋나면, 실패들이 공통으로 가진 것 중 가정이 예측하지 못한 것을 찾는다. 늘 같은 쪽이 지는 구조라면 뒷수습 장치를 더하지 말고 그쪽에 놓이게 만드는 원인을 바꾼다.
-- 가정을 적고 시험하기 전에는 다음 고침을 시작하지 않는다. 시험 결과가 행의 목표나 결정과 부딪히면 구현을 멈추고 제출 보고에 적는다.
+- After two such failures, question the shared assumption.
+- State what all failed fixes assumed in one sentence.
+- Test it directly before another fix. Make an observation that would differ if the assumption were false. Examine where failures cluster as well as their magnitude.
+- If evidence contradicts the assumption, find what the failures share that it failed to predict. If one side always loses, change what puts it in that position instead of adding cleanup.
+- Do not try another fix until you state and test the assumption. If results conflict with the goal or decisions, stop and report them.

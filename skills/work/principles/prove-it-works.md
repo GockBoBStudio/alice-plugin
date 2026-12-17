@@ -1,12 +1,12 @@
 ---
 name: prove-it-works
-description: 끝났다고 보고하기 전, 결과를 확인할 때
+description: When verifying results before reporting completion
 ---
 
-# 동작을 증명하기
+# Prove it works
 
-- "끝났다"는 실제 결과를 직접 보고 나서만 말한다. 인수 명령을 돌려 exit와 출력을 보고, 바뀐 값을 읽고, diff를 연다.
-- 대신하는 신호는 증거가 아니다: "컴파일된다", 파일 수정 시각, 캐시된 출력, 앞서 본 기억, 서브에이전트의 자기 보고.
-- 확인이 실패하면 시스템보다 먼저 확인 방법을 의심한다(다른 디렉터리, 옛 빌드, 잘못된 명령).
-- 한 번 눈으로 보는 것보다 다시 돌릴 수 있는 확인이 낫다. 확인을 시험이나 명령으로 남길 수 있으면 남긴다.
-- 제출 보고에는 돌린 명령과 exit를 그대로 적는다. 돌리지 못한 확인은 돌리지 못했다고 적는다.
+- Claim completion only after observing the result directly. Run acceptance, inspect exit and output, read changed values and open the diff.
+- Compilation, timestamps, cached output, memory and subagent reports alone prove too little.
+- When verification fails, check the directory, build freshness and command before blaming the system.
+- Prefer repeatable evidence. Capture checks as tests or commands when possible.
+- Report exact commands and exit codes. Identify any checks you could not run.

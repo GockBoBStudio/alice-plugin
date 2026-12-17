@@ -28,7 +28,7 @@ parser.add_argument("--executor-tests")
 parser.add_argument("--branch", default="ap-{row}")
 parser.add_argument("--merge", default="--no-ff")
 parser.add_argument("--timeout", default="7200")
-parser.add_argument("--guard-title", default="서브에이전트 브리프에 항상 넣을 규칙")
+parser.add_argument("--guard-title", default="Rules for every subagent brief")
 parser.add_argument("--cautions", default="docs/plans/cautions.md")
 parser.add_argument("--review-env", choices=["local", "github-pr"])
 parser.add_argument("--rule", action="append", default=[], metavar="'| 규칙과 의도 | 검사 |'")
@@ -107,7 +107,7 @@ def setting(key):
     return subprocess.check_output([cfg, "--root", stage, key], text=True).rstrip("\n")
 
 
-header = "| 규칙과 의도 | 지키는 검사 |"
+header = "| Rule and intent | Enforcing check |"
 
 
 def rules(body):
@@ -119,7 +119,7 @@ def rules(body):
             rows.append(row)
     if body.strip() and not rows:
         return ""
-    if not body.rstrip().endswith("|") or header not in body:
+    if not body.rstrip().endswith("|") or (header not in body and "| 규칙과 의도 | 지키는 검사 |" not in body):
         rows[:0] = [header, "|---|---|"]
     return "".join(line + "\n" for line in rows)
 
@@ -180,9 +180,9 @@ for row, why in args.row:
         parser.error(f"계획 파서가 행 ID를 그대로 읽을 수 없습니다: {row_id}")
     if not why.strip() or len(why.splitlines()) != 1 or "\n" in why or "\r" in why:
         parser.error("--row의 둘째 인자에는 이유 한 줄이 필요합니다")
-    block = row + "\n  왜: " + why
+    block = row + "\n  why: " + why
     if row_id in rows:
-        if rows[row_id] == (plan, block):
+        if rows[row_id] in ((plan, block), (plan, row + "\n  왜: " + why)):
             continue
         parser.error(f"계획 행 ID가 겹칩니다: {row_id}")
     rows[row_id] = (plan, block)
@@ -207,7 +207,7 @@ elif probe.returncode:
 
 files = {md: doc, plan: plan_doc, ignore: ignore_doc}
 if not cautions.exists():
-    files[cautions] = "# 주의사항\n\n## 공통\n\n- [유효] 실행자는 바꾼 범위의 시험과 행 인수를 돌리고, 전체 검사는 메인이 돌린다.\n"
+    files[cautions] = "# Cautions\n\n## General\n\n- [유효] Executors run tests for the changed scope and row acceptance. The main agent runs the full check.\n"
 else:
     read(cautions)
 

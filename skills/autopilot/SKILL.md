@@ -1,110 +1,124 @@
 ---
 name: autopilot
-description: 사용자가 자리를 비운 동안 계획 파일의 남은 행을 끝까지 자율 진행하는 스킬로, 트리거는 "/alice:autopilot", 또는 사용자가 "자리 비운다, 계획 파일 끝까지 자율로 진행"처럼 자리를 비우며 끝까지 진행하라고 명시할 때뿐이다. 메인은 지휘만 하고 구현·검수는 실행자·검수자(또는 PR 검수 job)에 맡긴다.
+description: Run all remaining plan rows autonomously while the user is away. Trigger only on "/alice:autopilot" or an explicit request to continue unattended through the end of the plan. The main agent coordinates and delegates implementation and review to executors and reviewers or a PR review job.
 ---
 
-# 자율 진행 (Autopilot)
+# Autopilot
 
-남은 일은 계획 파일, 행의 기계 상태는 `scripts/rowstate.sh`, 완료 기록은 병합 커밋(PR 모드는 행 브랜치의 완료 기록 커밋)이다. 압축·재시작 뒤에는 이 셋에서 이어 간다(PR 모드는 먼저 `pr-row.sh sync`).
-관련 파일: `SETUP.md`(도입), `executors.md`(실행자 판단), `executors.tsv`(명령 틀), `scripts/`(각 머리 주석에 쓰는 법·종료 코드).
-규칙은 원칙이고 괄호는 예시다. 예시 밖은 원칙(되돌리기 쉬운가, 의도 검사가 통과하는가, 다른 작업과 부딪히는가)으로 판단한다.
+Write review reports, PR verdict comments, final reports and questions in the user's language. If unknown, match the language of the plan rows.
 
-## 0. 시작 (사용자가 아직 있을 때)
-1. 큰 행은 나눈다. 모든 행에 `area:`을 적고, 여러 행이 함께 올리는 값(버전·생성물·골든 등)도 넣는다. `depends: none`은 앞 행의 결과를 쓰지 않는 게 분명할 때만 쓴다.
-   - `scripts/plan-lint.sh`로 확인한다. 인수는 필수이며 문서·계획 외 경로가 있으면 `true`·`:` 등 동작을 확인하지 않는 명령은 거부한다. 인수가 설정 `check`와 같으면 경고만 낸다. 이때 변경한 동작을 잡는 시험이 검사에 추가됐는지, 리팩터링이면 동작이 유지되는지 검수한다.
-2. `## autopilot` 절이 없으면 한 번 묻는다.
-3. 남은 행의 T1 후보(§1)를 `AskUserQuestion`으로 4개씩 묻고 답을 행 아래 `decision:` 줄에 적는다("점검 생략"이면 후보를 `hold-decision(<질문>)`으로 둔다). 무인으로 돌릴 명령 가운데 허용 목록에 없는 것을 알린다.
-   PR 모드면 계획 파일에 쓴 것을 커밋한 뒤 `pr-row.sh plan`으로 계획 PR을 낸다(또는 사용자가 원격 대상 브랜치에 올린다). 메인은 대상 브랜치에 push하지 않는다. 새 행은 계획 PR이 병합된 뒤(sync) 시작한다.
-4. `scripts/ap-start.sh`를 돌려 표를 보인다. exit 10이면 어긋난 것부터 풀고, exit 3이면 `--session-pid`로 Claude 세션을 알려 준다.
+Recover after compaction or restart from the plan (remaining work), `scripts/rowstate.sh` (machine state) and merge commits (completion record commits on row branches in PR mode). In PR mode run `pr-row.sh sync` first.
+See [setup](SETUP.md), [executor decisions](executors.md), `executors.tsv` command templates and script headers for usage and exit codes.
+Parenthetical cases are examples. For other cases consider reversibility, intent checks and conflicts with other work.
 
-## 1. 결정 등급
-결정(실행자 보고의 후보, 리뷰 지적, 메인이 만난 분기)마다 등급을 매기고, 애매하면 한 단계 올린다.
+## 0. Start while the user is present
 
-| 등급 | 해당 | 처리 |
+1. Split large rows. Specify `area:` on every row, including shared changes such as versions, generated files and goldens. Use `depends: none` only when clearly independent of earlier results.
+   - Run `scripts/plan-lint.sh`. Acceptance is mandatory. Outside docs and plans, commands like `true` or `:` that verify no behavior are rejected. Matching the configured `check` only warns. In that case verify the check gained a test covering changed behavior or that refactoring preserved behavior.
+2. Ask once if the `## autopilot` section is missing.
+3. Ask about remaining T1 candidates (§1) via `AskUserQuestion` in groups of four. Record answers under each row as `decision:`. If the user skips assessment, mark candidates `hold-decision(<question>)`. Identify unattended commands missing from the allowlist.
+   In PR mode commit plan edits and submit a plan PR via `pr-row.sh plan` or have the user put them on the remote target. The main agent never pushes to target. Start new rows only after the plan PR merges and sync runs.
+4. Run `scripts/ap-start.sh` and show the table. Resolve inconsistencies first on exit 10. On exit 3 provide the Claude session via `--session-pid`.
+
+## 1. Decision tiers
+
+Classify each executor proposal, review finding and main agent choice. Raise uncertain cases one tier.
+
+| Tier | Criteria | Action |
 |---|---|---|
-| **T1** 설계 중요 | 스크립트(`changeset.sh`·`merge-row.sh`)가 T1로 낸 변경, 데이터·외부 효과·배포, 범위·행 순서·완료 기준. 인터페이스가 바뀌어도 의도 검사가 통과하면 T1이 아니다 | 사용자에게 묻는다(보류) |
-| **T2** 애매 | 되돌리기 쉽지만 기본값이 뚜렷하지 않음 | [consult 스킬](../consult/SKILL.md) |
-| **T3** 사소 | 기본값이 분명함 | 기본값, 관례 밖만 기록 |
+| **T1** Major design | T1 from `changeset.sh` or `merge-row.sh`, data, external effects, deployments, scope, row order or completion criteria. Interface changes alone are exempt when intent checks pass | Hold and ask the user |
+| **T2** Ambiguous | Easy to reverse with no clear default | [Consult](../consult/SKILL.md) |
+| **T3** Minor | Clear default | Use it and record only departures from convention |
 
-- **인계철선**: 스크립트가 낸 T1은 판단으로 낮추지 않는다. 로컬에서는 사용자가 대상 브랜치의 계획 파일에 해당 행 아래 들여쓴 `approved:` 줄을 커밋해야 한다. 계획 행에 변경을 명시한 것만으로는 통과하지 않는다.
-- T1이면 그 부분을 구현하지 않고(추측·부분 병합 금지) 행을 `hold-decision(<질문>)`으로 두고 선택지·추천·영향받는 행을 적는다. `abort-row.sh <행> --park`로 멈추고 의존하지 않는 다음 행으로 간다(PR 모드 ESCALATE는 §3b). 사용자가 있으면 바로 묻는다.
-- T2는 consult에 자급자족 질문(결정할 것, 선택지·장단, 관련 원칙, 되돌리기 쉬운 이유)으로 묻는다. 과반이면 채택하고 소수 의견의 위험을 적는다. 갈리면 되돌리기 가장 쉬운 쪽으로 간다(consult의 "사용자에게 넘김"보다 우선). 대응이 설계 변경이면 T1이다.
-- 결정은 행 아래 `decision: <결정> / <선택> / <근거> / <되돌리는 법>` 한 줄로 적는다.
-- 사용자에게 물을 때는 최선의 최종 형태를 첫 선택지로 두고 이유와 비용을 적는다. "받아들임/되돌림"으로만 묻지 않는다.
+- Never downgrade a script's T1. Local approval requires the user to commit an indented `approved:` line below the row in the target branch plan. Mentioning the change in the row is insufficient.
+- Leave T1 work unimplemented. Never guess or partially merge. Mark `hold-decision(<question>)` with options, recommendation and affected rows. Park via `abort-row.sh <row> --park` and continue with independent work (PR ESCALATE follows §3b). Ask immediately if the user is present.
+- For T2 send consult a self-contained question covering the decision, options, trade-offs, principles and reasons reversal is easy. Take a majority and record minority risks. On a split prefer the easiest reversal, overriding consult's human handoff. Design changes are T1.
+- Record one line under the row as `decision: <decision> / <choice> / <reason> / <how to reverse>`.
+- When asking, lead with the best end state and include rationale and cost. Go beyond a binary accept/revert choice.
 
-## 2. 상태
-- 계획 파일에는 상태를 쓰지 않는다. 열린 행 줄이 남은 일이고, 보류만 `hold-decision(…)`·`hold-blocked(…)` 접두로 적는다. 끝난 행 줄은 `merge-row.sh`의 `record status`이 지운다(설정에 없으면 병합 뒤 메인이 대상 브랜치에서 지운다).
-- PR 모드: 끝난 행 줄은 `pr-row.sh submit`이 행 브랜치에 넣는 완료 기록 커밋(트레일러 `Row: <행>`)이 PR 병합과 함께 지운다. 보류는 계획 파일 대신 행 상태 기록에만 둔다.
-- 행 취소(줄 삭제)는 사용자 승인 때만 한다.
+## 2. State
 
-## 3. 행 처리 고리 (메인은 지휘만)
-**턴 규칙(대화형 CLI).** 메인은 긴 작업을 붙잡지 않는다.
-- `dispatch.sh`·`row-check.sh`·`pr-row.sh wait`·`merge-row.sh`는 반드시 백그라운드 작업으로 띄우고(Bash `run_in_background`, REPL이면 짧은 `.timeout()`) 그 턴을 끝낸다.
-- 완료 알림으로 다음 턴이 열리면 결과(종료 코드·출력)를 보고 다음 한 단계만 정해 다시 백그라운드로 띄운다. 짧은 명령(`ap-status.sh`·`rowstate.sh`·`pr-row.sh submit·update·sync`)은 그 턴 안에서 돌려도 된다.
-- 여러 행이나 여러 단계를 한 스크립트 루프로 묶어 끝까지 await하지 않는다(중단하면 그 안의 dispatch·wait가 함께 죽는다, §4 끊김).
-- `claude -p`에서는 완료 알림이 오지 않으므로 autopilot을 돌리지 않는다.
+- Keep state outside the plan. Open rows represent remaining work. Only holds get `hold-decision(…)` or `hold-blocked(…)` prefixes. The `record status` step of `merge-row.sh` removes completed rows. If unconfigured, the main agent removes them on target after merge.
+- In PR mode the completion commit made by `pr-row.sh submit` on the row branch (trailer `Row: <row>`) removes the row upon merge. Keep holds only in row state.
+- Cancel a row by deleting it only with user approval.
 
-1. `ap-status.sh --next`가 낸 행을 골라 `dispatch.sh --start <worktree 디렉터리> <행>`으로 위임한다(§5).
-2. 완료 알림이 오면 `row-check.sh <행>`(통합 시험까지는 `--full`)으로 검사한다(대상 쪽 설정으로 행 worktree에서 `env setup` → `env doctor` → 검사. 문서만 바꾼 행은 `docs check`).
-   - exit 1이면 수정을 지시하고 다시. 12면 §4 차단기. 3(환경 ERROR)·10(전제 없음 ESCALATE)이면 커밋하지 않고 §4. 2면 설정·상태부터 확인한다(`--full`인데 설정 `needs full`를 채울 `full check`가 없으면 설정에 더한다).
-   - 행 브랜치에 변경이 하나도 없어도 exit 1이다: dispatch 출력을 보고 다시 위임한다(권한 거부면 `--skip`). 변경이 없는 게 맞는 행(저장소 밖 작업)만 `--allow-empty`.
-   - 통과 출력의 검사 시간 경고는 제출 보고에 옮기고, 그 행이 느린 시험을 더했으면 수정 지시로 줄인다.
-   - 통과하면 `row-commit.sh <행> --preview`로 영역 밖 새 경로를 확인하고 `row-commit.sh <행> -m "<제목>"`으로 커밋한다. `git add -A`로 직접 커밋하지 않는다. 산출물은 `--exclude <경로>`나 `.gitignore` 제안으로 빼고, worktree를 깨끗하게 한 뒤 검사 대상이 달라졌으면 다시 검사한다. 영역 밖 변경은 대상 계획의 행 본문에 저장소 기준 전체 경로가 명시돼야 한다(공백이나 백틱으로 구분). 경로와 이유를 제출 보고에 적고 PASS 근거를 `--note`로 남긴다. 경로가 빠졌으면 변경을 빼거나 계획을 먼저 갱신한다.
-3. 검수는 [검수 스킬](../review/SKILL.md)의 순서대로 한다(`review-check.sh` → 새 문맥 검수자 → 첫 전체 검수에서만 적대적 갈래·주석 점검 → `verdict.sh finalize <초안> <값> --review <검수자 JSON>`). 로컬 PASS에는 검수자 JSON의 가역성·검수 근거가 필요하다. T1·비가역이면 §1의 승인 줄을 확인한 뒤에만 `--t1-approved`를 준다. 초안에 `error`·`prerequisite`가 있으면 검수자를 부르지 않고 ERROR·ESCALATE로 확정한다(§4). 검수자에게 작업 세션의 대화를 넘기지 않는다. 주의사항도 diff와 대조해, 어겼으면 지적으로 넣고 행에 적는다. 서브에이전트가 작업 폴더를 쓰면 "`mktemp -d`로 새로 만든 디렉터리만 쓰고 지운다"를 지시에 넣는다(지움 가드는 Claude 서브에이전트의 Bash만 덮으니 `ask.sh`로 부르는 갈래에도 같은 지시를 넣는다).
-4. 판정(`verdict.sh` 종료 코드):
-   - 0 PASS → 5.
-   - 1 FAIL → 지적 파일을 `dispatch.sh <행> --fix <파일>`로 같은 세션에 보내고(재작업은 최신 행·대상과 먼저 대조한다) 2부터 다시. 재검수는 앞 지적과 게이트만 본다.
-   - 12 → §4 차단기.
-   - 10 ESCALATE → `hold-decision`(질문은 판정의 note), 의존하지 않는 다음 행으로.
-   - 3 ERROR → 재작업 없이 검수만 다시. 두 번 연속이면 `hold-blocked(검수 환경)`.
-5. `rowstate.sh set <행> status="merge-pending" head=<tip>` 뒤 `merge-row.sh <행>`을 띄운다. 의도 diff가 있으면 §1의 승인 뒤 `--t1-approved`를 붙인다. exit 10이면 승인 대기로 보류한다. 판정 뒤 행 브랜치 끝을 바꾸면 3부터 다시. exit 5(환경 ERROR)·11(전제 없음)은 병합을 되돌린 뒤 §4. exit 4이고 "④ 사용자 승인 필요"면 행을 `hold-decision`으로 두고 묻는다. 에이전트는 `approved:` 줄을 쓰지 않는다(사용자가 대상 브랜치에 적은 뒤 다시 병합). 그 밖은 머리 주석을 본다.
-- 직접 구현하지 않고, 여러 행을 묶어 검수하지 않는다. 작업 절차는 [작업 스킬](../work/SKILL.md)이고 `brief.sh`가 브리프에 싣는다.
+## 3. Row loop for the coordinating main agent
 
-## 3a. 병렬
-- 영역이 겹치지 않고 서로 의존하지 않는 행은 동시에 돌린다. 기준은 "각자 순차로 돌린 것과 결과가 같은가"이고, 확실하지 않으면 순차다.
-- 병렬 중에는 모든 행이 자기 worktree에서 일하고, 본 디렉터리는 상태 기록·병합에만 쓴다. 초기화는 `abort-row.sh`로만 한다.
-- 행 브랜치는 계획 파일을 고치지 않는다(받을 행은 메인이 대상 브랜치에 먼저 만든다). 예외는 `pr-row.sh`가 만드는 완료 기록 커밋뿐이다.
-- 슬롯이 비면 다음 행을 고르고, 행마다 §3 고리를 따로 한 단계씩 돈다(§3 턴 규칙).
+**Interactive CLI turn rules**. Keep long tasks off the main turn.
+- Always launch in the background and end the turn for `dispatch.sh`, `row-check.sh`, `pr-row.sh wait` and `merge-row.sh` (Bash `run_in_background` or short REPL `.timeout()`).
+- When completion opens the next turn, check exit code and output, then choose only the next step and launch it in the background. Short commands (`ap-status.sh`, `rowstate.sh`, `pr-row.sh` submit, update or sync) may run in that turn.
+- Never await a single script loop spanning multiple rows or steps. Interrupting it kills dispatch and wait inside it (§4).
+- Never run autopilot in `claude -p` because completion notifications are unavailable.
 
-## 3b. PR 모드 (설정 `review env`: `github-pr`)
-§3의 1·2(위임, 검사, 커밋)는 같고, 3~5 대신 PR 검수 job이 검수·병합한다([GitHub PR 검수](../review/github/README.md)). 로컬 검수를 덧붙이지 않는다.
-1. 제출 보고(바꾼 것·인수 결과·남긴 것, T2 결정 줄)를 `mktemp -d` 디렉터리의 파일로 쓰고 `pr-row.sh submit <행> --report <파일>`. exit 31(`serial prs`: 다른 행이 pr-pending)이면 그 행은 커밋까지 해 둔 채 두고, 앞 행의 wait가 끝나면 하나씩 낸다(앞 행이 병합됐으면 `pr-row.sh update <행>` → `row-check.sh <행>` → submit). 직렬은 제출만이고 구현·검사는 계속 병렬이다. 재작업 뒤에는 같은 PR에 다시 submit한다.
-2. submit 직후 같은 턴에 `pr-row.sh wait <행>`을 백그라운드로 띄우고 턴을 끝낸다(필수). 종료 코드대로 한다:
-   - 0 병합됨 → 다음 행.
-   - 1 FAIL → 지적 파일을 `dispatch.sh <행> --fix <파일>`로 보내고 §3의 2부터 → submit. 12면 §4 차단기.
-   - 10 ESCALATE → 행 기록은 hold-decision, PR은 열어 둔다(병합은 사람이 한다). 전제 없음이면 §4의 질문을 한다. 사유 파일의 질문을 사용자에게 알리고 `pr-row.sh wait <행> --until-merged`를 백그라운드로 띄운 뒤 의존하지 않는 다음 행으로 간다. 그 wait가 0이면 완료(의존 행이 풀린다), 2(병합 없이 닫힘)면 사용자에게 알린다. 최종 보고 ①에 PR 번호와 사유를 넣는다.
-   - 4 갱신 필요 → `pr-row.sh update <행>` → `row-check.sh <행>` → 통과한 경우에만 submit. 커밋 hook이 있는 저장소면 update가 반영 병합을 스테이징한 채 두고 submit(재작업했으면 `row-commit.sh`)이 반영 커밋을 만든다. 행 브랜치를 손으로 다시 만들지 않는다. update exit 3(충돌)이면 한 번 풀어 볼지(`--fix`) hold-blocked으로 둘지 정한다.
-   - 3 ERROR → 환경 사유를 그대로 알리고(§4) 재작업 없이 환경을 복구한 뒤 `pr-row.sh rerun <행>` → wait. 행 브랜치의 준비 명령을 고쳤으면 검사·커밋 뒤 submit. rerun이 4면 옛 workflow·준비를 재실행하지 말고 위 갱신 절차를 따른다. 13(연속 2회)은 hold-blocked(검수 환경). 30은 검수자 사용량 한도라 세지 않고, 잔량이 돌아온 뒤 rerun.
-3. 다음 행을 고르기 전과 압축·재시작 뒤 `pr-row.sh sync`를 부른다. 세션이 닫혀 있던 동안의 병합은 시작할 때 부르는 이 sync가 반영한다. 아직 `pr-pending`인 행은 다시 wait를, 열린 hold-decision PR 행은 다시 `wait --until-merged`를 띄운다.
-- 사람·비용 인수 행은 사용자가 대상 브랜치에 쓴 `approved:` 줄이 있을 때만 job이 병합한다. 에이전트는 승인 줄을 쓰지 않는다.
-- 대상 브랜치에 push하지 않는다: 보류는 기록에만, T2 결정은 제출 보고에 둔다. 계획 파일 변경은 `pr-row.sh plan`으로 낸다. 사용자가 말한 그 밖의 주의사항은 파일에 쓰고 커밋·push를 사용자에게 부탁하며, 그 전까지는 `--brief` 덧붙임으로 넣는다.
+1. Pick a row from `ap-status.sh --next` and delegate via `dispatch.sh --start <worktree-directory> <row>` (§5).
+2. On completion run `row-check.sh <row>` (add `--full` for integration tests). Use target configuration in the row worktree for `env setup` → `env doctor` → check, or `docs check` for docs only.
+   - On 1 request fixes and retry. On 12 use §4's circuit breaker. On 3 (environment ERROR) or 10 (missing prerequisite ESCALATE) skip committing and follow §4. On 2 inspect configuration and state first. For `--full` add a missing `full check` required by `needs full`.
+   - An empty branch also returns 1. Inspect dispatch output and delegate again (use `--skip` for permission denial). Use `--allow-empty` only for intentionally empty changes such as work outside the repository.
+   - Copy check duration warnings on success into the submission report. Request reductions if the row added slow tests.
+   - After success inspect new out-of-area paths with `row-commit.sh <row> --preview`, then commit via `row-commit.sh <row> -m "<title>"`. Never commit directly with `git add -A`. Exclude artifacts via `--exclude <path>` or suggest .gitignore entries. Clean the worktree and recheck if inputs changed. Require full repository-relative paths for out-of-area changes in the target plan row body delimited by spaces or backticks. Report paths and reasons and justify PASS via `--note`. Remove unlisted changes or update the plan first.
+3. Follow [review](../review/SKILL.md) in order. Run `review-check.sh`, a fresh reviewer, adversarial and comment audits only on first full review, then `verdict.sh finalize <draft> <value> --review <reviewer-json>`. Local PASS requires reviewer JSON with reversibility and evidence. For T1 or irreversible changes supply `--t1-approved` only after verifying §1 approval. For draft `error` or `prerequisite` skip the reviewer and finalize ERROR or ESCALATE respectively (§4). Exclude the work conversation. Compare cautions with the diff and record violations as findings and on the row. Tell subagents needing scratch space to use only fresh `mktemp -d` directories and remove them afterward. Repeat this for `ask.sh` branches since deletion protection covers only Claude subagent Bash.
+4. Act on `verdict.sh` exit codes.
+   - 0 PASS → step 5.
+   - 1 FAIL → send findings to the same session via `dispatch.sh <row> --fix <file>`. Rework first compares latest row and target. Repeat from step 2. Re-review only prior findings and gates.
+   - 12 → §4 circuit breaker.
+   - 10 ESCALATE → `hold-decision` with the question in the verdict note. Continue with an independent row.
+   - 3 ERROR → retry review alone. After two consecutive errors use `hold-blocked(review environment)`.
+5. Run `rowstate.sh set <row> status="merge-pending" head=<tip>`, then launch `merge-row.sh <row>`. For intent diffs add `--t1-approved` after §1 approval. On 10 hold for approval. If the row tip changes after verdict, repeat from step 3. On 5 (environment ERROR) or 11 (missing prerequisite) undo the merge and follow §4. On 4 with “④ 사용자 승인 필요” set `hold-decision` and ask. Agents never write `approved:` lines. Retry merge after the user adds one on target. See script header for other cases.
 
-## 4. 멈춤·차단기
-- **환경 ERROR**(준비·진단 실패)는 출력 끝의 사유를 사용자에게 그대로 알린다. 기계 전제(시스템 SDK·하드웨어 등)는 사람이 준비하도록, 저장소 단위 도구는 행 브랜치에서 `env setup`가 부르는 설치 명령을 고치도록 안내한다(설정 키 자체는 대상 쪽에서 읽는다). 코드 재작업(`--fix`)을 보내지 않고 환경을 갖춘 뒤 실패한 단계부터 다시 한다. FAIL 횟수는 그대로 두고, ERROR가 두 번 연속이면 hold-blocked으로 둔다.
-- **전제 없음 ESCALATE**는 `alice: 전제 없음: <이유>` 줄을 그대로 알리고 기계 전제를 갖출지 인수를 바꿀지 묻는다. hold-decision으로 두고 재작업·FAIL 집계에서 뺀다. 판정 규약은 [verdict.md](../review/verdict.md#환경-error와-전제-없음).
-- 저장소 밖에 효과를 남기는 행동(push·배포·발행·결제·외부 전송·파괴적 삭제)은 하지 않는다. PR 모드의 예외는 `pr-row.sh`가 하는 일뿐이고, 병합은 job이나 사람이 한다.
-- 차단기는 같은 문제로 두 번 실패하거나 문제가 달라도 연속 5회 실패하면 건다(같은 문제 판단은 `fail-sig.sh`). `row-check.sh`·`verdict.sh`·`pr-row.sh wait`가 exit 12이면 행을 `hold-blocked(<원인>)`으로 두고 `abort-row.sh <행> --park` 뒤 의존하지 않는 다음 행으로 간다.
-- 실행 가능한 행이 없으면 §6. 잔량 미달(dispatch exit 30)은 종료가 아니라 `executors.md`의 대기다.
-- 실행자 점유(dispatch exit 31)도 대기다. 행과 수정 지시 파일을 그대로 두고, 다른 작업의 완료 알림이 오면 같은 dispatch를 다시 보낸다. 검사·검수·FAIL 수정 대기·pr-pending 중인 행은 실행자를 점유하지 않고, 수정 위임(`--fix`) 때 다시 점유한다.
-- 끊김: dispatch가 실행 중에 죽으면 `ap-status.sh`·`ap-start.sh` 표에 판정 "끊김"으로 보인다. "끊긴 작업을 이어 끝낸다(git status·diff로 남은 작업을 보고)" 수정 지시 파일로 `dispatch.sh <행> --fix <파일>`을 백그라운드로 띄운다.
-- 범위를 줄이려고 멈추거나 행을 임의로 취소하지 않는다.
+Never implement directly or review rows in batches. `brief.sh` includes the [work procedure](../work/SKILL.md).
 
-## 5. 실행자 브리프
-- 실행자는 `dispatch.sh`로만 부른다(새 위임·재개·수정·인계 모두). 종료 코드별 할 일은 그 머리 주석과 `executors.md`에 있다.
-- 행 맞춤 지시는 `--fix <파일>`(수정) 또는 `--brief <파일>`(첫 위임, `brief.sh` 출력에 덧붙임)로 준다. 지시 파일은 그때마다 `mktemp -d`로 새로 만든 디렉터리에 둔다.
-- Claude 외 실행자는 CLAUDE.md·메모리·대화를 모른다. 이 행에 걸리는 지시는 주의사항 파일(다음 행에도 걸리면)이나 `--brief`(이 행만)에 원문으로 넣는다.
-- 사용자가 주의사항을 말하면 그 자리에서 `cautions` 파일에 `- [유효] <날짜> 원문`으로 더한다. 바람직한 방향과 거기에 이르는 절차로 적는다.
+## 3a. Parallel work
 
-## 6. 완료·보고
-- 행마다 한 줄(병합 해시(PR 모드는 PR 번호도), 판정과 재작업 횟수, 검수에서 고친 것, 검사, 다음 행)을 보고한다.
-- 모든 행이 끝났거나 실행 가능한 행이 없으면 대상 브랜치에서 `env setup` → `env doctor` → `full check`를 백그라운드로 돌린다. 환경 문제는 §4. 코드 실패면 수정을 최대 2회 하고, 그래도 실패면 완료로 보고하지 않고 맨 앞에 쓴다.
-- 최종 보고 순서: ① hold-decision(질문·선택지·추천·영향 행) ② 막힌 행(원인·브랜치, 의존으로 막힌 행 포함) ③ consult 결정(선택·근거·되돌리는 법) ④ 완료 행과 병합 해시 ⑤ 관례 밖 T3 ⑥ 검사 시간 경고. `check target`을 넘었으면 "검사 시간 줄이기" 행을 사용자 결정으로 제안한다. 계획 파일에는 메인이 직접 쓰지 않는다.
-- 일마다 실행자와 모델을 모델 표의 값 그대로 적고, 바꿨으면 이유도 적는다.
+- Run independent rows with disjoint areas concurrently when results will match serial execution. Serialize if unsure.
+- Give each row its own worktree. Reserve the main directory for state records and merging. Reset only via `abort-row.sh`.
+- Never edit plans on row branches except for the `pr-row.sh` completion commit. The main agent creates receiving rows on target first.
+- Fill available slots and advance each row's §3 loop independently one step at a time.
 
-## 리포트 깔때기
+## 3b. PR mode (`review env` set to `github-pr`)
 
-본 worktree에서 `scripts/ap-config.sh --optional reports`가 `on`이면 메인이 다음 사건을 알아차린 때 `scripts/ap-report.sh`로 한 번 기록한다([분류표와 정보 범위](SETUP.md#리포트-깔때기)). 로그 원문·인증정보를 인자로 주지 않고, 기록 경고 때문에 멈추지 않는다. 스크립트가 자동으로 남기는 사건은 다시 기록하지 않고, PR runner는 기록하지 않는다. 인자는 `ap-report.sh` 머리 주석을 따른다.
+Keep §3 steps 1–2 (delegate, check, commit). The [PR review job](../review/github/README.md) handles review and merging in place of steps 3–5. Skip duplicate local review.
 
-- 자기 운영 실수(절차를 어긴 위임·커밋·외부 반영과 그 시도): `--kind ops-mistake`로 실제 행동·영향·복구를 쓴다.
-- 병합 뒤 버그(사용자가 알려 주거나 버그 수정 행을 만들 때): 같은 사건의 기존 기록을 먼저 확인하고 `--kind escaped-bug`로 도입 PR·행(`--introduced-by`, 근거가 없으면 추측하지 않는다)과 검수·게이트가 왜 못 잡았는지 쓴다.
-- `--could-prevent`는 범용 강제면 `script`, 판단 안내면 `skill`, 프로젝트 고유 검사면 `project-check`, 예방책이 없으면 `none`이다.
+1. Save the submission report (changes, acceptance results, remaining work and T2 decision lines) in a fresh `mktemp -d` directory. Run `pr-row.sh submit <row> --report <file>`. On 31 (`serial prs`, another row pr-pending) leave this row committed. Submit one at a time after the earlier wait finishes. If it merged, run `pr-row.sh update <row>`, then `row-check.sh <row>` before submit. Serialize submission only. Implementation and checks remain parallel. Resubmit to the same PR after rework.
+2. Immediately after submit in the same turn, launch `pr-row.sh wait <row>` in the background and end the turn. This is mandatory. Follow the exit code.
+   - 0 merged → next row.
+   - 1 FAIL → send findings via `dispatch.sh <row> --fix <file>`, repeat from §3 step 2 and resubmit. On 12 use §4's circuit breaker.
+   - 10 ESCALATE → record hold-decision and leave the PR open for human merge. Ask §4's question for missing prerequisites. Relay the question from the reason file, background `pr-row.sh wait <row> --until-merged` and proceed with independent work. Exit 0 completes the row and releases dependents. On 2 (closed unmerged) notify the user. Include PR number and reason in final report item 1.
+   - 4 update required → run `pr-row.sh update <row>` then `row-check.sh <row>`. Submit only on success. With commit hooks, update leaves the merge staged for submit (or `row-commit.sh` after rework) to commit. Never rebuild the row branch manually. On update exit 3 (conflict) decide between one resolution attempt (`--fix`) and hold-blocked.
+   - 3 ERROR → relay the environment reason verbatim (§4), restore the environment without rework, run `pr-row.sh rerun <row>` then wait. If setup commands changed on the row branch, check, commit and submit. On rerun exit 4 follow the update procedure above to avoid rerunning stale workflows or setup. On 13 (two consecutive errors) use hold-blocked(review environment). Exclude 30 (reviewer quota) from counts and rerun when quota returns.
+3. Before selecting another row and after compaction or restart run `pr-row.sh sync`. Startup sync picks up merges made while the session was closed. Restart wait for `pr-pending` rows and `wait --until-merged` for open hold-decision PRs.
+
+- For human or paid acceptance the job merges only with a user-written `approved:` line on target. Agents never write it.
+- Never push to target. Keep holds in state and T2 decisions in submission reports. Submit plan changes via `pr-row.sh plan`. Write other user cautions to file, ask the user to commit and push, and pass them via `--brief` until then.
+
+## 4. Stops and circuit breakers
+
+- **Environment ERROR**. For failed setup or diagnostics relay the output tail reason verbatim. Ask humans to supply machine prerequisites such as SDKs or hardware. For repository tools advise fixing the install command called by `env setup` on the row branch (configuration keys come from target). Restore the environment and retry from the failed step without code rework (`--fix`). Leave FAIL counts unchanged. Use hold-blocked after two consecutive ERRORs.
+- **Missing prerequisite ESCALATE**. Relay `alice: 전제 없음: <reason>` verbatim and ask whether to supply the machine prerequisite or change acceptance. Set hold-decision and exclude from rework and FAIL counts. See [verdict rules](../review/verdict.md#environment-errors-and-missing-prerequisites).
+- Avoid external effects (push, deploy, publish, pay, external transfers, destructive deletion). In PR mode only `pr-row.sh` actions are exceptions. Jobs or humans merge.
+- Trip the breaker after two failures for the same issue (`fail-sig.sh`) or five consecutive failures across issues. On exit 12 from `row-check.sh`, `verdict.sh` or `pr-row.sh wait`, set `hold-blocked(<cause>)`, run `abort-row.sh <row> --park` and proceed with an independent row.
+- If no rows can run, go to §6. On insufficient quota (dispatch exit 30) wait per [executor guidance](executors.md) and resume.
+- A busy executor (dispatch exit 31) also means wait. Preserve row and fix instructions. Retry the same dispatch on another completion notification. Rows under check or review, awaiting FAIL fixes or pr-pending release their executor. A fix dispatch (`--fix`) claims it again.
+- If dispatch dies during execution, `ap-status.sh` and `ap-start.sh` show the interrupted status `끊김`. Background `dispatch.sh <row> --fix <file>` with instructions to inspect git status and diff and finish the interrupted work.
+- Never stop to reduce scope or cancel rows unilaterally.
+
+## 5. Executor briefs
+
+- Use only `dispatch.sh` for new work, resumes, fixes and handoffs. See its header and `executors.md` for exit handling.
+- Supply row-specific instructions via `--fix <file>` for repairs or `--brief <file>` to append to the initial `brief.sh` output. Create a fresh `mktemp -d` directory each time.
+- Non-Claude executors lack CLAUDE.md, memory and conversation context. Include applicable instructions verbatim in cautions for recurring rules or `--brief` for one row.
+- Immediately add user cautions to the `cautions` file as `- [유효] <date> <original text>`. Describe the desired outcome and procedure.
+
+## 6. Completion and reporting
+
+- Report one line per row with merge hash (also PR number in PR mode), verdict, rework count, fixes from review, checks and next row.
+- When all rows finish or none can run, background `env setup` → `env doctor` → `full check` on target. Handle environment issues per §4. Allow up to two repairs for code failures. If still failing, lead with the failure and withhold completion.
+- Order the final report by (1) hold-decision questions, options, recommendations and affected rows, (2) blocked rows including dependencies, causes and branches, (3) consult decisions with choice, rationale and reversal, (4) completed rows and merge hashes, (5) unconventional T3 choices and (6) check duration warnings. If over `check target`, propose a row to shorten checks for user decision. The main agent must not add it directly to the plan.
+- For every task reproduce executor and model exactly from the model table and explain any switches.
+
+## Report collection
+
+When `scripts/ap-config.sh --optional reports` returns `on` in the main worktree, the main agent records each event below once upon discovery via `scripts/ap-report.sh` ([categories and data scope](SETUP.md#report-collection)). Never pass raw logs or credentials as arguments. Continue on recording warnings. Avoid duplicate automatic records and never record from PR runners. Follow the script header for arguments.
+
+- For operational mistakes (delegations, commits or external changes violating procedure, including attempts), use `--kind ops-mistake` with action, impact and recovery.
+- For post-merge bugs reported by users or identified when creating a fix row, look for existing records first. Use `--kind escaped-bug` with introducing PR or row (`--introduced-by`, only with evidence) and explain why review and gates missed it.
+- Set `--could-prevent` to `script` for general enforcement, `skill` for judgment guidance, `project-check` for project-specific checks or `none` if no prevention is available.
