@@ -1,8 +1,9 @@
 {
   "$schema": "https://anthropic.com/claude-code/plugin.schema.json",
   "name": "alice",
-  "version": "0.2.0",
   "description": "행(카드)을 진행하는 작업 스킬, 문맥을 나눠 판정하는 검수 스킬, 둘을 차례로 돌려 계획 파일을 자율 진행하는 autopilot 스킬과 그 가드 hook",
+  "license": "MIT",
+  "repository": "https://github.com/GockBoBStudio/alice-plugin",
   "author": {
     "name": "5GockBoB"
   }

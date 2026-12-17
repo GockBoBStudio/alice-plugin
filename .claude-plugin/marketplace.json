@@ -1,0 +1,13 @@
+{
+  "name": "alice-plugin",
+  "description": "계획 행의 구현과 검수를 자동화하는 Claude Code 플러그인",
+  "owner": {
+    "name": "GockBoBStudio"
+  },
+  "plugins": [
+    {
+      "name": "alice",
+      "source": "./"
+    }
+  ]
+}
