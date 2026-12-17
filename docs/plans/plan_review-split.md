@@ -39,5 +39,6 @@
 - [x] 13e 틀: gate-linux QA 단계(토큰은 그 단계만, node·Playwright 브라우저는 job이 설치), README·init·review SKILL 문서
 - [x] 13f selftest: 가짜 claude·가짜 gh로 QA 경로(요구·없음·오류·결함·이미지 올리기), 옛 흐름 회귀
 - [x] 13g 실제 시험(PR #26 PASS·스크린샷 병합, #27 결함 → QA defect·FAIL): 장비 Q9 준비 뒤 alice-plugin에 정적 페이지(docs/qa-fixture, 설정 실사용 준비·주소)와 시험 행(docs/autopilot/plan_qa.md p1-qa·p1-qa-bad)으로 PR → 스크린샷 달린 판정, 결함 넣은 PR → FAIL
-- [ ] 13h macOS(iOS 시뮬레이터) QA(2026-12-17 사용자 결정: 맥미니 그대로, iOS 시뮬레이터만, 조작은 AXe): qa.sh macos 경로(기기 만들기·지우기), qa-screen-ios.sh, 설정 "실사용 준비 ios"(능력 ios 행은 이 키만), 틀 gate-macos QA 단계·시뮬레이터 정리 단계. 남은 것: 맥미니 AXe 설치, 실제 시험 PR. 맥 데스크톱 앱(gui-macos) QA는 보류
+- [x] 13h macOS(iOS 시뮬레이터) QA(2026-12-17 사용자 결정: 맥미니 그대로, iOS 시뮬레이터만, 조작은 AXe): qa.sh macos 경로(기기 만들기·지우기), qa-screen-ios.sh, 설정 "실사용 준비 ios"(능력 ios 행은 이 키만), 틀 gate-macos QA 단계·시뮬레이터 정리 단계. 맥미니 AXe 2.3.0 설치. 실제 시험(2026-12-17): PR #32 QA ok → PASS 병합, #33 QA defect → FAIL(닫음). 처음 시험은 시뮬레이터 이름 난수(tr|head)가 SIGPIPE 무시 환경에서 끝나지 않아 2시간 멈췄고 PR #34로 고쳤다(od, QA 단계 40분 한도). 맥 데스크톱 앱(gui-macos) QA는 보류
+- [ ] 13i QA 스크린샷 보관(2026-12-17 자문 4표·사용자: #26 이미지 표시 확인): alice-qa에 열린 PR과 최근 30일 것만 남기고 판정 job이 주 1회 새로 만든다(이력 끊기), QA 한 번 = 커밋 하나, 스크린샷 축소, 검수 job이 alice-qa를 받지 않게, artifact 보관 30일
 - [ ] 보류 14 Windows 게이트
