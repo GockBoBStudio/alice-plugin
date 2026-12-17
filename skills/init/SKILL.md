@@ -25,10 +25,12 @@ description: 새 프로젝트에 autopilot 설정과 설계 의도를 지키는 
 5. `scripts/init.sh`를 인자만 주어 실행해 diff를 살핀 뒤 같은 인자에 `--apply`를 더한다. `--name`은 `plan_<이름>.md`의 이름이고, 기존 glob이 다르면 `--plan-file`을 준다(공백이 있으면 인용). 기본값은 `--check-cmd`, `--env-prep`, `--env-doctor`, `--executor-tests`, `--branch`, `--merge=--no-ff`, `--timeout`, `--guard-title`, `--cautions`로 바꾼다. 규칙마다 `--rule`, 계획 행마다 `--row`(행 전체, `왜:`에 넣을 이유)를 한 번씩 준다. 행 ID는 기존 것과 겹치지 않게 한다.
 
    ```sh
-   "$init" --name setup --check-cmd '<검사 명령>' \
+   "${CLAUDE_PLUGIN_ROOT}/skills/init/scripts/init.sh" --name setup --check-cmd '<검사 명령>' \
      --rule '| 코어는 DB 교체를 위해 어댑터를 직접 참조하지 않는다. | 예정 INIT-1 · import 경계 시험 |' \
      --row '- [ ] INIT-1 import 경계 검사 추가 — 인수: go test ./internal/arch — 의존: 없음 — 영역: internal/arch/, Makefile — 등급: 중' 'DB 교체가 코어 수정으로 번지는 회귀를 잡는다.'
    ```
+
+   표준 오류에 나온 실제 플러그인 루트와 `permissions.allow`·`statusLine` 제안을 사용자에게 보여 준다. 설정에 넣는 방법은 [도입 안내](../autopilot/SETUP.md)를 따른다.
 
 이어 `AskUserQuestion`으로 리포트 깔때기를 쓸지 묻는다(끄기 기본). 먼저 [정보 범위](../autopilot/SETUP.md#리포트-깔때기)와 여러 프로젝트의 사건·호스트명·로그 일부가 비공개 저장소에 함께 올라간다는 점을 알린다. 켜기면 `## autopilot` 절에 ``- `리포트`: `켜기` ``를 넣고(있으면 바꾸고) `../autopilot/scripts/ap-config.sh --check`로 확인한다. `~/.config/alice/reports.conf`가 없으면 사용자가 만든 비공개 저장소(기본값 없음)를 물어 `../autopilot/scripts/ap-report.sh --setup <소유자/저장소>`를 돌리고, 있으면 저장소를 알려 주고 인자 없이 `--setup`으로 확인한다. runner는 제외한다.
 

@@ -1,7 +1,7 @@
 # autopilot 도입
 
-- [ ] 설치: 플러그인 저장소를 `~/.claude/skills/alice`에 clone한다(`alice@skills-dir`로 자동 로드). 설치·갱신 뒤에는 새 세션을 연다. 스킬은 `/alice:autopilot`.
-- [ ] 상태줄(선택): `~/.claude/settings.json`의 `statusLine`을 `{"type":"command","command":"$HOME/.claude/skills/alice/skills/autopilot/scripts/statusline-tee.sh"}`로 둔다. 쓰던 상태줄 명령이 있으면 앞에 `ALICE_STATUSLINE_BASE=<그 명령> `을 붙인다. 없으면 Claude 잔량을 보지 않고 쓴다.
+- [ ] 설치는 [README](../../README.md)를 따른다. 설치·갱신 뒤 새 세션에서 `/alice:init`을 실행하면 실제 플러그인 루트와 허용 목록 제안이 나온다. 플러그인 루트에는 `.claude-plugin/plugin.json`이 있다.
+- [ ] 상태줄(선택)은 `/alice:init`의 제안에서 실제 경로가 든 `statusLine`을 `~/.claude/settings.json`에 넣는다. 쓰던 상태줄 명령이 있으면 `command` 앞에 `ALICE_STATUSLINE_BASE='<그 명령>' `을 붙인다. 상태줄을 설정하지 않으면 Claude 잔량을 보지 않고 쓴다.
 - [ ] 계획 파일: 행 형식은 `scripts/ap-config.sh --table`의 `계획 파일` 줄이고, 줄 끝에 `— 영역: <glob> — 등급: 상|중|하`를 더한다. 등급이 없으면 `dispatch.sh`가 거부한다(계획 형식 검사가 없는 프로젝트만 `--grade`). 공통 형식은 `scripts/plan-lint.sh`가, 프로젝트 고유 규칙은 프로젝트 `검사`·`문서 검사`가 검사한다.
 - [ ] 모델 표: `~/.config/alice/models.tsv`에 쓸 도구와 모델을 적는다(`/alice:init`이 제안한다). 탭으로 나눈 `도구 상 중 자문` 칸(끝에 `하`를 더할 수 있다)이고 쓰지 않을 역할은 `-`. 실행자는 주간 잔량이 가장 많은 도구부터 쓴다. 예:
 
@@ -12,7 +12,7 @@
   ```
 
   파일이 없으면 claude만 쓴다. 켠 도구의 명령이 PATH에 없으면 `ap-start.sh`·`dispatch.sh`가 exit 2로 멈춘다. 확인: `scripts/models.sh table`·`check`.
-- [ ] 허용 목록: 무인으로 도는 명령은 플러그인 스크립트(`~/.claude/skills/alice/skills/autopilot/scripts/*`), 설정의 검사 명령, 상태를 읽는 git 명령, 모델 표에 켠 도구의 CLI다. 저장소 밖에 효과를 내는 일(push·PR)은 플러그인 스크립트가 하니 따로 허용하지 않는다.
+- [ ] 허용 목록은 `/alice:init`이 보여 주는 스크립트별 `Bash(<절대 경로> *)` 규칙을 이 기계의 Claude Code 설정 `permissions.allow`에 추가한다. 스크립트는 규칙에 표시된 경로 표기 그대로 실행한다. 공백이 있는 경로는 `'/path/plugin copy/skills/autopilot/scripts/ap-start.sh'`처럼 인용된다. 그 밖에 무인으로 돌릴 명령은 설정의 검사 명령, 상태를 읽는 git 명령, 모델 표에 켠 도구의 CLI다. 저장소 밖에 효과를 내는 일(push·PR)은 플러그인 스크립트가 한다. 플러그인 경로가 바뀌면 상태줄과 허용 목록의 경로를 갱신한다.
 - [ ] CLAUDE.md `## autopilot` 절: 키 목록은 `scripts/ap-config.sh --table`, 확인은 `--check`.
 - [ ] 필요하면 `환경 준비`(의존성 설치)와 `환경 진단`을 설정한다. `환경 준비`는 새 worktree와 대상 갱신 뒤마다 돌므로 반복 실행해도 안전해야 한다.
 - [ ] 검사 시간(선택): `row-check.sh`는 자기 기준선보다 검사가 크게 느려지면 경고한다. 절대 목표가 있으면 `검사 목표 시간`(초)을 둔다.

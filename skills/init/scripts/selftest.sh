@@ -10,6 +10,23 @@ row='- [ ] INIT-1 경계 검사 — 인수: go test ./internal/arch — 의존: 
 rule='| 저장소 교체를 위해 코어 의존을 제한한다. | 예정 INIT-1 · 경계 시험 |'
 opts=(--row "$row" '어댑터를 교체할 수 있어야 한다.' --rule "$rule")
 
+plugin="$(cd "$scratch" && pwd -P)/market install/alice"
+mkdir -p "$plugin/skills"
+cp -R "$here/../../init" "$here/../../autopilot" "$plugin/skills/"
+git init -q "$scratch/install-test"
+"$plugin/skills/init/scripts/init.sh" --root "$scratch/install-test" --check-cmd true \
+  > "$scratch/install-preview" 2> "$scratch/install-advice" || { cat "$scratch/install-advice" >&2; exit 1; }
+grep -Fxq "플러그인 루트: $plugin" "$scratch/install-advice"
+sed -n '/^{/p' "$scratch/install-advice" |
+  jq -e --arg start "Bash('$plugin/skills/autopilot/scripts/ap-start.sh' *)" \
+    --arg directory "Bash('$plugin/skills/autopilot/scripts'/*)" \
+    --arg statusline "'$plugin/skills/autopilot/scripts/statusline-tee.sh'" \
+    '(.permissions.allow | index($start) != null and index($directory) == null) and
+     .statusLine == {type: "command", command: $statusline}' > /dev/null
+grep -q '^+++ CLAUDE.md$' "$scratch/install-preview"
+test ! -e "$scratch/install-test/.claude"
+echo "ok 임의 설치 경로의 허용 목록 제안"
+
 fixture() {
   local id=$1 manifest=$2 data=$3 language=$4 command=$5
   local root="$scratch/$id"

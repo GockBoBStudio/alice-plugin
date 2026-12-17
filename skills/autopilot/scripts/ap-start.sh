@@ -173,7 +173,9 @@ else
   rc=10
 fi
 if [ -n "$miss" ]; then
-  echo "claude-hook.sh가 받지 않는 도구:$miss. 플러그인 alice를 켜거나(claude plugin enable alice@skills-dir), .claude/settings.json의 hooks.PreToolUse에 {\"matcher\":\"Bash|Agent|SendMessage\",\"hooks\":[{\"type\":\"command\",\"command\":\"$here/claude-hook.sh\"}]}를 더한다"
+  echo "claude-hook.sh가 받지 않는 도구:$miss. claude plugin list에서 alice의 ID를 확인해 claude plugin enable <ID>를 실행하거나, .claude/settings.json의 hooks.PreToolUse에 아래 항목을 더한다"
+  echo "$(jq -cn --arg path "$here/claude-hook.sh" \
+    '{matcher:"Bash|Agent|SendMessage",hooks:[{type:"command",command:($path | @sh)}]}')"
   rc=10
 fi
 
