@@ -49,7 +49,6 @@ description: 사용자가 자리를 비운 동안 계획 파일의 남은 행을
    - 행 브랜치에 변경이 하나도 없어도 exit 1이다: dispatch 출력을 보고 다시 위임한다(권한 거부면 `--skip`). 변경이 없는 게 맞는 행(저장소 밖 작업)만 `--allow-empty`.
    - 통과 출력의 검사 시간 경고는 제출 보고에 옮기고, 그 행이 느린 시험을 더했으면 수정 지시로 줄인다.
    - 통과하면 `row-commit.sh <행> --preview`로 영역 밖 새 경로를 확인하고 `row-commit.sh <행> -m "<제목>"`으로 커밋한다. `git add -A`로 직접 커밋하지 않는다. 산출물은 `--exclude <경로>`나 `.gitignore` 제안으로 빼고, worktree를 깨끗하게 한 뒤 검사 대상이 달라졌으면 다시 검사한다. 영역 밖이어도 필요한 파일은 제출 보고에 경로와 이유를 적는다.
-   - 인수가 먼저 실패함을 보인 커밋을 `rowstate.sh set <행> red=<커밋>`으로 적는다.
 3. 검수는 [검수 스킬](../review/SKILL.md)의 순서대로 한다(`review-check.sh` → 새 문맥 검수자 → 첫 전체 검수에서만 적대적 갈래·주석 점검 → `verdict.sh finalize --reversible true|false --reversible-why <근거>`). 비가역이면 승인 없이는 PASS가 아니다. 초안에 `error`·`prerequisite`가 있으면 검수자를 부르지 않고 ERROR·ESCALATE로 확정한다(§4). 검수자에게 작업 세션의 대화를 넘기지 않는다. 주의사항도 diff와 대조해, 어겼으면 지적으로 넣고 행에 적는다. 서브에이전트가 작업 폴더를 쓰면 "`mktemp -d`로 새로 만든 디렉터리만 쓰고 지운다"를 지시에 넣는다(지움 가드는 Claude 서브에이전트의 Bash만 덮으니 `ask.sh`로 부르는 갈래에도 같은 지시를 넣는다).
 4. 판정(`verdict.sh` 종료 코드):
    - 0 PASS → 5.
@@ -67,7 +66,7 @@ description: 사용자가 자리를 비운 동안 계획 파일의 남은 행을
 - 슬롯이 비면 다음 행을 고르고, 행마다 §3 고리를 따로 한 단계씩 돈다(§3 턴 규칙).
 
 ## 3b. PR 모드 (설정 `검수 환경`: `github-pr`)
-§3의 1·2(위임, 검사, 커밋, red 기록)는 같고, 3~5 대신 PR 검수 job이 검수·병합한다([GitHub PR 검수](../review/github/README.md)). 로컬 검수를 덧붙이지 않는다.
+§3의 1·2(위임, 검사, 커밋)는 같고, 3~5 대신 PR 검수 job이 검수·병합한다([GitHub PR 검수](../review/github/README.md)). 로컬 검수를 덧붙이지 않는다.
 1. 제출 보고(바꾼 것·인수 결과·남긴 것, T2 결정 줄)를 `mktemp -d` 디렉터리의 파일로 쓰고 `pr-row.sh submit <행> --report <파일>`. exit 31(`PR 직렬`: 다른 행이 PR 대기)이면 그 행은 커밋까지 해 둔 채 두고, 앞 행의 wait가 끝나면 하나씩 낸다(앞 행이 병합됐으면 `pr-row.sh update <행>` → `row-check.sh <행>` → submit). 직렬은 제출만이고 구현·검사는 계속 병렬이다. 재작업 뒤에는 같은 PR에 다시 submit한다.
 2. submit 직후 같은 턴에 `pr-row.sh wait <행>`을 백그라운드로 띄우고 턴을 끝낸다(필수). 종료 코드대로 한다:
    - 0 병합됨 → 다음 행.
