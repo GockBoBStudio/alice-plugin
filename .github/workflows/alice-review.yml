@@ -86,6 +86,7 @@ jobs:
           name: alice-gate-linux
           path: ${{ runner.temp }}/alice-gate/gate-linux
           if-no-files-found: ignore
+          retention-days: 30   # QA 스크린샷 사본이 들어 있다. alice-qa 브랜치와 같은 30일
           overwrite: true
 
   gate-macos:
@@ -134,6 +135,7 @@ jobs:
           name: alice-gate-macos
           path: ${{ runner.temp }}/alice-gate/gate-macos
           if-no-files-found: ignore
+          retention-days: 30   # QA 스크린샷 사본이 들어 있다. alice-qa 브랜치와 같은 30일
           overwrite: true
 
   judge:
@@ -202,4 +204,5 @@ jobs:
           name: alice-review-${{ github.event.pull_request.number }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/alice-review
           if-no-files-found: ignore
+          retention-days: 30   # QA 스크린샷 사본이 들어 있다. alice-qa 브랜치와 같은 30일
           overwrite: true

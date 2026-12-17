@@ -3959,7 +3959,29 @@ t_gh-split() {
   expect "plan-lint: 모르는 능력을 거부" 1 "능력 \"windows\"" "$here/plan-lint.sh" --root "$d"
   printf '#!/bin/bash\ncat >/dev/null\necho called >> "%s/ghs-rev-calls"\nprintf "%%s" "$FAKE_REPLY"\n' "$sandbox" > "$fk"; chmod +x "$fk"
   mkdir -p "$fb"
-  printf '#!/bin/bash\ncase "$1 $2" in "pr view") cat "%s/ghs-view.json" ;; "api "*check-runs*) cat "%s/ghs-ci" ;; "api repos/{owner}/{repo}") echo o/r ;; "api -X") echo "$*" >> "%s/ghs-api-x" ;; "api "*) cat "%s/ghs-base" ;; esac\nexit 0\n' "$sandbox" "$sandbox" "$sandbox" "$sandbox" > "$fb/gh"; chmod +x "$fb/gh"
+  # 가짜 gh: -X 호출은 인자와 --input - 본문을 ghs-api-x에 적고 --jq .sha면 sha를 지어 낸다. alice-qa 브랜치 상태는 ghs-qa-* 파일로 꾸민다
+  cat > "$fb/gh" <<GHEOF
+#!/bin/bash
+S="$sandbox"
+GHEOF
+  cat >> "$fb/gh" <<'GHEOF'
+a="$*"
+[ "$1 $2" != "pr view" ] || { cat "$S/ghs-view.json"; exit 0; }
+case "$a" in
+  "api "*check-runs*) cat "$S/ghs-ci" ;;
+  "api repos/{owner}/{repo}"*) echo o/r ;;
+  "api -X "*) { echo "$a"; case " $a " in *" --input - "*) cat ;; esac; } >> "$S/ghs-api-x"
+    case "$a" in *"--jq .sha"*) echo "sha-$RANDOM" ;; esac ;;
+  "api repos/o/r/git/ref/heads/alice-qa"*) [ -s "$S/ghs-qa-tip" ] || exit 1; cat "$S/ghs-qa-tip" ;;
+  "api repos/o/r/git/commits/"*) echo tree-tip ;;
+  "api repos/o/r/contents/.since"*) [ -s "$S/ghs-qa-since" ] || exit 1; base64 < "$S/ghs-qa-since" ;;
+  "api repos/o/r/git/trees/"*) cat "$S/ghs-qa-tree" 2>/dev/null ;;
+  "api repos/o/r/pulls/"*) n=$(printf '%s' "$a" | sed 's#^api repos/o/r/pulls/\([0-9]*\).*#\1#'); cat "$S/ghs-qa-pr-$n" 2>/dev/null || echo keep ;;
+  "api "*) cat "$S/ghs-base" ;;
+esac
+exit 0
+GHEOF
+  chmod +x "$fb/gh"
   echo '[]' > "$sandbox/ghs-comments.json"
   mkpr() {
     base=$(git -C "$d" rev-parse main)
@@ -4097,7 +4119,19 @@ EOF
   expect "검수자 지시에 QA 보고(PR 쪽 자료 표시)" 0 "AI 실사용 QA 보고 (PR 쪽 자료" cat "$o/prompt-Q1.md"
   expect "검수자 지시의 스크린샷은 judge가 받은 절대 경로" 0 "- 스크린샷 $(cd "$gs" && pwd -P)/linux/qa/shots/01-start.png: 처음 화면" cat "$o/prompt-Q1.md"
   expect "코멘트에 QA 절과 alice-qa 브랜치 이미지" 0 'https://github.com/o/r/blob/alice-qa/pr-5/' cat "$o/comment.md"
-  expect "스크린샷을 contents API로 alice-qa 브랜치에 올렸다" 0 "PUT repos/o/r/contents/pr-5/" cat "$sandbox/ghs-api-x"
+  expect "스크린샷을 blob으로 올렸다" 0 "POST repos/o/r/git/blobs" cat "$sandbox/ghs-api-x"
+  expect "QA 한 번 = 커밋 하나: 새 브랜치에 .since와 pr-5 경로" 0 "1 .since pr-5/" sh -c 'grep -c "POST repos/o/r/git/commits" "$1" | tr -d "\n"; printf " "; grep -o "\.since" -m1 "$1" | head -1 | tr -d "\n"; printf " "; grep -o "pr-5/" -m1 "$1" | head -1' _ "$sandbox/ghs-api-x"
+  expect "브랜치가 없으면 ref를 만든다" 0 "POST repos/o/r/git/refs " cat "$sandbox/ghs-api-x"
+  expect "코멘트에 보관 기간 안내" 0 "30일쯤 지나면 지워져" cat "$o/comment.md"
+  # 정리: .since가 없는 옛 브랜치 → 열린·최근 PR(pr-1)만 남기고 버린 PR(pr-2)은 빼서 부모 없이 강제로 새로 만든 뒤, 그 위에 강제 없이 커밋을 잇는다
+  echo tip-old > "$sandbox/ghs-qa-tip"; printf 'pr-1\tt1\npr-2\tt2\n' > "$sandbox/ghs-qa-tree"; echo drop > "$sandbox/ghs-qa-pr-2"; rm -f "$sandbox/ghs-api-x"
+  expect "judge: 옛 alice-qa를 정리하고 올린다" 0 "판정 PASS" run judge --gates "$gs"
+  expect "정리: pr-1 남김, pr-2 버림, 강제 갱신 뒤 강제 없는 갱신" 0 "1개 남김, 1개 버림|true|false" sh -c 'grep -o "1개 남김, 1개 버림" -m1 "$1" | head -1 | tr -d "\n"; printf "|"; grep -o "\"force\": [a-z]*" "$1" | sed "s/.*: //" | tr "\n" "|" | sed "s/|$//"' _ "$sandbox/ghs-api-x"
+  expect "정리한 tree에 pr-2가 없다" 1 "" grep -F '"path": "pr-2"' "$sandbox/ghs-api-x"
+  date -u +%s > "$sandbox/ghs-qa-since"; rm -f "$sandbox/ghs-api-x"
+  expect "judge: 만든 지 7일 안이면 정리하지 않는다" 0 "판정 PASS" run judge --gates "$gs"
+  expect "정리 없음: 강제 갱신이 없다" 1 "" grep -F '"force": true' "$sandbox/ghs-api-x"
+  rm -f "$sandbox/ghs-qa-tip" "$sandbox/ghs-qa-tree" "$sandbox/ghs-qa-pr-2" "$sandbox/ghs-qa-since"
   jq '.qa.shots += [{"file":"qa/shots/../../../etc/passwd","caption":"x"},{"file":"qa/shots/none.png","caption":"y"}]' "$gs/linux/gate.json" > "$gs/q.t" && mv "$gs/q.t" "$gs/linux/gate.json"
   run judge --gates "$gs" >/dev/null 2>&1
   expect "judge: 스크린샷 경로가 qa/shots 밖이거나 없는 파일이면 버린다" 0 "" sh -c '! grep -q "passwd\|none.png" "$1"' _ "$o/prompt-Q1.md"

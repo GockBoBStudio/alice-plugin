@@ -52,22 +52,71 @@ lib=$(cd "$here/../../autopilot/scripts" && pwd) || { echo "gh-review: 플러그
 die() { echo "gh-review: $*" >&2; exit 2; }
 say() { echo "gh-review: $*" >&2; }
 # qa_publish: $qa_json의 스크린샷을 alice-qa 브랜치에 올리고 "<file><TAB><이미지 주소>"를 $qa_urls에 쓴다(judge, 쓰기 권한이 있을 때)
+# QA 한 번 = 커밋 하나(git data API). 긴 변 1280px로 줄여 올린다. 올리기 전에 qa_rotate가 주 1회 브랜치를 새로 만든다
 qa_publish() {
-  local repo ref=alice-qa t c dest file path
+  local repo ref=alice-qa tip btree tree c path file dest src blob i ok="" n=0
   repo=$(gh api "repos/{owner}/{repo}" --jq .full_name) || return 1
-  if ! gh api "repos/$repo/git/ref/heads/$ref" >/dev/null 2>&1; then
-    t=$(jq -n '{tree: [{path: "README.md", mode: "100644", type: "blob", content: "alice 검수의 AI 실사용 QA 스크린샷. 판정 코멘트가 이미지로 건다. main과 이력이 없고 지워도 된다(옛 코멘트의 이미지가 깨진다).\n"}]}' |
-        gh api -X POST "repos/$repo/git/trees" --input - --jq .sha) || return 1
-    c=$(jq -n --arg t "$t" '{message: "alice-qa: 스크린샷 브랜치", tree: $t, parents: []}' | gh api -X POST "repos/$repo/git/commits" --input - --jq .sha) || return 1
-    jq -n --arg c "$c" --arg r "refs/heads/$ref" '{ref: $r, sha: $c}' | gh api -X POST "repos/$repo/git/refs" --input - >/dev/null ||
-      gh api "repos/$repo/git/ref/heads/$ref" >/dev/null || return 1
-  fi
+  qa_rotate "$repo" "$ref" || say "alice-qa 정리를 건너뛴다(다음 판정에서 다시 한다)"
+  : > "$tmp/qa-entries"; : > "$tmp/qa-urls-new"
   while IFS=$'\t' read -r path file; do
     dest="pr-${pr}/${head:0:12}-${GITHUB_RUN_ID:-local}-${GITHUB_RUN_ATTEMPT:-1}/${qa_plat}-${file##*/}"
-    { printf '{"message":"alice-qa: PR %s %s","branch":"%s","content":"' "$pr" "${head:0:12}" "$ref"; base64 < "$path" | tr -d '\n'; printf '"}'; } > "$tmp/qa-put.json"
-    gh api -X PUT "repos/$repo/contents/$dest" --input "$tmp/qa-put.json" >/dev/null || return 1
-    printf '%s\t%s\n' "$file" "https://github.com/$repo/blob/$ref/$dest?raw=true" >> "$qa_urls"
+    n=$((n + 1)); src="$tmp/qa-shrink-$n.png"
+    # 줄일 도구(ImageMagick)가 없거나 줄여도 더 크면 원본을 올린다
+    { command -v magick >/dev/null && magick "$path" -resize '1280x1280>' -strip "$src" 2>/dev/null; } ||
+      { command -v convert >/dev/null && convert "$path" -resize '1280x1280>' -strip "$src" 2>/dev/null; } || src="$path"
+    [ ! -s "$src" ] || [ "$(wc -c < "$src")" -lt "$(wc -c < "$path")" ] || src="$path"
+    blob=$({ printf '{"encoding":"base64","content":"'; base64 < "$src" | tr -d '\n'; printf '"}'; } | gh api -X POST "repos/$repo/git/blobs" --input - --jq .sha) || return 1
+    [ -n "$blob" ] || return 1
+    jq -n --arg p "$dest" --arg s "$blob" '{path: $p, mode: "100644", type: "blob", sha: $s}' >> "$tmp/qa-entries"
+    printf '%s\t%s\n' "$file" "https://github.com/$repo/blob/$ref/$dest?raw=true" >> "$tmp/qa-urls-new"
   done < <(printf '%s' "$qa_json" | jq -r '.shots[] | [.path, .file] | @tsv')
+  # 판정 job이 여럿이면 브랜치 끝이 움직인다: 강제 없이 갱신하고 실패하면 새 끝 위에 다시 만든다(정리가 끊은 이력을 다시 잇지 않는다)
+  for i in 1 2 3 4 5; do
+    tip=$(gh api "repos/$repo/git/ref/heads/$ref" --jq .object.sha 2>/dev/null) || tip=""
+    btree=""; [ -z "$tip" ] || btree=$(gh api "repos/$repo/git/commits/$tip" --jq .tree.sha) || return 1
+    tree=$(jq -s --arg b "$btree" --argjson base "$(qa_base_files)" 'if $b != "" then {base_tree: $b, tree: .} else {tree: ($base + .)} end' "$tmp/qa-entries" |
+      gh api -X POST "repos/$repo/git/trees" --input - --jq .sha) && [ -n "$tree" ] || return 1
+    c=$(jq -n --arg t "$tree" --arg p "$tip" --arg m "alice-qa: PR $pr ${head:0:12} ($qa_plat)" '{message: $m, tree: $t, parents: (if $p != "" then [$p] else [] end)}' |
+      gh api -X POST "repos/$repo/git/commits" --input - --jq .sha) && [ -n "$c" ] || return 1
+    if [ -n "$tip" ]; then
+      jq -n --arg c "$c" '{sha: $c, force: false}' | gh api -X PATCH "repos/$repo/git/refs/heads/$ref" --input - >/dev/null 2>&1 && { ok=1; break; }
+    else
+      jq -n --arg c "$c" --arg r "refs/heads/$ref" '{ref: $r, sha: $c}' | gh api -X POST "repos/$repo/git/refs" --input - >/dev/null 2>&1 && { ok=1; break; }
+    fi
+    sleep "$i"
+  done
+  [ -n "$ok" ] || { echo "alice-qa 브랜치를 갱신하지 못했다(다른 판정과 5번 겹침)" >&2; return 1; }
+  cat "$tmp/qa-urls-new" >> "$qa_urls"
+}
+# qa_base_files: 브랜치를 처음 만들거나 새로 만들 때 넣는 README와 .since(만든 시각, epoch 초). 출력은 tree 항목 JSON 배열
+qa_base_files() {
+  jq -nc --arg since "$(date -u +%s)" '[
+    {path: "README.md", mode: "100644", type: "blob", content: "alice 검수의 AI 실사용 QA 스크린샷. 판정 코멘트가 이미지로 건다. main과 이력이 없다.\n판정 job이 주 1회 이 브랜치를 새로 만든다: 열린 PR과 닫힌 지 30일 안의 PR 폴더만 남기고 이력을 버린다. 지워진 PR의 코멘트 이미지는 깨진다.\n"},
+    {path: ".since", mode: "100644", type: "blob", content: ($since + "\n")}]'
+}
+# qa_rotate <repo> <ref>: 브랜치를 만든 지(.since) 7일이 넘었으면 열린 PR과 닫힌 지 30일 안의 PR 폴더만 남겨 부모 없는 커밋으로 새로 만든다(강제 갱신).
+# 폴더(tree)는 sha로 다시 쓰므로 이미지를 다시 올리지 않는다. PR 상태를 못 읽으면 그 폴더는 남긴다. .since가 없는 옛 브랜치는 바로 새로 만든다
+qa_rotate() {
+  local repo="$1" ref="$2" tip since now name sha num st keep="[]" kept=0 dropped=0 tree c
+  tip=$(gh api "repos/$repo/git/ref/heads/$ref" --jq .object.sha 2>/dev/null) || return 0
+  [ -n "$tip" ] || return 0
+  now=$(date -u +%s)
+  since=$(gh api "repos/$repo/contents/.since?ref=$ref" --jq .content 2>/dev/null | base64 -d 2>/dev/null | tr -dc '0-9') || since=""
+  [ -n "$since" ] || since=0
+  [ $((now - since)) -ge $((7 * 86400)) ] || return 0
+  tree=$(gh api "repos/$repo/git/commits/$tip" --jq .tree.sha) && [ -n "$tree" ] || return 1
+  while IFS=$'\t' read -r name sha; do
+    case "$name" in pr-[0-9]*) num="${name#pr-}" ;; *) continue ;; esac
+    st=$(gh api "repos/$repo/pulls/$num" --jq 'if .state == "open" then "keep" elif ((.closed_at // "") != "" and ((.closed_at | fromdateiso8601) > (now - 2592000))) then "keep" else "drop" end' 2>/dev/null) || st=keep
+    if [ "$st" = drop ]; then dropped=$((dropped + 1)); continue; fi
+    kept=$((kept + 1))
+    keep=$(printf '%s' "$keep" | jq -c --arg p "$name" --arg s "$sha" '. + [{path: $p, mode: "040000", type: "tree", sha: $s}]')
+  done < <(gh api "repos/$repo/git/trees/$tree" --jq '.tree[] | select(.type == "tree") | [.path, .sha] | @tsv')
+  tree=$(jq -n --argjson k "$keep" --argjson b "$(qa_base_files)" '{tree: ($b + $k)}' | gh api -X POST "repos/$repo/git/trees" --input - --jq .sha) && [ -n "$tree" ] || return 1
+  c=$(jq -n --arg t "$tree" --arg m "alice-qa: 새로 만듦(PR 폴더 ${kept}개 남김, ${dropped}개 버림)" '{message: $m, tree: $t, parents: []}' |
+    gh api -X POST "repos/$repo/git/commits" --input - --jq .sha) && [ -n "$c" ] || return 1
+  jq -n --arg c "$c" '{sha: $c, force: true}' | gh api -X PATCH "repos/$repo/git/refs/heads/$ref" --input - >/dev/null || return 1
+  say "alice-qa를 새로 만들었다: PR 폴더 ${kept}개 남김, ${dropped}개 버림"
 }
 command -v jq >/dev/null || die "jq가 필요하다"
 
@@ -462,7 +511,7 @@ if [ "$qa_json" != null ]; then
     | "#### AI 실사용 QA (\($plat)): **\(.result // .state)**\n\n- 확인할 것: \($scn | gsub("\n"; " "))\n- \(.summary // .error // "" | gsub("\n"; " "))"
       + ([.findings[] | "\n- 발견: \(.claim | gsub("\n"; " "))" + (if .screenshot then " (`\(.screenshot)`)" else "" end)] | join(""))
       + (if (.shots | length) == 0 then ""
-         elif $pub == "ok" then "\n\n" + ([.shots[] | "<img src=\"\($u[.file])\" width=\"480\" alt=\"\(.caption | gsub("\""; "&quot;"))\"><br><sub>\(.file | split("/") | last): \(.caption)</sub>"] | join("\n\n"))
+         elif $pub == "ok" then "\n\n" + ([.shots[] | "<img src=\"\($u[.file])\" width=\"480\" alt=\"\(.caption | gsub("\""; "&quot;"))\"><br><sub>\(.file | split("/") | last): \(.caption)</sub>"] | join("\n\n")) + "\n\n<sub>스크린샷은 alice-qa 브랜치에 있다. PR이 닫히고 30일쯤 지나면 지워져 이미지가 깨진다(artifact도 30일 보관).</sub>"
          else "\n- 스크린샷 \(.shots | length)장: artifact alice-gate-\($plat)의 qa/shots" + (if $run != "" then " (\($run))" else "" end) + (if $pub != "" then " · 이미지로 올리지 못함: \($pub)" else "" end) end)
       + "\n\n<sub>QA 보고는 게이트(PR 코드가 도는 곳)에서 만들어진 자료다. 판정은 검수자가 코드와 함께 본다.</sub>"')
 fi
