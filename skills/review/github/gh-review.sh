@@ -203,6 +203,13 @@ caps=$("$lib/caps.sh" row --root "$cfg_root" ${row:+"$row"} 2>"$tmp/caps.err") |
 plats=$("$lib/caps.sh" platforms "$caps")
 need_macos=false; case " $plats " in *" macos "*) need_macos=true ;; esac
 ci_checks=$("$lib/ap-config.sh" --root "$cfg_root" --optional "check runs" 2>"$tmp/ci.err") || die "Could not read the \"check runs\" setting: $(cat "$tmp/ci.err")"
+# With "check runs", acceptance equal to the check command is not run again. The judge reuses the CI result for it.
+dedup_cmd=""
+if [ -n "$ci_checks" ] && [ -n "$row" ] && [ "$("$lib/ap-status.sh" --root "$cfg_root" --accept-kind "$row" 2>/dev/null)" = command ]; then
+  acc_c=$("$lib/ap-status.sh" --root "$cfg_root" --accept-cmd "$row" 2>/dev/null) || acc_c=""
+  chk_c=$("$lib/ap-config.sh" --root "$cfg_root" --optional "check" 2>/dev/null) || chk_c=""
+  [ -z "$acc_c" ] || [ "$acc_c" != "$chk_c" ] || dedup_cmd="$acc_c"
+fi
 # Interactive QA needs both a row verify field and QA setup. Run it on the row's gate platform.
 qa_scn=""; qa_setup=""; qa_url=""; qa_limit=""; qa_plat=""
 [ -z "$row" ] || qa_scn=$("$lib/ap-status.sh" --root "$cfg_root" --qa "$row" 2>/dev/null) || qa_scn=""
@@ -232,6 +239,7 @@ if [ "$mode" = gate ]; then
   # CI-owned checks run on neither gate. Otherwise Linux runs checks and macOS covers platform-specific acceptance and QA.
   { [ -z "$ci_checks" ] && [ "$platform" = linux ]; } || gflags+=(--no-check)
   [ "$platform" != linux ] || [ "$need_macos" != true ] || gflags+=(--no-accept)
+  [ -z "$dedup_cmd" ] || gflags+=(--no-accept)
   [ -z "$no_prep" ] || gflags+=(--no-prep)
   grc=0
   # Run PR code in the gate with tokens removed.
@@ -320,15 +328,16 @@ if [ "$mode" = judge ]; then
     [ -z "$other" ] || { addr "CI checks finished without a pass or fail conclusion: $other"; ci='null'; }
   fi
   # Merge execution results, preferring failures. Use acceptance from the gate that actually ran it.
-  jq -s -c --arg jerr "$jerr" --argjson ci "$ci" --arg names "$ci_checks" '
+  jq -s -c --arg jerr "$jerr" --argjson ci "$ci" --arg names "$ci_checks" --arg dedup "$dedup_cmd" '
+    def ciexit: if all($ci[]; .conclusion == "success" or .conclusion == "skipped" or .conclusion == "neutral") then 0 else 1 end;
     def pick(f): ([.[] | f | select(. != null and .external != true and .exit != 0)] | first) // ([.[] | f | select(. != null and .external != true)] | first) // null;
     {prep: pick(.gates.prep), doctor: pick(.gates.doctor),
      check: (if $names == "" then pick(.gates.check)
              elif $ci == null then null
              else {kind: "CI", cmd: $names, out: null, ci: $ci,
-                   exit: (if all($ci[]; .conclusion == "success" or .conclusion == "skipped" or .conclusion == "neutral") then 0 else 1 end)} end),
-     accept: (([.[] | .gates.accept | select(. != null and .cmd != null)] | (map(select(.exit != 0)) | first) // first)
-              // ([.[] | .gates.accept | select(. != null)] | first)),
+                   exit: ciexit} end),
+     accept: (if $dedup != "" and $ci != null then {kind: "command", cmd: $dedup, out: null, ci: $ci, exit: ciexit} else (([.[] | .gates.accept | select(. != null and .cmd != null)] | (map(select(.exit != 0)) | first) // first)
+              // ([.[] | .gates.accept | select(. != null)] | first)) end),
      prerequisite: ([.[] | .prerequisite | select(. != null)] | first),
      error: ([(if $jerr == "" then empty else $jerr end), (.[] | select(.error != null) | "[\(.platform)] \(.error)")] | if length == 0 then null else join("; ") end),
      platforms: (map({key: .platform, value: {exit, check: .gates.check.exit, accept: .gates.accept.exit}}) | from_entries)}' \
