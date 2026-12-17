@@ -98,7 +98,8 @@ if [ "$platform" = macos ]; then
     dt="${ALICE_QA_SIM_TYPE:-$(printf '%s' "$rts" | jq -r --arg r "$rt" '[.runtimes[] | select(.identifier == $r) | .supportedDeviceTypes[]?
           | select(.productFamily == "iPhone")] | ((map(select(.name | test("^iPhone [0-9]+ Pro$"))) | last) // last) | .identifier // empty')}"
     [ -n "$rt" ] && [ -n "$dt" ] || fail "iOS 런타임·기기 타입을 찾지 못했다(runtime '${rt}', type '${dt}')"
-    sim="alice-e2e-qa-$(LC_ALL=C tr -dc 'a-z0-9' < /dev/urandom | head -c 8)"
+    # 이름의 난수는 정해진 바이트만 읽는다. runner가 SIGPIPE를 무시시키면 BSD tr이 /dev/urandom을 끝없이 읽어 | head가 끝나지 않는다(PR #32·#33 2시간 정지)
+    sim="alice-e2e-qa-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
     udid=$(limited 120 xcrun simctl create "$sim" "$dt" "$rt" 2>"$qd/sim.log") || { udid=""; fail "시뮬레이터를 만들지 못했다: $(tail -c 300 "$qd/sim.log")"; }
     limited 60 xcrun simctl boot "$udid" >>"$qd/sim.log" 2>&1 || fail "시뮬레이터를 켜지 못했다: $(tail -c 300 "$qd/sim.log")"
     limited "${ALICE_QA_BOOT_WAIT:-300}" xcrun simctl bootstatus "$udid" -b >>"$qd/sim.log" 2>&1 || fail "시뮬레이터가 다 켜지지 않았다: $(tail -c 300 "$qd/sim.log")"

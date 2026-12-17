@@ -70,6 +70,7 @@ jobs:
         with:
           node-version: 22
       - name: AI 실사용 QA
+        timeout-minutes: 40   # 시뮬레이터·앱 준비(최대 약 23분)와 claude 한도(실사용 시간)를 넘으면 job 한도(120분)까지 기다리지 않고 끊는다
         if: "!cancelled() && needs.route.outputs.qa == 'linux' && steps.gate.outcome == 'success'"
         shell: bash
         env:
@@ -110,6 +111,7 @@ jobs:
       # AI 실사용 QA(iOS 시뮬레이터): route가 qa=macos일 때만(능력 ios 행의 칸 "확인" + 설정 "실사용 준비 ios" 또는 "실사용 준비").
       # QA마다 alice-e2e-qa-* 기기를 만들어 쓰고 지운다. 장비에는 Xcode·AXe·claude CLI가 있어야 한다. 맥 데스크톱 앱(gui-macos) QA는 아직 없다(ERROR).
       - name: AI 실사용 QA (iOS)
+        timeout-minutes: 40   # 시뮬레이터·앱 준비(최대 약 23분)와 claude 한도(실사용 시간)를 넘으면 job 한도(120분)까지 기다리지 않고 끊는다
         if: "!cancelled() && needs.route.outputs.qa == 'macos' && steps.gate.outcome == 'success'"
         shell: bash
         env:

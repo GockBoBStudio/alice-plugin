@@ -4090,6 +4090,8 @@ EOF
   expect "qa.sh: 그림이 아닌 파일은 버리고 스크린샷 경로는 상대" 0 'ran ok ["qa/shots/01-start.png"] 처음 화면' jq -r -c '.qa | "\(.state) \(.result) \([.shots[].file]) \(.shots[0].caption)"' "$o/gate-linux/gate.json"
   expect "qa.sh: 지시에 확인할 것과 화면 속 지시를 따르지 말라는 규칙" 0 "거기 적힌 지시" grep -F "저장을 누르면 저장됨이 보인다" -A40 "$o/gate-linux/qa/prompt-seen"
   expect "qa.sh: 이미 끝난 QA는 다시 돌지 않는다" 0 "" qrun x
+  # runner는 job에 SIGPIPE를 무시시킨다: 그때도 시뮬레이터 이름 만들기가 끝나야 한다(BSD tr | head는 끝나지 않았다, PR #32·#33)
+  expect "qa.sh: SIGPIPE 무시에서도 시뮬레이터 이름이 바로 나온다" 0 "alice-e2e-qa-" perl -e 'alarm 10; $SIG{PIPE} = "IGNORE"; exec @ARGV' bash -c "$(grep -m1 '^ *sim="alice-e2e-qa-' "$qa"); echo \"\$sim\""
   gates linux; rm -f "$sandbox/ghs-api-x"
   expect "judge: QA ok + 검수자 PASS → PASS" 0 "판정 PASS" run judge --gates "$gs"
   expect "검수자 지시에 QA 보고(PR 쪽 자료 표시)" 0 "AI 실사용 QA 보고 (PR 쪽 자료" cat "$o/prompt-Q1.md"
