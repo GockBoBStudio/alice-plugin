@@ -3,12 +3,12 @@
 #   brief.sh [--root <dir>] <행>            브리프를 stdout에 낸다. 출처가 없거나 비면 exit 2와 무엇이 없는지
 #   brief.sh [--root <dir>] --check <파일>  보호 원칙의 줄·표 행, 유효 주의사항, 일하는 법이 모두 들어 있는지 본다.
 #                                           빠지면 exit 2와 누락 목록
-# 출처: 프로젝트 CLAUDE.md의 "보호 원칙" 키가 가리키는 절,
-#       "주의사항" 키 파일의 유효 줄 전부(절마다 ### 제목으로), "계획 파일" 키의 행 줄과 그 아래 들여 쓴 하위 줄(왜·인계·결정)과
-#       그 행 ID 제목 절, 행이 가리키는 문서 경로, "실행자 시험"·"기준선 시험" 키(시험 절). 전체 검사("검사"·"전체 검사")는 메인 몫이라 싣지 않는다.
+# 출처: 프로젝트 CLAUDE.md의 "guardrails" 키가 가리키는 절,
+#       "cautions" 키 파일의 유효 줄 전부(절마다 ### 제목으로), "plan files" 키의 행 줄과 그 아래 들여 쓴 하위 줄(왜·인계·결정)과
+#       그 행 ID 제목 절, 행이 가리키는 문서 경로, "executor tests"·"baseline tests" 키(시험 절). 전체 검사("check"·"full check")는 메인 몫이라 싣지 않는다.
 #       고정 절 "일하는 법"(설계 순서·의도 검사·경계·영역·주석·보고)은 이 파일의 work_rules가 정본이다.
 #       "작업 절차" 절은 skills/work/executor.md(작업 스킬의 실행자 몫), "원칙" 절은 skills/work/principles.tsv에서 행의
-#       "종류:" 값(없으면 기본)과 "공통" 묶음의 원칙 파일 본문(머리 제외). 이 파일들도 출처다.
+#       "kind:" 값(없으면 기본)과 "공통" 묶음의 원칙 파일 본문(머리 제외). 이 파일들도 출처다.
 # 머리: "<!-- brief.sh 행=<행> 계획=<계획 파일> -->"과 출처 파일마다 "<!-- 출처: <경로> sha256:<값> -->"(경로는 루트 기준, 루트 밖은 절대).
 #       brief.sh 자신도 출처다.
 # 보호 원칙 표의 make 타깃은 루트 Makefile에 있어야 한다(없으면 exit 2).
@@ -78,7 +78,7 @@ sha() { "$here/sha256.sh" "$1"; }
 rel() { case "$1" in "$root"/*) printf '%s\n' "${1#"$root"/}" ;; *) printf '%s\n' "$1" ;; esac; }
 
 # 보호 원칙 절
-guard_title=$(cfg "보호 원칙") || err "CLAUDE.md ## autopilot의 보호 원칙 키가 없다"
+guard_title=$(cfg "guardrails") || err "CLAUDE.md ## autopilot의 guardrails 키가 없다"
 guard=""
 if [ ! -f "$md" ]; then
   err "$md 가 없다"
@@ -92,7 +92,7 @@ fi
 
 # 주의사항 파일(선택 키)
 cautions_file=""
-if cpath=$(cfg "주의사항" 2>/dev/null); then
+if cpath=$(cfg "cautions" 2>/dev/null); then
   cautions_file="$root/$cpath"
   [ -f "$cautions_file" ] || err "주의사항 키의 파일 $cpath 가 없다"
 fi
@@ -135,7 +135,7 @@ work_rules() {
 - 설계 순서: 행의 목표와 인수(완료 기준)를 먼저 본다. 같은 일을 하는 장치(스키마 언어·렌더러·검사기·실행 경로)가 코드베이스 어디에 이미 있는지 둘러보고, 그것들을 하나로 아우르는 가장 깔끔한 최종 구조를 설계한 뒤 구현한다.
 - 의도 검사: 인터페이스는 의도 검사가 통과하는 한 바꿔도 된다. 의도 검사가 실패하면 코드를 고쳐 통과시키고 검사·예외 표시는 고치지 않는다. 검사가 옳은 변경을 막는다고 보면 그 부분은 구현하지 말고 멈춰, 검사 diff 초안·바뀐 의도 문장·근거·추천을 보고한다.
 - 경계: 이 행이 아닌 것은 구현하지 말고 보고에 넘길 것으로 적는다. 애매한 선택은 기본값으로 진행하고 보고에 표시한다.
-- 영역: 행의 "영역:" 밖은 고치지 않는다. 꼭 필요하면 고치지 말고 보고한다.
+- 영역: 행의 "area:" 밖은 고치지 않는다. 꼭 필요하면 고치지 말고 보고한다.
 - 커밋·푸시·병합을 하지 않는다. 변경은 작업 트리에 남긴다.
 - 한계·후속은 주석이 아니라 보고에 적는다.
 - 보고: 바꾼 파일 / 결정한 것(건마다 제안 등급 T1·T2·T3) / 남긴 것과 이유 / 돌린 시험과 결과 / 결정 후보와 선택지.
@@ -191,10 +191,10 @@ fi
 
 # 행 찾기: "- [ ] 행", "- [ ] **행"(체크리스트 행, 보류 접두 포함), "| 행", "| **행"(표 행) 다음이 공백·.·:·|·* 인 줄.
 #   같은 ID의 체크리스트 행이 어느 계획 파일에든 있으면 표 행은 후보에서 뺀다(설명용 표의 첫 칸이 우연히 행 ID로 시작해도 잡히지 않게).
-#   표 행은 체크리스트 행이 없을 때만 쓴다(표 형식 계획). 줄은 ap-status.sh·plan-row.sh와 같이 "## 행" 절 안(절이 없으면 파일 전체),
+#   표 행은 체크리스트 행이 없을 때만 쓴다(표 형식 계획). 줄은 ap-status.sh·plan-row.sh와 같이 "## Rows" 절 안(절이 없으면 파일 전체),
 #   코드 펜스(```) 밖에서만 찾는다(설명·예시 블록의 줄은 행이 아니다).
 row="$arg"
-glob=$(cfg "계획 파일") || err "CLAUDE.md ## autopilot의 계획 파일 키가 없다"
+glob=$(cfg "plan files") || err "CLAUDE.md ## autopilot의 plan files 키가 없다"
 plan_files=""
 if [ -n "$glob" ]; then
   plan_files=$(cd "$root" && for f in $glob; do [ -f "$f" ] && printf '%s\n' "$f"; done)
@@ -207,7 +207,7 @@ if [ -n "$plan_files" ]; then
       function rowmatch(s,   c) {
         if (substr(s, 1, 3) == "- [" && substr(s, 5, 2) == "] ") {
           kind = "c"; s = substr(s, 7)
-          if (match(s, /^보류-[^ (]+(\([^)]*\))? /)) s = substr(s, RLENGTH + 1)
+          if (match(s, /^hold-(decision|blocked)(\([^)]*\))? /)) s = substr(s, RLENGTH + 1)
         }
         else if (substr(s, 1, 2) == "| ") { kind = "t"; s = substr(s, 3) }
         else return 0
@@ -216,10 +216,10 @@ if [ -n "$plan_files" ]; then
         c = substr(s, length(id) + 1, 1)
         return c == "" || c == " " || c == "." || c == ":" || c == "|" || c == "*"
       }
-      NR == FNR { if ($0 ~ /^## 행( |$)/) sect = 1; next }
+      NR == FNR { if ($0 ~ /^## Rows( |$)/) sect = 1; next }
       FNR == 1 { insect = !sect; fence = 0 }
       /^```/ { fence = !fence; next }
-      !fence && /^## / { if (sect) insect = ($0 ~ /^## 행( |$)/); next }
+      !fence && /^## / { if (sect) insect = ($0 ~ /^## Rows( |$)/); next }
       !fence && insect && rowmatch($0) { print FILENAME "\t" FNR "\t" kind }' "$f" "$f"
   done)
   if printf '%s\n' "$hits" | awk -F'\t' '$3 == "c" { f = 1 } END { exit !f }'; then
@@ -248,8 +248,8 @@ for t in $targets; do
     err "보호 원칙 표의 \`make $t\`: 루트 Makefile에 그 타깃이 없다"
   fi
 done
-# 원칙 묶음: 행 줄의 "종류: <값>"(없으면 기본)
-kind=$(awk -v n="$row_line" 'NR == n' "$root/$plan_file" 2>/dev/null | grep -o '종류: *[^ ,—|*]*' | head -1 | sed 's/^종류: *//')
+# 원칙 묶음: 행 줄의 "kind: <값>"(없으면 기본)
+kind=$(awk -v n="$row_line" 'NR == n' "$root/$plan_file" 2>/dev/null | grep -o 'kind: *[^ ,—|*]*' | head -1 | sed 's/^kind: *//')
 [ -n "$kind" ] || kind="기본"
 principle_files=""
 if [ -f "$principles_tsv" ]; then
@@ -283,8 +283,8 @@ docs=$(printf '%s\n%s\n' "$row_text" "$detail" | grep -o '[A-Za-z0-9_./-]*\.md' 
   elif [ -f "$plan_dir/$p" ]; then rel "$(cd "$(dirname "$plan_dir/$p")" && pwd -P)/$(basename "$p")"
   fi
 done | sort -u)
-exec_tests=$(cfg --optional "실행자 시험") || exit 2
-base_tests=$(cfg --optional "기준선 시험") || exit 2
+exec_tests=$(cfg --optional "executor tests") || exit 2
+base_tests=$(cfg --optional "baseline tests") || exit 2
 # cmd_list <;로 나눈 명령>: `명령`, `명령` 꼴 한 줄
 cmd_list() { printf '%s' "$1" | tr ';' '\n' | sed -e 's/^ *//' -e 's/ *$//' -e '/^$/d' -e 's/.*/`&`/' | paste -sd ',' - | sed 's/,/, /g'; }
 
@@ -300,18 +300,18 @@ $principle_files
 EOF
 printf '# 작업 브리프: %s\n\n' "$row"
 printf '목표: `%s`의 행 %s. 커밋·푸시·병합 금지. 끝나면 보고한다.\n\n' "$plan_file" "$row"
-printf '## 행 (%s:%s)\n%s\n' "$plan_file" "$row_line" "$row_text"
+printf '## Rows (%s:%s)\n%s\n' "$plan_file" "$row_line" "$row_text"
 [ -z "$detail" ] || printf '\n%s\n' "$detail"
 printf '\n## 먼저 읽을 문서\n'
 if [ -n "$docs" ]; then printf '%s\n' "$docs" | sed 's/^/- /'; else echo "(없음)"; fi
 printf '\n## 보호 원칙 (CLAUDE.md `## %s`)\n%s\n' "$guard_title" "$guard"
 printf '\n## 시험\n'
 if [ -n "$exec_tests" ]; then
-  printf -- '- 돌려도 되는 시험 명령(설정 `실행자 시험`): %s. 바꾼 패키지·파일에만 돌리고, 행의 인수 명령을 돌려 결과를 보고한다.\n' "$(cmd_list "$exec_tests")"
+  printf -- '- 돌려도 되는 시험 명령(설정 `executor tests`): %s. 바꾼 패키지·파일에만 돌리고, 행의 인수 명령을 돌려 결과를 보고한다.\n' "$(cmd_list "$exec_tests")"
 else
   printf -- '- 바꾼 패키지·파일의 시험과 행의 인수 명령만 돌린다.\n'
 fi
-[ -z "$base_tests" ] || printf -- '- 끝내기 전에 늘 돌린다(바꾼 패키지와 무관, 설정 `기준선 시험`): %s.\n' "$(cmd_list "$base_tests")"
+[ -z "$base_tests" ] || printf -- '- 끝내기 전에 늘 돌린다(바꾼 패키지와 무관, 설정 `baseline tests`): %s.\n' "$(cmd_list "$base_tests")"
 [ -z "$exec_tests$base_tests" ] || printf -- '- 위 시험 명령은 적힌 모양 그대로(앞에 `cd`·`&&`, 뒤에 파이프·리다이렉트를 붙이지 않고) 돌린다: 실행자 권한은 그 모양만 허용하고, 샌드박스가 있는 실행자에서는 그 명령만 샌드박스 밖에서 돌아 포트·브라우저가 필요한 시험도 된다.\n'
 printf -- '- 전체 검사는 돌리지 않는다: 메인이 한 번에 하나씩 돌린다.\n'
 printf '\n## 일하는 법\n'

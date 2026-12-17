@@ -1,5 +1,5 @@
 #!/bin/bash
-# changeset.sh [<행>] [--base <커밋>] [--head <커밋>] [--root <dir>] [--state-dir <dir>] [--t1-paths "<glob...>"] [--no-fold]
+# changeset.sh [<행>] [--base <commit>] [--head <commit>] [--root <dir>] [--state-dir <dir>] [--t1-paths "<glob...>"] [--no-fold]
 # --staged-new <행>: 현재 --root 인덱스의 HEAD 대비 새 경로 중 영역 밖만 줄마다 출력(접기·의도 diff 없이 exit 0).
 # 한 행의 변경 집합을 보고한다(판정은 하지 않는다). 결과는 stdout의 JSON 한 개, 종료 코드는
 #   0   점검할 것 없음(HEAD 그대로, 영역 안, 겹침 없음, T1 후보 없음)
@@ -7,7 +7,7 @@
 #   2   쓰는 법·상태 오류(기준 커밋을 모름, 행이 계획에 없음, 기준이 HEAD의 조상이 아님 등)
 # 기준 커밋: --base, 없으면 행 상태 파일(스키마 정본·읽기·쓰기는 rowstate.sh)의 base.
 # 행이 없으면(--base만) 영역·겹침 점검은 건너뛰고 파일·T1만 낸다.
-# --head <커밋>: 읽기 전용 판정(검수 review-check.sh가 쓴다). 작업 트리 대신 <기준>..<커밋>의 커밋된 변경만 보고, HEAD 이동 접기(1)와
+# --head <commit>: 읽기 전용 판정(검수 review-check.sh가 쓴다). 작업 트리 대신 <기준>..<commit>의 커밋된 변경만 보고, HEAD 이동 접기(1)와
 #   기록한 worktree로 옮겨 가기를 하지 않는다(--no-fold를 겸한다). 의도 diff는 끝 인자로 그 커밋을 받는다(merge-row.sh와 같다).
 #   --root가 본 worktree여도 된다: git 상태·파일을 바꾸지 않는다. 계획 파일·설정은 본 worktree 대신 --root(대상 쪽 트리)에서 읽는다.
 # 하는 일
@@ -15,13 +15,13 @@
 #      상태 파일이 있으면 .folded에 기록한다. --no-fold면 접지 않고 보고만 한다.
 #      행 상태 파일이 기록한 worktree가 아닌 곳에서 부르면 그 worktree로 옮겨 가서 한다(기록한 worktree가 없으면 exit 2).
 #   2. 파일 = git diff --name-only <기준>(커밋·워킹 트리) + untracked.
-#   3. 계획 파일의 그 행 "영역:" glob 밖의 파일. 계획 파일·설정은 대상 브랜치에 선 본 worktree에서 읽는다(행 worktree는
+#   3. 계획 파일의 그 행 "area:" glob 밖의 파일. 계획 파일·설정은 대상 브랜치에 선 본 worktree에서 읽는다(행 worktree는
 #      갈라진 뒤 메인이 대상에 고친 영역을 모른다).
-#   4. 상태 파일이 있는 다른 행(.status가 "완료"가 아닌 것)의 영역에 든 파일.
+#   4. 상태 파일이 있는 다른 행(.status가 "done"가 아닌 것)의 영역에 든 파일.
 #   2'. --head와 행이 있으면(검수): 기준 계획에서 그 행 블록과 그 행에 대한 의존만 지운 글(plan-row.sh record)이
 #       끝의 글과 같으면 파일 목록에서 빼고 row_record에 넣는다. 그 밖의 계획 파일 변경은 영역 점검을 받는다.
-#   5. T1 후보 = 설정 "T1 경로"(또는 --t1-paths) glob에 걸린 파일, 그리고 설정 "의도 diff" 명령
-#      (<기준 커밋>을 기준으로 바꿔 돌림)의 비어 있지 않은 출력. 의도 diff 명령이 실패해도 판단 사유다.
+#   5. T1 후보 = 설정 "t1 paths"(또는 --t1-paths) glob에 걸린 파일, 그리고 설정 "intent diff" 명령
+#      (<base>을 기준으로 바꿔 돌림)의 비어 있지 않은 출력. 의도 diff 명령이 실패해도 판단 사유다.
 # glob 형식: ** 여러 디렉터리, * 한 이름 안, ? 한 글자, [..], {a,b}, 끝 / 는 그 디렉터리 아래 전부,
 #   글자만 있으면 그 경로 또는 그 디렉터리 아래. 영역은 쉼표(중괄호 밖)로 나열한다.
 main() {
@@ -58,7 +58,10 @@ main_wt=$(cd "$main_wt" 2>/dev/null && pwd -P) || die "본 worktree를 찾지 �
 # rs <명령...>: 행 상태 파일 도우미. 상태 디렉터리 기본값도 거기서 정한다
 rs() { "$here/rowstate.sh" --root "$root" ${state_dir:+--state-dir "$state_dir"} "$@"; }
 have_state=false
-{ [ -z "$row" ] || ! rs exists "$row"; } || have_state=true
+if [ -n "$row" ]; then
+  state_rows=$(rs rows) || exit 2
+  if grep -Fxq -- "$row" <<< "$state_rows"; then have_state=true; fi
+fi
 
 # jl: 줄 목록을 JSON 문자열 배열로
 jl() { printf '%s\n' "$1" | jq -Rn '[inputs | select(length > 0)]'; }
@@ -69,32 +72,32 @@ jl() { printf '%s\n' "$1" | jq -Rn '[inputs | select(length > 0)]'; }
 plan_area() {
   local glob
   local -a files
-  glob=$("$here/ap-config.sh" --root "$main_wt" "계획 파일") || return 2
+  glob=$("$here/ap-config.sh" --root "$main_wt" "plan files") || return 2
   local IFS=
   shopt -s nullglob
   files=("$main_wt"/$glob)
   shopt -u nullglob
   [ "${#files[@]}" -gt 0 ] || return 3
   awk -v id="$1" -v mode="${2:-}" '
-  FNR == 1 { sect = 0; fence = 0; while ((getline l < FILENAME) > 0) if (l ~ /^## 행( |$)/) { sect = 1; break }; close(FILENAME); insect = !sect }
+  FNR == 1 { sect = 0; fence = 0; while ((getline l < FILENAME) > 0) if (l ~ /^## Rows( |$)/) { sect = 1; break }; close(FILENAME); insect = !sect }
   /^```/ { fence = !fence; next }
   fence { next }
-  /^## / { if (sect) insect = ($0 ~ /^## 행( |$)/); next }
+  /^## / { if (sect) insect = ($0 ~ /^## Rows( |$)/); next }
   !insect { next }
   /^- \[ \] / {
     s = substr($0, 7)
-    sub(/^보류-[^ (]+(\([^)]*\))? /, "", s)
+    sub(/^hold-(decision|blocked)(\([^)]*\))? /, "", s)
     split(s, w, " ")
     if (w[1] "" != id "") next
     found = 1
     if (mode == "body") {
       sub(/^[^ ]+ */, "", s)
-      sub(/ — (인수|의존|영역|등급|능력|확인):.*/, "", s)
+      sub(/ — (accept|depends|area|grade|caps|verify):.*/, "", s)
       print s
       exit
     }
     n = split(s, parts, " — ")
-    for (j = 2; j <= n; j++) if (sub(/^영역: +/, "", parts[j])) break
+    for (j = 2; j <= n; j++) if (sub(/^area: +/, "", parts[j])) break
     if (j > n) next
     rest = parts[j]
     depth = 0; cur = ""
@@ -174,7 +177,7 @@ fi
 # ---- 2'. PR 모드 완료 기록(행 블록·의존 삭제만)
 record=""
 if [ -n "$head_arg" ] && [ -n "$row" ] && [ -n "$files" ]; then
-  pglob=$("$here/ap-config.sh" --root "$main_wt" "계획 파일") || exit 2
+  pglob=$("$here/ap-config.sh" --root "$main_wt" "plan files") || exit 2
   pfiles=$(printf '%s\n' "$files" | gfilter match "$pglob")
   while IFS= read -r f; do
     [ -n "$f" ] || continue
@@ -216,9 +219,9 @@ if [ -n "$row" ]; then
       }
       $0 in names { print }' <<< "$outside") || exit 2
   fi
-  for oid in $(rs rows); do
+  for oid in $state_rows; do
     [ "$oid" != "$row" ] || continue
-    [ "$(rs get "$oid" status)" != "완료" ] || continue
+    [ "$(rs get "$oid" status)" != "done" ] || continue
     oarea=$(plan_area "$oid") || continue
     [ -n "$oarea" ] || continue
     hit=$(printf '%s\n' "$files" | gfilter match "$oarea")
@@ -227,18 +230,18 @@ if [ -n "$row" ]; then
 fi
 
 # ---- 5. T1 후보
-if [ "$t1_set" -eq 1 ]; then t1_globs="$t1_override"; else t1_globs=$("$here/ap-config.sh" --root "$main_wt" "T1 경로" 2>/dev/null) || t1_globs=""; fi
+if [ "$t1_set" -eq 1 ]; then t1_globs="$t1_override"; else t1_globs=$("$here/ap-config.sh" --root "$main_wt" "t1 paths" 2>/dev/null) || t1_globs=""; fi
 t1=""
 if [ -n "$t1_globs" ]; then
   t1=$(printf '%s\n' "$files" | gfilter match "$(printf '%s\n' "$t1_globs" | tr -s ' ' '\n')")
 fi
-intent_cmd=$("$here/ap-config.sh" --root "$main_wt" "의도 diff" 2>/dev/null) || intent_cmd=""
+intent_cmd=$("$here/ap-config.sh" --root "$main_wt" "intent diff" 2>/dev/null) || intent_cmd=""
 intent_out=""; intent_rc=0
 if [ -n "$intent_cmd" ]; then
   if [ -n "$head_arg" ]; then
-    intent_out=$(cd "$main_wt" && bash -c "${intent_cmd//<기준 커밋>/$base_c} \"\$1\"" changeset "$head" 2>&1); intent_rc=$?
+    intent_out=$(cd "$main_wt" && bash -c "${intent_cmd//<base>/$base_c} \"\$1\"" changeset "$head" 2>&1); intent_rc=$?
   else
-    intent_out=$(cd "$root" && bash -c "${intent_cmd//<기준 커밋>/$base_c}" 2>&1); intent_rc=$?
+    intent_out=$(cd "$root" && bash -c "${intent_cmd//<base>/$base_c}" 2>&1); intent_rc=$?
   fi
 fi
 

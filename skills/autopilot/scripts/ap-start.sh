@@ -10,7 +10,7 @@
 #   exit 3  절전 방지를 걸 Claude 세션을 못 찾음(--session-pid <pid> 또는 --no-sleep-guard)
 #   exit 2  필수 도구 누락 또는 설정·쓰는 법 오류(모델 표 포함)
 # 절전 방지(B3): caffeinate -ims -w <Claude 세션 pid>. 세션이 끝나면 같이 끝나고 만료가 없다. 시간(-t)·-d는 쓰지 않는다.
-#   설정 "절전 방지"의 명령이 있으면 그 명령에 -w <세션 pid>를 덧붙여 건다(-t·-d·-w가 든 설정은 무시하고 기본 명령).
+#   설정 "sleep guard"의 명령이 있으면 그 명령에 -w <세션 pid>를 덧붙여 건다(-t·-d·-w가 든 설정은 무시하고 기본 명령).
 #   같은 세션에 이미 걸려 있으면 다시 걸지 않는다.
 # 모델 표: models.sh table로 보이고 models.sh check가 실패하면(형식, 켠 도구의 명령이 PATH에 없음 등) exit 2.
 # 잔량: python3 -I scripts/agent-quota.py 의 JSON을 모델 표의 실행자(상·중) 행 표로. --quota-json은 그 JSON 대신 읽을 파일(시험용).
@@ -47,7 +47,7 @@ echo "== 설정"
 echo "ok"
 
 echo "== 보호 원칙"
-gt=$("$here/ap-config.sh" --root "$root" "보호 원칙") || exit 2
+gt=$("$here/ap-config.sh" --root "$root" "guardrails") || exit 2
 if tr -d '\r' < "$root/CLAUDE.md" | awk -v t="## $gt" '$0 == t { f = 1; next } f && /^## / { exit } f && NF { n = 1 } END { exit !n }'; then
   echo "있음(## $gt)"
 else
@@ -63,7 +63,7 @@ echo "== 실행자 잔량"
 if [ -n "$quota_json" ]; then q=$(cat "$quota_json" 2>&1); qrc=$?; else q=$(python3 -I "$here/agent-quota.py" 2>&1); qrc=$?; fi
 {
   printf '실행자\t판정\t사용\t사유\n'
-  for name in $("$here/models.sh" list --role 상); do
+  for name in $("$here/models.sh" list --role high); do
     printf '%s' "$q" | jq -r --arg n "$name" '
       def pct: if . == null then "?" else tostring + "%" end;
       (.[$n] // null) as $e
@@ -83,7 +83,7 @@ if [ -n "$quota_json" ]; then q=$(cat "$quota_json" 2>&1); qrc=$?; else q=$(pyth
 
 echo "== 절전 방지"
 cmd="caffeinate -ims"
-if cfg=$("$here/ap-config.sh" --root "$root" "절전 방지" 2>/dev/null); then
+if cfg=$("$here/ap-config.sh" --root "$root" "sleep guard" 2>/dev/null); then
   case " $cfg " in
     *" -t "*|*" -d "*|*" -w "*|*"-t"[0-9]*) echo "설정 절전 방지 '$cfg' 는 쓰지 않는다(-t·-d·-w는 B3가 정한다): 기본 '$cmd' 로 건다" ;;
     *) cmd="$cfg" ;;
@@ -93,7 +93,7 @@ if [ "$guard" -eq 0 ]; then
   echo "건너뜀(--no-sleep-guard)"
 elif ! command -v "${cmd%% *}" >/dev/null 2>&1; then
   # 명령이 없는 기계(Linux 등)는 세션을 찾기 전에 건너뛴다: 어차피 걸 수 없으니 세션 pid를 요구하지 않는다
-  echo "절전 방지 명령 ${cmd%% *} 이 이 기계에 없다: 건너뛴다(잠들지 않게는 기계 설정으로 둔다. 다른 명령은 설정 \"절전 방지\")"
+  echo "절전 방지 명령 ${cmd%% *} 이 이 기계에 없다: 건너뛴다(잠들지 않게는 기계 설정으로 둔다. 다른 명령은 설정 \"sleep guard\")"
 else
   if [ -z "$session" ]; then
     # 조상 중 comm이 claude인 첫 프로세스
@@ -120,7 +120,7 @@ else
 fi
 
 echo "== 메인 전용 주의사항"
-if cf=$("$here/ap-config.sh" --root "$root" --optional "주의사항" 2>/dev/null) && [ -n "$cf" ] && [ -f "$root/$cf" ]; then
+if cf=$("$here/ap-config.sh" --root "$root" --optional "cautions" 2>/dev/null) && [ -n "$cf" ] && [ -f "$root/$cf" ]; then
   grep -F -- '- [메인 전용]' "$root/$cf" || echo "없음"
 else
   echo "해당 없음(설정 주의사항 없음)"
@@ -194,20 +194,20 @@ else
 fi
 
 echo "== 검수 환경"
-renv=$("$here/ap-config.sh" --root "$root" --optional "검수 환경") || exit 2
+renv=$("$here/ap-config.sh" --root "$root" --optional "review env") || exit 2
 if [ "$renv" = github-pr ]; then
   echo "github-pr: 행은 pr-row.sh로 PR을 내고 PR 검수 job이 판정·병합한다(로컬 검수·merge-row.sh 없음, SKILL §3b)"
   command -v gh >/dev/null || { echo "gh가 없다: PR 모드는 gh CLI(로그인)가 필요하다"; rc=10; }
   git -C "$root" remote get-url origin >/dev/null 2>&1 || { echo "원격 origin이 없다"; rc=10; }
   wf=$(grep -l 'gh-review\.sh' "$root"/.github/workflows/*.yml "$root"/.github/workflows/*.yaml 2>/dev/null | head -1)
   if [ -z "$wf" ]; then echo "PR 검수 workflow(gh-review.sh를 부르는 .github/workflows/*.yml)가 없다: review/github/alice-review.yml을 둔다"; rc=10
-  elif ! grep -q -- '--merge-on-pass' "$wf"; then echo "${wf#"$root"/}에 --merge-on-pass가 없다: PASS여도 job이 병합하지 않아 모든 행이 사람 병합(보류-결정)을 기다린다"
+  elif ! grep -q -- '--merge-on-pass' "$wf"; then echo "${wf#"$root"/}에 --merge-on-pass가 없다: PASS여도 job이 병합하지 않아 모든 행이 사람 병합(hold-decision)을 기다린다"
   else echo "workflow ${wf#"$root"/}(--merge-on-pass)"; fi
   tb=$(git -C "$root" symbolic-ref --short -q HEAD || true)
   if [ -n "$tb" ] && git -C "$root" rev-parse -q --verify "refs/remotes/origin/$tb" >/dev/null; then
     if ! git -C "$root" merge-base --is-ancestor HEAD "refs/remotes/origin/$tb"; then
       # origin에 없는 커밋이 계획 파일만 바꿨으면(계획 PR을 기다리는 계획 행) 막지 않는다: pr-row.sh가 origin 위로 옮기고 plan으로 낸다
-      pg=$("$here/ap-config.sh" --root "$root" --optional "계획 파일" 2>/dev/null) || pg=""
+      pg=$("$here/ap-config.sh" --root "$root" --optional "plan files" 2>/dev/null) || pg=""
       nonplan=""
       while IFS= read -r f; do
         m=0; set -f; for g in $pg; do case "$f" in $g) m=1 ;; esac; done; set +f

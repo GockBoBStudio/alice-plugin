@@ -161,7 +161,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/alice-gates"
           rc=0
           "$GITHUB_WORKSPACE/alice-plugin/skills/review/github/gh-review.sh" judge --gates "$RUNNER_TEMP/alice-gates" --dir . --out "$RUNNER_TEMP/alice-review" --merge-on-pass || rc=$?
-          if [ "$rc" -eq 10 ]; then echo "::notice title=alice 검수::ESCALATE: 사람 결정이 필요하다(라벨 alice:결정-필요, PR 코멘트). 병합은 사람이 한다"; exit 0; fi
+          if [ "$rc" -eq 10 ]; then echo "::notice title=alice 검수::ESCALATE: 사람 결정이 필요하다(라벨 alice:decision-needed, PR 코멘트). 병합은 사람이 한다"; exit 0; fi
           exit "$rc"
       - name: 검수 기록
         if: always()

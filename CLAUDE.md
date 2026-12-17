@@ -2,17 +2,17 @@
 
 ## autopilot
 이 저장소의 PR 검수(.github/workflows/alice-review.yml, 나눈 job 틀)가 읽는 설정이다. 키 정의는 `skills/autopilot/scripts/ap-config.sh --table`.
-- `계획 파일`: `docs/autopilot/plan_*.md` (docs/plans/의 작업 계획은 autopilot 행 형식이 아니라 따로 둔다)
-- `검사`: `bash skills/autopilot/scripts/selftest.sh`
-- `검사 check`: `selftest; selftest-linux` (.github/workflows/selftest.yml의 job. 검수는 검사를 다시 돌리지 않고 이 결과를 읽는다)
-- `브랜치`: `ap-{행}`
-- `보호 원칙`: `서브에이전트 브리프에 항상 넣을 규칙`
-- `시간 한도`: `3600`
-- `검수 환경`: `github-pr`
-- `실사용 준비`: `python3 -m http.server 8765 --bind 127.0.0.1 --directory docs/qa-fixture` (AI 실사용 QA 시험 페이지. 행에 "확인" 칸이 있을 때만 돈다)
-- `실사용 준비 ios`: `xcrun simctl launch "$ALICE_QA_SIM_UDID" com.apple.Preferences` (iOS 시뮬레이터 QA 시험: 설정 앱을 띄운다. 능력 ios 행에 "확인" 칸이 있을 때만 돈다)
-- `실사용 주소`: `http://127.0.0.1:8765/`
-- `실사용 시간`: `600`
+- `plan files`: `docs/autopilot/plan_*.md` (docs/plans/의 작업 계획은 autopilot 행 형식이 아니라 따로 둔다)
+- `check`: `bash skills/autopilot/scripts/selftest.sh`
+- `check runs`: `selftest; selftest-linux` (.github/workflows/selftest.yml의 job. 검수는 검사를 다시 돌리지 않고 이 결과를 읽는다)
+- `branch`: `ap-{row}`
+- `guardrails`: `서브에이전트 브리프에 항상 넣을 규칙`
+- `time limit`: `3600`
+- `review env`: `github-pr`
+- `qa setup`: `python3 -m http.server 8765 --bind 127.0.0.1 --directory docs/qa-fixture` (AI 실사용 QA 시험 페이지. 행에 "verify" 칸이 있을 때만 돈다)
+- `qa setup ios`: `xcrun simctl launch "$ALICE_QA_SIM_UDID" com.apple.Preferences` (iOS 시뮬레이터 QA 시험: 설정 앱을 띄운다. 능력 ios 행에 "verify" 칸이 있을 때만 돈다)
+- `qa url`: `http://127.0.0.1:8765/`
+- `qa timeout`: `600`
 
 ## 서브에이전트 브리프에 항상 넣을 규칙
 - GitHub 호스팅 runner를 쓰지 않는다. workflow의 runs-on은 self-hosted 라벨만 쓴다.

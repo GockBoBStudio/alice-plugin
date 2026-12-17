@@ -1,5 +1,5 @@
 #!/bin/bash
-# merge-row.sh: "병합 대기" 행을 대상 브랜치에 들이는 길(F1). 손으로 하던 반영·검사·병합·확인·정리를 한 경로로 묶는다.
+# merge-row.sh: "merge-pending" 행을 대상 브랜치에 들이는 길(F1). 손으로 하던 반영·검사·병합·확인·정리를 한 경로로 묶는다.
 #   merge-row.sh [--root <dir>] [--state-dir <dir>] [--t1-approved] <행>
 #     --root         저장소 안 아무 디렉터리(기본: 지금 디렉터리). 대상 브랜치는 본 worktree(첫 worktree)가 서 있는 브랜치이고,
 #                    설정(ap-config.sh)도 본 worktree의 CLAUDE.md에서 읽는다
@@ -7,46 +7,46 @@
 #     --t1-approved  대상 커밋의 계획 행 아래에 사용자 승인 줄이 있어야 의도 diff를 통과한다.
 # 단계(다시 부르면 끝난 단계는 건너뛴다):
 #   잠금: 검사·병합 잠금(<상태 디렉터리 옆>/check.lock, row-check.sh와 같은 잠금)을 잡고 끝까지 쥔다. 다른 검사·병합이 돌면 기다린다.
-#   ① 행 상태가 "병합 대기"인지, 기록(branch·worktree·head)이 git과 맞는지, 행 worktree와 본 worktree가 깨끗한지 본다.
+#   ① 행 상태가 "merge-pending"인지, 기록(branch·worktree·head)이 git과 맞는지, 행 worktree와 본 worktree가 깨끗한지 본다.
 #      끝이 이미 대상에 들어 있으면: 이 행의 Row: 트레일러를 단 병합 커밋이 끝을 부모로 두면 지난 실행이 ④ 뒤 멈춘 것이라 ⑤부터.
 #      끝이 기준 커밋 그대로면(저장소 밖 작업처럼 행 브랜치에 커밋이 없다) 검수 판정을 먼저 본 뒤 행 worktree에서 빈 커밋 하나를 얹어 같은 병합 길(관문·
 #      ②~④, 병합 커밋이 상태 기록을 담는다)로 들인다. 그 밖(merge-row 병합 없이 들어간 끝: hook 없는 fast-forward 등)은 거부한다.
-#      검수: 대상과 끝의 병합 기준에서 끝까지 바뀐 파일을 코드·시험·문서로 나눠 설정 "리뷰 강도"(없으면 코드=2 시험=1 문서=0)의 가장
+#      검수: 대상과 끝의 병합 기준에서 끝까지 바뀐 파일을 코드·시험·문서로 나눠 설정 "review levels"(없으면 code=2 test=1 docs=0)의 가장
 #      높은 요구가 0보다 크면 행 상태 verdict가 이 행의 확정 PASS 판정(verdict.sh, 형식은 skills/review/verdict.md)이어야 한다. 0이면
 #      판정 없이 병합한다(문서만 바꾼 행). 바뀐 파일이 없으면 가장 높은 요구. 바뀐 파일은 이름 바꾸기를 따로 보지 않는다
 #      (--no-renames: 옮긴 파일은 옛 이름과 새 이름 둘 다). 판정의 tree(검수한 끝의 트리)가 끝(대상 반영 커밋이면 그 첫 부모 쪽 행 끝)의
 #      트리와 같아야 한다: 판정 뒤 바뀐 끝, 재위임 전 시도의 판정(begin이 지운다)은 세지 않는다. 종류는 change-kind.sh(분류 정본)가
 #      정하고 계획은 문서 강도로 센다.
-#      "보류-*" 등 다른 상태는 거부하고 브랜치를 건드리지 않는다. "완료"인데 브랜치가 남았으면 ⑤·⑦만 한다.
+#      "hold-*" 등 다른 상태는 거부하고 브랜치를 건드리지 않는다. "done"인데 브랜치가 남았으면 ⑤·⑦만 한다.
 #      지난 실행이 ② 도중 멈췄으면(행 worktree에 대상 쪽 MERGE_HEAD가 남음, 기록된 head가 브랜치에 오르지 못한 반영 커밋)
 #      그것을 되돌리고 다시 시작한다. 지난 실행이 ④ 도중 멈춰 본 worktree에 이 행 브랜치 쪽 MERGE_HEAD가 남았으면 그 병합만
 #      git merge --abort로 되돌리고(기록한 계획 파일은 stage해 함께), 그 밖에 남은 변경은 지우지 않아 깨끗함 확인에서 멈춘다.
-#   T1 설정 "의도 diff"(<기준 커밋> 자리에 대상, 끝에 브랜치 끝)를 본 worktree에서, 곧 대상 쪽 스크립트로 돌린다. 출력이 있으면
+#   T1 설정 "intent diff"(<base> 자리에 대상, 끝에 브랜치 끝)를 본 worktree에서, 곧 대상 쪽 스크립트로 돌린다. 출력이 있으면
 #      exit 10: 행이 의도 검사나 검증 장치(검사 스크립트·도장·hook)를 바꿨다. 도장은 행 브랜치의 검사가 쓰므로 그 장치를 바꾼 행은
 #      ②·③을 스스로 통과시킬 수 있다. 그래서 반영 검사를 돌리기 전에 멈춘다. 사용자가 대상에 승인 줄을 커밋하면 --t1-approved로 다시 부른다.
 #      설정이 없으면 건너뛴다고 출력한다.
-#   ② 대상 반영: 대상이 브랜치 끝의 조상이 아니면 행 worktree에서 git merge --no-ff --no-commit <대상> →
-#      환경 준비 → 환경 진단(각각 있으면) → 설정 "검사"를 ap-run.sh "시간 한도"로 → 검사한 트리 그대로 반영 커밋. 병합 트리가 검수 판정의 preview_tree와 같으면(판정 뒤
+#   ② 대상 반영: 대상이 브랜치 끝의 조상이 아니면 행 worktree에서 git merge --no-ff --no-commit <target> →
+#      환경 준비 → 환경 진단(각각 있으면) → 설정 "check"를 ap-run.sh "time limit"로 → 검사한 트리 그대로 반영 커밋. 병합 트리가 검수 판정의 preview_tree와 같으면(판정 뒤
 #      대상이 그대로: 검수가 그 트리에서 검사·인수를 통과했다) 검사를 다시 돌리지 않는다. 다르면(판정 뒤 대상이 움직였다) 검사 뒤
-#      행 인수가 명령이면(대상 계획 파일) 그 명령도 반영한 트리에서 다시 돌린다. 병합 트리가 이미 "도장 확인"을 통과하면
-#      (대상 쪽 변경이 도장이 보지 않는 경로뿐이면) 검사를 다시 돌리지 않는다. "검사" 뒤에도 도장 확인이 더 높은 검사를
-#      요구하면(통합 시험 경로를 건드린 행) 설정 "전체 검사"를 돌린다. 행이 문서만 바꿨으면(대상...끝, gate-lib.bash gate_pick)
-#      준비·진단·검사 대신 "문서 검사"(계획이 바뀌었으면 plan-lint.sh 먼저)를 돌리거나 생략한다. 충돌·검사 실패·신호(INT·TERM·HUP)면 병합을 되돌리고
+#      행 인수가 명령이면(대상 계획 파일) 그 명령도 반영한 트리에서 다시 돌린다. 병합 트리가 이미 "stamp check"을 통과하면
+#      (대상 쪽 변경이 도장이 보지 않는 경로뿐이면) 검사를 다시 돌리지 않는다. "check" 뒤에도 도장 확인이 더 높은 검사를
+#      요구하면(통합 시험 경로를 건드린 행) 설정 "full check"를 돌린다. 행이 문서만 바꿨으면(대상...끝, gate-lib.bash gate_pick)
+#      준비·진단·검사 대신 "docs check"(계획이 바뀌었으면 plan-lint.sh 먼저)를 돌리거나 생략한다. 충돌·검사 실패·신호(INT·TERM·HUP)면 병합을 되돌리고
 #      검사가 만든 untracked도 지운다(② 전에 행 worktree가 깨끗했으므로 그 파일은 검사가 만든 것이다).
 #      반영 커밋은 commit-tree로 만들어 head 기록을 먼저 쓰고 브랜치를 그 사이 움직이지 않았을 때만(update-ref 비교) 올린다.
 #      행 worktree의 hook은 행 브랜치의 코드이므로 판정은 ③이 대상 쪽 판정기로 한다.
 #      실행자는 커밋·병합할 수 없으므로(E2) 이 단계를 스크립트가 맡는다.
 #   ③ 대상..끝의 커밋에 Row: 트레일러가 있으면 거부한다(행은 ④의 병합 커밋이 끝낸다, --no-verify 커밋도 잡는다).
-#      설정 "도장 확인"(<커밋>·<대상> 자리)으로 브랜치 끝을 판정한다: --no-verify·cherry-pick·rebase처럼 hook을 거치지 않은 끝을
+#      설정 "stamp check"(<commit>·<target> 자리)으로 브랜치 끝을 판정한다: --no-verify·cherry-pick·rebase처럼 hook을 거치지 않은 끝을
 #      대상이 움직이기 전에 잡는 백스톱. 본 worktree에서 돌려 대상 쪽 판정기를 쓴다. 설정이 없으면 건너뛴다고 출력한다.
 #   ④ 병합 직전에 본 worktree가 깨끗한지 다시 보고(②·③이 도는 동안 바뀌었을 수 있다), 본 worktree에서
-#      git merge <설정 "병합", 기본 --no-ff> --no-commit <판정한 끝>. 반영을 끝냈으므로 병합 트리는 판정한 트리와 같다.
-#      그 병합 트리를 스냅숏으로 잡는다. 설정 "상태 기록"(<행>·<트레일러>·<끝> 자리)이 있으면 병합 트리에서 ap-run.sh "시간 한도"로
-#      돌린다: 계획 파일에 행 완료를 쓰고(NatCrit은 행 줄 삭제와 인수 판정) <트레일러> 파일에 "키: 값" 줄을 남긴다. 계획 파일
-#      (설정 "계획 파일" glob)만 stage하고, HEAD·MERGE_HEAD가 그대로인지, 스냅숏과 다른 경로가 계획 파일 안뿐인지, 새 untracked가
-#      없는지, 그 트리가 여전히 "도장 확인"을 통과하는지 본다. 메시지는 "Merge: <행> (<브랜치>)"와 트레일러 Row: <행>,
+#      git merge <설정 "merge", 기본 --no-ff> --no-commit <판정한 끝>. 반영을 끝냈으므로 병합 트리는 판정한 트리와 같다.
+#      그 병합 트리를 스냅숏으로 잡는다. 설정 "record status"(<row>·<trailers>·<tip> 자리)이 있으면 병합 트리에서 ap-run.sh "time limit"로
+#      돌린다: 계획 파일에 행 완료를 쓰고(NatCrit은 행 줄 삭제와 인수 판정) <trailers> 파일에 "키: 값" 줄을 남긴다. 계획 파일
+#      (설정 "plan files" glob)만 stage하고, HEAD·MERGE_HEAD가 그대로인지, 스냅숏과 다른 경로가 계획 파일 안뿐인지, 새 untracked가
+#      없는지, 그 트리가 여전히 "stamp check"을 통과하는지 본다. 메시지는 "Merge: <행> (<브랜치>)"와 트레일러 Row: <행>,
 #      기록 명령의 트레일러를 담는다.
-#      설정 "기준선 축소"(<경로 glob …>: <명령>)가 있으면 기록 뒤 병합 트리에서 그 명령을 ap-run.sh "시간 한도"로 돌린다(병합마다,
+#      설정 "shrink baselines"(<경로 glob …>: <명령>)가 있으면 기록 뒤 병합 트리에서 그 명령을 ap-run.sh "time limit"로 돌린다(병합마다,
 #      줄어든 것이 없어도). 선언한 경로만 stage해 같은 병합 커밋에 넣고, 명령 실패·기록 뒤 트리와 선언 밖 경로가 다름·새 untracked면
 #      병합하지 않는다. 도장 확인은 기록·축소를 마친 트리로 한 번 한다(축소한 트리의 도장은 명령이 맞춘다).
 #      설정이 없으면 Row 트레일러를 담은 병합 커밋을 만들고 계획 파일은 메인이 쓴다.
@@ -65,15 +65,15 @@
 # 끝에 병합 해시를 낸다(상태 기록이 없으면 계획 파일에 적을 해시). 검사가 길 수 있으므로 메인은 백그라운드로 띄우고 종료 코드로 판정한다.
 # exit 0  병합·정리 끝
 #      1  반영 단계 검사 실패(병합을 되돌림, ap-run 출력 경로를 냄)
-#      2  거부(설정 "검수 환경"이 github-pr(PR 모드는 pr-row.sh), 상태·기록·깨끗함·검수 판정 없음·PASS 아님·판정한 트리와 다름·행 브랜치 커밋의 Row 트레일러), 도장 없음, 쓰는 법·설정 오류, git hook run 없음,
+#      2  거부(설정 "review env"이 github-pr(PR 모드는 pr-row.sh), 상태·기록·깨끗함·검수 판정 없음·PASS 아님·판정한 트리와 다름·행 브랜치 커밋의 Row 트레일러), 도장 없음, 쓰는 법·설정 오류, git hook run 없음,
 #         "병합 안 됨: 원인 확인"(⑤·⑦), 대상 병합 실패, ④를 되돌릴 수 없음(HEAD·MERGE_HEAD가 이 실행의 것이 아님: 수동 확인)
-#      3  반영 단계 충돌(병합을 되돌림): 한 번 풀어 볼지 보류-막힘으로 둘지는 메인이 정한다
+#      3  반영 단계 충돌(병합을 되돌림): 한 번 풀어 볼지 hold-blocked으로 둘지는 메인이 정한다
 #      4  ④ 상태 기록·기준선 축소 실패(기록·축소 명령 실패·선언 밖 변경·트레일러 형식·계획 파일 밖 변경·새 untracked·병합 상태 바뀜·기록 뒤 도장 불일치·
 #         pre-merge-commit·병합 커밋 hook 거부): 병합을 되돌림(계획 파일 밖 변경은 남기고 보고), 대상 그대로,
-#         행은 병합 대기. 출력이 "④ 사용자 승인 필요"면 행을 보류-결정으로 두고 사용자에게 묻는다(승인 줄은 사용자가 쓴다).
+#         행은 merge-pending. 출력이 "④ 사용자 승인 필요"면 행을 hold-decision으로 두고 사용자에게 묻는다(승인 줄은 사용자가 쓴다).
 #         그 밖에 인수가 통과하지 않으면 행 worktree로 돌려 고친다. 설정·기록 명령 탓이면 고친 뒤 다시 부른다
 #      5  ERROR 반영 뒤 환경 준비·진단 실패(병합을 되돌림)
-#     10  의도 diff에 --t1-approved가 없거나 T1·비가역 변경에 대상 계획의 사용자 승인 줄이 없다(행은 병합 대기 그대로)
+#     10  의도 diff에 --t1-approved가 없거나 T1·비가역 변경에 대상 계획의 사용자 승인 줄이 없다(행은 merge-pending 그대로)
 #     11  ESCALATE 반영 검사·인수에 전제 없음 표지(병합을 되돌림)
 #   128+n 신호로 멈춤(② 도중이면 병합을 되돌린 뒤)
 main() {
@@ -116,14 +116,14 @@ lock_take "$(dirname "$state_dir")/check.lock" 0 "merge-row.sh(행 $row)" || die
 # 선택 설정: 줄이 없으면 빈 값, 잘못 적었으면 멈춘다
 opt() { cfg --optional "$1" || die "설정 \"$1\"을 읽지 못했다(위 출력): CLAUDE.md ## autopilot을 고친 뒤 다시 부른다"; }
 # PR 모드: 병합은 PR 검수 job(또는 사람)이 GitHub에서 한다. 로컬 대상 브랜치에 들이면 원격과 갈라진다
-[ "$(opt "검수 환경")" != github-pr ] || die "설정 \"검수 환경\"이 github-pr이다: 로컬 병합을 하지 않는다. pr-row.sh submit <행>으로 PR을 낸다(SKILL §3b)"
-stamp_cmd=$(opt "도장 확인") || exit 2
-intent_cmd=$(opt "의도 diff") || exit 2
-full_cmd=$(opt "전체 검사") || exit 2
-merge_opt=$(opt "병합") || exit 2
+[ "$(opt "review env")" != github-pr ] || die "설정 \"review env\"이 github-pr이다: 로컬 병합을 하지 않는다. pr-row.sh submit <행>으로 PR을 낸다(SKILL §3b)"
+stamp_cmd=$(opt "stamp check") || exit 2
+intent_cmd=$(opt "intent diff") || exit 2
+full_cmd=$(opt "full check") || exit 2
+merge_opt=$(opt "merge") || exit 2
 [ -n "$merge_opt" ] || merge_opt="--no-ff"
-record_cmd=$(opt "상태 기록") || exit 2
-shrink_cfg=$(opt "기준선 축소") || exit 2
+record_cmd=$(opt "record status") || exit 2
+shrink_cfg=$(opt "shrink baselines") || exit 2
 shrink_cmd=""; shrink_in=(); shrink_out=()
 if [ -n "$shrink_cfg" ]; then
   shrink_cmd="${shrink_cfg#*: }"
@@ -131,10 +131,10 @@ if [ -n "$shrink_cfg" ]; then
   for g in "${shrink_globs[@]}"; do shrink_in+=(":(glob)$g"); shrink_out+=(":(exclude,glob)$g"); done
 fi
 recorded=0
-# 상태 기록이 쓸 수 있는 경로: 설정 "계획 파일"의 glob(git pathspec). 기록 뒤 그 밖이 바뀌었으면 병합하지 않는다
+# 상태 기록이 쓸 수 있는 경로: 설정 "plan files"의 glob(git pathspec). 기록 뒤 그 밖이 바뀌었으면 병합하지 않는다
 plan_in=(); plan_out=()
 if [ -n "$record_cmd" ]; then
-  plan_glob=$(cfg "계획 파일") || exit 2
+  plan_glob=$(cfg "plan files") || exit 2
   read -r -a plan_globs <<< "$plan_glob"
   for g in "${plan_globs[@]}"; do plan_in+=(":(glob)$g"); plan_out+=(":(exclude,glob)$g"); done
 fi
@@ -144,11 +144,11 @@ own_out=(${plan_out[@]+"${plan_out[@]}"} ${shrink_out[@]+"${shrink_out[@]}"})
 stage_own() { [ "${#own_in[@]}" -eq 0 ] || mg add -u -- "${own_in[@]}"; }
 # ④는 병합 커밋 앞에 pre-merge-commit hook을 git hook run으로 부른다(git 2.36 이상)
 mg hook run -h 2>&1 | grep -q -e '--ignore-missing' || die "이 git은 'git hook run --ignore-missing'을 지원하지 않는다(git 2.36 이상): 병합 커밋 전에 pre-merge-commit hook을 부를 수 없어 병합하지 않는다"
-for k in "상태 기록:$record_cmd" "기준선 축소:$shrink_cmd"; do
+for k in "record status:$record_cmd" "shrink baselines:$shrink_cmd"; do
   [ -n "${k#*:}" ] || continue
   case " $merge_opt " in
     *" --no-ff "*) ;;
-    *) die "설정 \"${k%%:*}\" 값은 병합 커밋에 쓴다: 설정 \"병합\"에 --no-ff가 있어야 한다(지금 '$merge_opt')" ;;
+    *) die "설정 \"${k%%:*}\" 값은 병합 커밋에 쓴다: 설정 \"merge\"에 --no-ff가 있어야 한다(지금 '$merge_opt')" ;;
   esac
 done
 
@@ -156,11 +156,11 @@ done
 rs exists "$row" || die "행 $row 의 상태 파일이 없다($state_dir)"
 status=$(st status)
 case "$status" in
-  "병합 대기"|완료) ;;
-  보류-*) die "행 $row 는 $status 다: 병합하지 않고 브랜치를 그대로 둔다" ;;
-  *) die "행 $row 의 상태가 '$status' 다: '병합 대기'인 행만 병합한다" ;;
+  "merge-pending"|done) ;;
+  hold-*) die "행 $row 는 $status 다: 병합하지 않고 브랜치를 그대로 둔다" ;;
+  *) die "행 $row 의 상태가 '$status' 다: 'merge-pending'인 행만 병합한다" ;;
 esac
-if [ "$status" = "병합 대기" ]; then
+if [ "$status" = "merge-pending" ]; then
   probs=$(rs check "$row") || die "행 상태 파일이 스키마에 맞지 않는다:
 $probs"
 fi
@@ -183,17 +183,17 @@ fi
 [ -z "$(mg status --porcelain --untracked-files=no)" ] || die "본 worktree $main_wt 에 커밋하지 않은 변경이 있다: 대상 브랜치를 깨끗하게 둔 뒤 부른다"
 target_sha=$(mg rev-parse HEAD) || die "대상 브랜치를 읽을 수 없다"
 if ! tip=$(mg rev-parse -q --verify "refs/heads/$branch"); then
-  if [ "$status" = 완료 ]; then say "행 $row 는 이미 완료이고 브랜치 $branch 도 없다: 할 일 없음"; exit 0; fi
+  if [ "$status" = done ]; then say "행 $row 는 이미 완료이고 브랜치 $branch 도 없다: 할 일 없음"; exit 0; fi
   die "행 브랜치 $branch 가 없다"
 fi
 
-# gates <끝>: 병합 전 검수 판정 확인. 거부면 die. 끝의 변경을 만들기 전에(빈 행의 빈 커밋 포함) 부른다.
+# gates <tip>: 병합 전 검수 판정 확인. 거부면 die. 끝의 변경을 만들기 전에(빈 행의 빈 커밋 포함) 부른다.
 #   요구가 있으면 verdict_f에 판정 파일을 남긴다(② 반영이 검수 미리보기 트리와 대조한다)
 verdict_f=""
 gates() {
   # ① 검수 요구: 바뀐 파일 종류의 가장 높은 요구(리뷰 강도). 0보다 크면 확정 PASS 판정이 있어야 한다
-  levels=$(opt "리뷰 강도") || exit 2
-  [ -n "$levels" ] || levels="코드=2 시험=1 문서=0"
+  levels=$(opt "review levels") || exit 2
+  [ -n "$levels" ] || levels="code=2 test=1 docs=0"
   level_of() { local t; for t in $levels; do [ "${t%%=*}" != "$1" ] || { echo "${t#*=}"; return; }; done; echo 0; }
   # 종류는 change-kind.sh(분류 정본, 대상 쪽 설정)가 정한다. 계획은 문서 강도다
   local kinds
@@ -203,7 +203,7 @@ gates() {
     [ -n "$f" ] || continue
     nfiles=$((nfiles + 1))
     [ "$k" != 계획 ] || k=문서
-    n=$(level_of "$k")
+    case "$k" in 문서) n=$(level_of docs) ;; 시험) n=$(level_of test) ;; 코드) n=$(level_of code) ;; esac
     if [ "$n" -gt "$need" ]; then need="$n"; need_why="$k $f"; fi
   done <<< "$kinds"
   if [ "$nfiles" -eq 0 ]; then
@@ -219,7 +219,7 @@ gates() {
     [ -n "$verdict_f" ] || die "검수 판정이 필요하다(바뀐 파일 $need_why, 리뷰 강도 '$levels'): review-check.sh $row 뒤 verdict.sh finalize <초안> PASS --review <검수자 JSON>으로 확정한다"
     [ -f "$verdict_f" ] || die "행 $row 의 판정 파일 $verdict_f 가 없다: 다시 검수한다(review-check.sh → verdict.sh)"
     vv=$(jq -r --arg r "$row" 'if .final == true and .row == $r then (.value // "없음") else "확정 판정 아님" end' "$verdict_f" 2>/dev/null) || vv="읽을 수 없음"
-    [ "$vv" = PASS ] || die "행 $row 의 검수 판정이 PASS가 아니다($vv, $verdict_f): 판정값대로 처리한다(FAIL은 재작업, ESCALATE는 보류-결정, ERROR는 검수 다시)"
+    [ "$vv" = PASS ] || die "행 $row 의 검수 판정이 PASS가 아니다($vv, $verdict_f): 판정값대로 처리한다(FAIL은 재작업, ESCALATE는 hold-decision, ERROR는 검수 다시)"
     jq -e '(.reversible | type == "boolean") and (.evidence | type == "string" and test("\\S"))' "$verdict_f" >/dev/null ||
       die "행 $row 의 PASS에 검수자 가역성·근거가 없다: 다시 검수한다"
     rt=$(jq -r '.tree // ""' "$verdict_f")
@@ -230,10 +230,10 @@ gates() {
   fi
 }
 
-# 끝이 이미 대상에 들어 있는 병합 대기 행: 지난 실행의 ④ 병합 커밋이 있으면 ⑤부터, 끝이 기준 그대로(빈 행)면 빈 커밋을 얹어
+# 끝이 이미 대상에 들어 있는 merge-pending 행: 지난 실행의 ④ 병합 커밋이 있으면 ⑤부터, 끝이 기준 그대로(빈 행)면 빈 커밋을 얹어
 #   같은 병합 길로, 그 밖은 거부한다
 resume=0
-if [ "$status" = "병합 대기" ] && mg merge-base --is-ancestor "$tip" "$target_sha"; then
+if [ "$status" = "merge-pending" ] && mg merge-base --is-ancestor "$tip" "$target_sha"; then
   for c in $(mg rev-list --merges --ancestry-path "$tip..HEAD"); do
     if [ "$(mg log -1 --format='%(trailers:key=Row,valueonly)' "$c" | head -n 1)" = "$row" ] && mg rev-list --parents -1 "$c" | tr ' ' '\n' | sed 1d | grep -qxF "$tip"; then
       resume=1; break
@@ -256,14 +256,14 @@ if [ "$status" = "병합 대기" ] && mg merge-base --is-ancestor "$tip" "$targe
   fi
 fi
 
-# stamp_ok <커밋>: 설정 "도장 확인"을 본 worktree(대상 쪽 판정기)에서 돌린다
+# stamp_ok <commit>: 설정 "stamp check"을 본 worktree(대상 쪽 판정기)에서 돌린다
 stamp_ok() {
-  local c="${stamp_cmd//<커밋>/$1}"
-  c="${c//<대상>/$target_sha}"
+  local c="${stamp_cmd//<commit>/$1}"
+  c="${c//<target>/$target_sha}"
   (cd "$main_wt" && bash -c "$c")
 }
 
-if [ "$status" = "병합 대기" ] && ! mg merge-base --is-ancestor "$tip" "$target_sha"; then
+if [ "$status" = "merge-pending" ] && ! mg merge-base --is-ancestor "$tip" "$target_sha"; then
   [ -n "$wt" ] || die "행 $row 에 worktree 기록이 없다"
   wt_c=$(canon "$wt") || die "기록된 worktree $wt 가 없다"
   [ "$wt_c" != "$main_wt" ] || die "기록된 worktree가 본 worktree다: 행은 자기 worktree에서 일한다"
@@ -281,7 +281,7 @@ if [ "$status" = "병합 대기" ] && ! mg merge-base --is-ancestor "$tip" "$tar
     say "① 지난 실행의 반영 커밋 ${head:0:12} 이 브랜치에 오르기 전에 멈췄다: head 기록을 브랜치 끝 ${tip:0:12} 으로 되돌렸다"
     head="$tip"
   fi
-  [ "$tip" = "$(git -C "$wt_c" rev-parse "$head" 2>/dev/null)" ] || die "브랜치 끝($tip)이 기록된 head($head)와 다르다: 병합 대기 뒤 커밋이 생겼다. changeset.sh로 점검한 뒤 head를 다시 적는다"
+  [ "$tip" = "$(git -C "$wt_c" rev-parse "$head" 2>/dev/null)" ] || die "브랜치 끝($tip)이 기록된 head($head)와 다르다: merge-pending 뒤 커밋이 생겼다. changeset.sh로 점검한 뒤 head를 다시 적는다"
   [ -z "$(git -C "$wt_c" status --porcelain)" ] || die "행 worktree $wt_c 가 깨끗하지 않다(커밋하지 않은 변경·untracked): 검사한 트리와 병합할 트리가 달라진다"
 
   gates "$tip"
@@ -292,25 +292,25 @@ if [ "$status" = "병합 대기" ] && ! mg merge-base --is-ancestor "$tip" "$tar
   if [ -n "$decision" ] && jq -e '.t1 == true or .reversible == false' "$decision" >/dev/null; then need_approval=1; fi
   # T1: 대상 쪽 의도 diff. 행 브랜치의 검사·hook이 도장을 쓰므로 그것을 바꾼 행은 반영 검사를 돌리기 전에 멈춘다
   if [ -n "$intent_cmd" ]; then
-    c="${intent_cmd//<기준 커밋>/$target_sha}"
+    c="${intent_cmd//<base>/$target_sha}"
     if ! iout=$(cd "$main_wt" && bash -c "$c \"\$1\"" merge-row "$tip" 2>&1); then
       echo "$iout"
-      die "설정 \"의도 diff\" 명령이 실패했다($c $tip)"
+      die "설정 \"intent diff\" 명령이 실패했다($c $tip)"
     fi
     if [ -n "$iout" ]; then
       echo "$iout"
       if [ "$t1_ok" -ne 1 ]; then
-        echo "merge-row: 의도 diff: 행 $row 가 의도 검사·검증 장치를 바꿨다(위 출력, 대상 쪽 스크립트로 봄). 반영 검사·병합을 하지 않았다(행은 병합 대기 그대로). 사용자가 대상 계획에 승인 줄을 커밋한 뒤 --t1-approved로 다시 부른다" >&2
+        echo "merge-row: 의도 diff: 행 $row 가 의도 검사·검증 장치를 바꿨다(위 출력, 대상 쪽 스크립트로 봄). 반영 검사·병합을 하지 않았다(행은 merge-pending 그대로). 사용자가 대상 계획에 승인 줄을 커밋한 뒤 --t1-approved로 다시 부른다" >&2
         exit 10
       fi
       need_approval=1
     fi
   else
-    say "설정 \"의도 diff\"가 없다: T1(의도 검사·검증 장치 변경) 확인을 건너뛴다"
+    say "설정 \"intent diff\"가 없다: T1(의도 검사·검증 장치 변경) 확인을 건너뛴다"
   fi
 
   if [ "$need_approval" -eq 1 ] && ! "$here/verdict.sh" --root "$main_wt" approval "$row" "$target_sha"; then
-    echo "merge-row: 대상 브랜치의 행 $row 아래에 사용자 승인: 줄이 필요하다" >&2
+    echo "merge-row: 대상 브랜치의 행 $row 아래에 사용자 approved: 줄이 필요하다" >&2
     exit 10
   fi
 
@@ -334,7 +334,7 @@ if [ "$status" = "병합 대기" ] && ! mg merge-base --is-ancestor "$tip" "$tar
     if ! out=$(git -C "$wt_c" merge --no-ff --no-commit "$target_sha" 2>&1); then
       abort_reflect
       echo "$out"
-      echo "merge-row: ② 반영 충돌: 병합을 되돌렸다. 한 번 풀어 보거나 보류-막힘으로 둔다" >&2
+      echo "merge-row: ② 반영 충돌: 병합을 되돌렸다. 한 번 풀어 보거나 hold-blocked으로 둔다" >&2
       exit 3
     fi
     # probe_ok: 지금 인덱스(반영한 병합 트리)를 커밋 객체로 만들어(브랜치는 그대로) 도장 확인에 묻는다
@@ -350,7 +350,7 @@ if [ "$status" = "병합 대기" ] && ! mg merge-base --is-ancestor "$tip" "$tar
       local out_dir rc marker
       out_dir="$(dirname "$state_dir")/runs/$row/$(date -u +%Y%m%dT%H%M%SZ)-merge-$2"
       say "② 반영한 트리를 검사한다: $1"
-      (cd "$wt_c" && exec "$here/ap-run.sh" --root "$main_wt" --out "$out_dir" "시간 한도" -- bash -c "$1") &
+      (cd "$wt_c" && exec "$here/ap-run.sh" --root "$main_wt" --out "$out_dir" "time limit" -- bash -c "$1") &
       ar_pid=$!
       wait "$ar_pid"; rc=$?; ar_pid=""
       if [ -n "${3:-}" ]; then
@@ -383,7 +383,7 @@ if [ "$status" = "병합 대기" ] && ! mg merge-base --is-ancestor "$tip" "$tar
     if [ "$v_same" -eq 0 ]; then
       gate_pick "$main_wt" "$(mg -c core.quotepath=off diff --no-renames --name-only "$target_sha...$tip")" || { abort_reflect; exit 2; }
       if [ "$pick" = 검사 ]; then
-        for phase in "환경 준비" "환경 진단"; do
+        for phase in "env setup" "env doctor"; do
           env_cmd=$(cfg --optional "$phase") || { abort_reflect; exit 2; }
           [ -z "$env_cmd" ] || reflect_check "$env_cmd" "$phase" "$phase"
         done
@@ -393,17 +393,17 @@ if [ "$status" = "병합 대기" ] && ! mg merge-base --is-ancestor "$tip" "$tar
       say "② 반영한 트리가 검수 미리보기 트리와 같다(판정 뒤 대상 그대로): 검수가 그 트리에서 검사·인수를 통과했다. 다시 돌리지 않는다"
     elif [ -n "$stamp_cmd" ] && probe_ok >/dev/null 2>&1; then
       say "② 반영한 트리가 이미 도장 확인을 통과한다(대상 쪽 변경이 도장이 보지 않는 경로뿐): 검사를 다시 돌리지 않는다"
-    elif [ "$pick" = 생략 ]; then
-      say "② 행이 문서만 바꿨다(문서 검사: 생략): 검사를 다시 돌리지 않는다"
+    elif [ "$pick" = skip ]; then
+      say "② 행이 문서만 바꿨다(docs check: skip): 검사를 다시 돌리지 않는다"
     elif [ "$pick" = 문서 ]; then
       reflect_check "$pick_cmd" doc-check
     else
-      check=$(cfg "검사") || { abort_reflect; exit 2; }
+      check=$(cfg "check") || { abort_reflect; exit 2; }
       reflect_check "$check" check
       if [ -n "$stamp_cmd" ] && ! probe_ok >/dev/null 2>&1; then
         if [ -z "$full_cmd" ]; then
           out=$(probe_ok 2>&1); abort_reflect; echo "$out"
-          die "② 검사 뒤에도 반영한 트리가 도장 확인을 통과하지 못한다(설정 \"전체 검사\" 없음): 병합을 되돌렸다"
+          die "② 검사 뒤에도 반영한 트리가 도장 확인을 통과하지 못한다(설정 \"full check\" 없음): 병합을 되돌렸다"
         fi
         say "② 도장 확인이 더 높은 검사를 요구한다: 전체 검사"
         reflect_check "$full_cmd" full-check
@@ -453,7 +453,7 @@ if [ "$status" = "병합 대기" ] && ! mg merge-base --is-ancestor "$tip" "$tar
     fi
     say "③ 브랜치 끝 ${tip:0:12} 도장 확인 통과"
   else
-    say "③ 설정 \"도장 확인\"이 없다: 브랜치 끝 판정을 건너뛴다(hook을 거치지 않은 끝을 잡지 못한다)"
+    say "③ 설정 \"stamp check\"이 없다: 브랜치 끝 판정을 건너뛴다(hook을 거치지 않은 끝을 잡지 못한다)"
   fi
 
   # ④ 대상 병합: 판정한 끝을 --no-commit으로 들이고, 상태 기록을 같은 병합 커밋에 담는다
@@ -496,7 +496,7 @@ $left" >&2
   fail4() {
     echo "merge-row: $*" >&2
     undo4 || manual4 "④ 대상 병합을 되돌리지 못했다"
-    echo "merge-row: 대상 병합을 되돌렸다(대상 그대로, 행은 병합 대기)" >&2
+    echo "merge-row: 대상 병합을 되돌렸다(대상 그대로, 행은 merge-pending)" >&2
     exit 4
   }
   on_sig4() {
@@ -516,7 +516,7 @@ $left" >&2
     die "④ 대상 병합이 실패했다: 대상을 그대로 두었다"
   fi
   if ! mg rev-parse -q --verify MERGE_HEAD >/dev/null; then
-    # 설정 "병합"이 fast-forward를 허락했다(상태 기록이 있으면 --no-ff를 요구하므로 여기 오지 않는다): 병합 커밋도 트레일러도 없다
+    # 설정 "merge"이 fast-forward를 허락했다(상태 기록이 있으면 --no-ff를 요구하므로 여기 오지 않는다): 병합 커밋도 트레일러도 없다
     trap - INT TERM HUP
     say "④ $target 을 fast-forward했다: $(mg rev-parse --short HEAD)(병합 커밋이 없어 Row 트레일러가 없다)"
   else
@@ -526,10 +526,10 @@ $left" >&2
     work=$(mktemp -d) || fail4 "④ 임시 디렉터리를 만들지 못했다"
     : > "$work/trailers"
     if [ -n "$record_cmd" ]; then
-      c="${record_cmd//<행>/$row}"; c="${c//<끝>/$tip}"; c="${c//<트레일러>/$work/trailers}"
+      c="${record_cmd//<row>/$row}"; c="${c//<tip>/$tip}"; c="${c//<trailers>/$work/trailers}"
       out_dir="$(dirname "$state_dir")/runs/$row/$(date -u +%Y%m%dT%H%M%SZ)-merge-record"
       say "④ 병합 트리에 상태를 기록한다: $c"
-      (cd "$main_wt" && exec "$here/ap-run.sh" --root "$main_wt" --out "$out_dir" "시간 한도" -- bash -c "$c") &
+      (cd "$main_wt" && exec "$here/ap-run.sh" --root "$main_wt" --out "$out_dir" "time limit" -- bash -c "$c") &
       rec_pid=$!
       wait "$rec_pid"; rc=$?; rec_pid=""
       # 기록 명령이 쓴 계획 파일은 곧바로 stage한다: 커밋도 되돌림(undo4)도 이 경로만 다룬다
@@ -543,7 +543,7 @@ $left" >&2
       fi
       same_merge || fail4 "④ 상태 기록 도중 병합 상태(HEAD·MERGE_HEAD)가 바뀌었다: 기록 명령은 git 상태를 바꾸지 않고 계획 파일만 쓴다"
       outside=$({ mg diff --name-only "$snap" -- . "${plan_out[@]}"; mg diff --cached --name-only "$snap" -- . "${plan_out[@]}"; } | sort -u)
-      [ -z "$outside" ] || fail4 "④ 상태 기록 뒤 계획 파일(설정 \"계획 파일\") 밖의 경로가 바뀌었다(기록 명령은 계획 파일만 쓴다. 이 실행 밖의 변경일 수 있어 그 경로는 그대로 둔다): $(echo $outside)"
+      [ -z "$outside" ] || fail4 "④ 상태 기록 뒤 계획 파일(설정 \"plan files\") 밖의 경로가 바뀌었다(기록 명령은 계획 파일만 쓴다. 이 실행 밖의 변경일 수 있어 그 경로는 그대로 둔다): $(echo $outside)"
       fresh=$(mg ls-files --others --exclude-standard | grep -Fvx -f <(printf '%s\n' "$untracked0") || true)
       [ -z "$fresh" ] || fail4 "④ 상태 기록 뒤 새 untracked 파일이 생겼다(커밋에 들어가지 않는다. 지우지 않고 둔다): $(echo $fresh)"
       bad=$(grep -v '^[[:space:]]*$' "$work/trailers" | grep -Ev '^[A-Za-z][A-Za-z0-9-]*: .*[^[:space:]]' || true)
@@ -557,7 +557,7 @@ $left" >&2
       snap2=$(mg write-tree) || fail4 "④ 기록 뒤 트리를 읽지 못했다"
       out_dir="$(dirname "$state_dir")/runs/$row/$(date -u +%Y%m%dT%H%M%SZ)-merge-shrink"
       say "④ 병합 트리의 기준선을 줄인다: $shrink_cmd"
-      (cd "$main_wt" && exec "$here/ap-run.sh" --root "$main_wt" --out "$out_dir" "시간 한도" -- bash -c "$shrink_cmd") &
+      (cd "$main_wt" && exec "$here/ap-run.sh" --root "$main_wt" --out "$out_dir" "time limit" -- bash -c "$shrink_cmd") &
       shr_pid=$!
       wait "$shr_pid"; rc=$?; shr_pid=""
       # 명령이 쓴 선언 경로는 곧바로 stage한다: 커밋도 되돌림(undo4)도 이 경로를 다룬다
@@ -565,7 +565,7 @@ $left" >&2
       [ "$rc" -eq 0 ] || fail4 "④ 기준선 축소가 exit $rc: 기준선이 늘었거나 명령이 실패했다(출력 $out_dir)"
       same_merge || fail4 "④ 기준선 축소 도중 병합 상태(HEAD·MERGE_HEAD)가 바뀌었다: 축소 명령은 git 상태를 바꾸지 않고 선언한 경로만 쓴다"
       outside=$({ mg diff --name-only "$snap2" -- . "${shrink_out[@]}"; mg diff --cached --name-only "$snap2" -- . "${shrink_out[@]}"; } | sort -u)
-      [ -z "$outside" ] || fail4 "④ 기준선 축소가 선언한 경로(설정 \"기준선 축소\") 밖을 바꿨다(이 실행 밖의 변경일 수 있어 그 경로는 그대로 둔다): $(echo $outside)"
+      [ -z "$outside" ] || fail4 "④ 기준선 축소가 선언한 경로(설정 \"shrink baselines\") 밖을 바꿨다(이 실행 밖의 변경일 수 있어 그 경로는 그대로 둔다): $(echo $outside)"
       fresh=$(mg ls-files --others --exclude-standard | grep -Fvx -f <(printf '%s\n' "$untracked0") || true)
       [ -z "$fresh" ] || fail4 "④ 기준선 축소 뒤 새 untracked 파일이 생겼다(커밋에 들어가지 않는다. 지우지 않고 둔다): $(echo $fresh)"
       shrunk=$(mg diff --cached --name-only "$snap2" -- "${shrink_in[@]}")
@@ -639,7 +639,7 @@ fi
 merged=$(mg rev-parse --short HEAD)
 
 # ⑥ 행 상태
-if [ "$status" != 완료 ]; then rs set "$row" status=완료 || exit 2; fi
+if [ "$status" != done ]; then rs set "$row" status=done || exit 2; fi
 rs unset "$row" pid pid_start >/dev/null 2>&1 || true
 # 끝난 행의 인수 명령을 codex 허용 규칙에서 뺀다(그 파일이 있을 때만 다시 쓴다)
 "$here/exec-tests.sh" --root "$main_wt" ${state_dir:+--state-dir "$state_dir"} codex-rules --if-exists >/dev/null 2>&1 || true
@@ -661,7 +661,7 @@ if [ "$recorded" -eq 1 ]; then
 elif [ -n "$record_cmd" ]; then
   echo "계획 파일: 이 실행은 상태 기록을 쓰지 않았다(행이 이미 완료였다): 대상 브랜치에 행 $row 줄이 남았으면 지운다(병합 $merged)"
 else
-  echo "계획 파일: 설정 \"상태 기록\"이 없다: 대상 브랜치에서 행 $row 줄을 지운다(병합 $merged)"
+  echo "계획 파일: 설정 \"record status\"이 없다: 대상 브랜치에서 행 $row 줄을 지운다(병합 $merged)"
 fi
 exit 0
 }

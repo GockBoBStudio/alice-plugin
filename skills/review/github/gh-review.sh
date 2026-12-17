@@ -1,48 +1,48 @@
 #!/bin/bash
 # gh-review.sh: 환경 2(GitHub PR) 검수 어댑터. PR 하나를 검수해 판정을 확정하고 PR 코멘트로 남긴다. 코드를 고치지 않는다.
 #   Actions(pull_request)에서: 병합 ref를 체크아웃한 디렉터리에서 부른다. 이벤트(GITHUB_EVENT_PATH)에서 PR 번호·head·base를 읽는다.
-#   로컬에서 흉내: --dir <병합 커밋 체크아웃> --head <끝> --base <대상> [--branch <이름>] [--title <글>] [--body-file <파일>] --dry-run
+#   로컬에서 흉내: --dir <병합 커밋 체크아웃> --head <tip> --base <target> [--branch <이름>] [--title <글>] [--body-file <파일>] --dry-run
 # 쓰는 법
 #   gh-review.sh [--dir <미리보기, 기본 .>] [--pr <번호>] [--head <sha> --base <sha>] [--branch <head 브랜치>] [--title <글>]
 #                [--base-ref <대상 브랜치 이름>] [--body-file <파일>] [--out <디렉터리>] [--reviewer-cmd <명령>] [--no-prep] [--merge-on-pass] [--dry-run]
 # 순서
 #   1. 대상(base) 커밋을 임시 worktree로 꺼내 설정·계획을 거기서 읽는다(PR이 고친 검사·계획으로 돌지 않게).
-#   2. 행: head 브랜치가 설정 "브랜치" 꼴(예 ap-{행})이면 그 행, 아니면 PR 본문의 "Row: <행>" 줄. 없으면 행 없이(인수·영역 검사 없음).
+#   2. 행: head 브랜치가 설정 "branch" 꼴(예 ap-{row})이면 그 행, 아니면 PR 본문의 "Row: <행>" 줄. 없으면 행 없이(인수·영역 검사 없음).
 #   3. review-gates.sh로 게이트 → 판정 초안. 게이트를 돌리지 못했으면(exit 3) 검수자 없이 ERROR. 전제 없음 표지는 검수자 없이 ESCALATE. --no-prep이면 준비·진단 모두 생략.
 #   4. 검수자: skills/review/reviewer.md 원문 + 검수 자료를 --reviewer-cmd(표준 입력으로 지시, 표준 출력으로 JSON
 #      {value, note, findings})에 준다. 기본은 같은 디렉터리의 claude-reviewer.sh(claude -p, 읽기 도구만).
 #   5. verdict.sh finalize --sink none. 검수자가 권한 값이 규칙에 막히면 게이트 실패 → FAIL, T1·판단 항목 → ESCALATE, 그 밖 → ERROR.
 #   5'. 가역성: 검수자가 PASS를 권해도 비가역(초안 t1: T1 경로·의도 diff, 또는 검수자 reversible false·답 없음)이면 ESCALATE로 바꾼다.
-#       병합은 사람이 정한다: PR에 사유를 코멘트로 남긴다. ESCALATE면(검수자가 처음부터 낸 것도) 라벨 alice:결정-필요를 붙인다.
-#   5''. 사용자 승인: 행의 인수가 사람:·비용:이면 PASS여도 ESCALATE로 바꾼다(라벨 alice:결정-필요). 대상 쪽 계획의 그 행 아래에 사용자가 쓴
-#       "승인:" 하위 줄이 있으면(plan-row.sh approval) 그대로 PASS다. 에이전트는 승인 줄을 쓰지 않는다. 사람이 확인하고 PR을 병합해도 된다.
+#       병합은 사람이 정한다: PR에 사유를 코멘트로 남긴다. ESCALATE면(검수자가 처음부터 낸 것도) 라벨 alice:decision-needed를 붙인다.
+#   5''. 사용자 승인: 행의 인수가 human:·cost:이면 PASS여도 ESCALATE로 바꾼다(라벨 alice:decision-needed). 대상 쪽 계획의 그 행 아래에 사용자가 쓴
+#       "approved:" 하위 줄이 있으면(plan-row.sh approval) 그대로 PASS다. 에이전트는 승인 줄을 쓰지 않는다. 사람이 확인하고 PR을 병합해도 된다.
 #   6. --merge-on-pass면 PASS(=가역·승인됨)일 때 병합한다. 단 검수한 대상(병합 ref의 첫 부모)이 지금 대상 브랜치 끝과 같을 때만
-#      (gh api …/branches/<대상>): 다른 PR이 그사이 병합됐으면 병합하지 않는다(merge=held-base). 그 행은 브랜치를 갱신해 다시 검수한다.
-#      gh pr merge --merge --match-head-commit <끝>. 병합 명령이 오류를 내면 대상 끝(gh api …/commits/<대상>)의 둘째 부모가 이 끝인지
+#      (gh api …/branches/<target>): 다른 PR이 그사이 병합됐으면 병합하지 않는다(merge=held-base). 그 행은 브랜치를 갱신해 다시 검수한다.
+#      gh pr merge --merge --match-head-commit <tip>. 병합 명령이 오류를 내면 대상 끝(gh api …/commits/<target>)의 둘째 부모가 이 끝인지
 #      몇 번 다시 보고(병합은 들어갔는데 명령만 실패한 경우), 그렇으면 merged, 아니면 failed(오류 끝 줄을 코멘트에).
 #      그 뒤 PR 코멘트(--dry-run이거나 PR 번호가 없으면 표준 출력).
-#      코멘트 첫 줄은 기계용 표지 "<!-- alice-verdict value=<판정> head=<끝> base=<검수한 대상> merge=<merged|held-base|failed|off|none> -->"
+#      코멘트 첫 줄은 기계용 표지 "<!-- alice-verdict value=<판정> head=<tip> base=<검수한 대상> merge=<merged|held-base|failed|off|none> -->"
 #      (autopilot PR 모드의 pr-row.sh wait가 읽는다).
 #   기록(초안·확정 판정·게이트 실행 기록·검수자 지시)은 --out(없으면 임시, 끝나면 지움) 아래에 남는다. Actions는 이것을 artifact로 올린다.
 #   ESCALATE면 PR에 GitHub 자동 병합(auto-merge)이 켜져 있어도 끈다(gh pr merge --disable-auto): ESCALATE job은 성공으로 끝나
 #   필수 check를 통과하므로, 누가 켜 둔 자동 병합이 사람 결정 없이 병합하지 않게 한다. 이 스크립트는 PASS일 때만 병합한다.
 # 하위 명령(PR 검수를 job 여럿으로 나눌 때, 틀 alice-review-split.yml). 인자 앞에 하위 명령이 없으면 위 단일 흐름이다(옛 틀 alice-review.yml).
-#   route  능력(caps.sh row: 행 칸 "능력" 또는 설정 "능력")과 필요한 게이트를 낸다: 표준 출력과 GITHUB_OUTPUT에 caps=…, macos=true|false,
-#          qa=linux|macos|(빈 값: 행 칸 "확인"과 설정 "실사용 준비"가 다 있을 때 그 행의 게이트 플랫폼). PR 코드를 돌리지 않는다.
+#   route  능력(caps.sh row: 행 칸 "caps" 또는 설정 "caps")과 필요한 게이트를 낸다: 표준 출력과 GITHUB_OUTPUT에 caps=…, macos=true|false,
+#          qa=linux|macos|(빈 값: 행 칸 "verify"과 설정 "qa setup"가 다 있을 때 그 행의 게이트 플랫폼). PR 코드를 돌리지 않는다.
 #   gate --platform linux|macos
 #          게이트만 돌리고 --out/gate-<플랫폼>/ 에 게이트 결과를 쓴다(판정·코멘트·병합 없음, 토큰을 쓰지 않는다). CAPS 환경변수로 능력을 넘긴다.
-#          설정 "검사 check"가 있으면 검사를 돌리지 않는다(CI가 정본). macOS 능력이 있는 행이면 Linux 게이트는 인수를 macOS 게이트에 맡긴다.
+#          설정 "check runs"가 있으면 검사를 돌리지 않는다(CI가 정본). macOS 능력이 있는 행이면 Linux 게이트는 인수를 macOS 게이트에 맡긴다.
 #          게이트 결과(형식 alice-gate/1): gate.json {schema, platform, head, base, rbase, merge, row, caps, exit(review-gates.sh), check("ci"|"gate"),
 #          qa(AI 실사용 QA: 요구하지 않으면 null, 요구하면 {state: "pending", scenario, setup, url, limit}을 qa.sh가 결과로 바꾼다), plugin} + draft.json(판정 초안, 실행 기록 경로는 이 디렉터리 기준 상대) + runs/(실행 기록).
 #          결과를 썼으면 게이트가 실패해도 exit 0(판정이 읽는다), 못 썼으면 2.
 #   judge --gates <디렉터리>
 #          <디렉터리>/<플랫폼>/ 의 게이트 결과를 받아 판정한다(4~6'은 단일 흐름과 같다). 받는 것은 실행 결과(prep·doctor·check·accept의 exit·출력)뿐이고,
 #          능력·필요 플랫폼·T1·의도 diff·영역·인수 종류·승인 줄은 여기서 대상 쪽으로 다시 계산한다(review-gates.sh --results). 필요한 플랫폼의 결과가 없거나
-#          schema·head·base·rbase·merge·caps가 어긋나면 ERROR. 설정 "검사 check"가 있으면 head의 그 check run을 GitHub API로 기다려 읽는다
+#          schema·head·base·rbase·merge·caps가 어긋나면 ERROR. 설정 "check runs"가 있으면 head의 그 check run을 GitHub API로 기다려 읽는다
 #          (GH_REVIEW_CI_WAIT초, 기본 2700): 실패면 검사 실패(FAIL 근거), 끝나지 않거나 없으면 ERROR.
 #          AI 실사용 QA를 요구하면 그 게이트의 qa가 끝나 있어야 한다(돌지 않음·오류·blocked면 ERROR). 보고는 PR 쪽 자료로 검수자 지시에 싣고,
 #          스크린샷은 alice-qa 브랜치에 올려 코멘트에 이미지로 건다(못 올리면 artifact를 가리킨다). README "AI 실사용 QA".
-# 검수자 판정 재사용: 믿는 계정(설정 "검수 계정", 없으면 github-actions)의 이전 판정 코멘트가 PASS이고 같은 패치(git patch-id, 표지 둘째 줄
+# 검수자 판정 재사용: 믿는 계정(설정 "review accounts", 없으면 github-actions)의 이전 판정 코멘트가 PASS이고 같은 패치(git patch-id, 표지 둘째 줄
 #   "<!-- alice-patch <id> -->")를 검수했으면, 게이트가 통과하고 T1·판단 항목이 없을 때 검수자를 다시 부르지 않는다(대상이 움직여 브랜치만 갱신한 경우).
 # exit 0 PASS  10 ESCALATE(사람 결정: 라벨·코멘트로 알린다. workflow는 이것을 성공으로 끝낸다)  1 FAIL  3 ERROR  2 쓰는 법·환경 오류
 main() {
@@ -187,9 +187,9 @@ git -C "$dir" worktree add -q --detach "$tmp/base" "$base" >/dev/null 2>&1 || di
 cfg_root="$tmp/base"
 # 2. 행
 row=""
-pat=$("$lib/ap-config.sh" --root "$cfg_root" --optional "브랜치" 2>/dev/null) || pat=""
-if [ -n "$pat" ] && [ -n "$branch" ] && [ "${pat#*\{행\}}" != "$pat" ]; then
-  pre="${pat%%\{행\}*}"; post="${pat#*\{행\}}"
+pat=$("$lib/ap-config.sh" --root "$cfg_root" --optional "branch" 2>/dev/null) || pat=""
+if [ -n "$pat" ] && [ -n "$branch" ] && [ "${pat#*\{row\}}" != "$pat" ]; then
+  pre="${pat%%\{row\}*}"; post="${pat#*\{row\}}"
   case "$branch" in "$pre"*"$post") r="${branch#"$pre"}"; r="${r%"$post"}"; [ -n "$r" ] && row="$r" ;; esac
 fi
 if [ -z "$row" ]; then row=$(printf '%s\n' "$body" | sed -n -E 's/^Row: *([^ ]+) *$/\1/p' | head -1); fi
@@ -205,16 +205,16 @@ caps_err=""
 caps=$("$lib/caps.sh" row --root "$cfg_root" ${row:+"$row"} 2>"$tmp/caps.err") || { caps=""; caps_err="능력을 읽지 못했다: $(tail -n 1 "$tmp/caps.err")"; }
 plats=$("$lib/caps.sh" platforms "$caps")
 need_macos=false; case " $plats " in *" macos "*) need_macos=true ;; esac
-ci_checks=$("$lib/ap-config.sh" --root "$cfg_root" --optional "검사 check" 2>"$tmp/ci.err") || die "설정 \"검사 check\"를 읽지 못했다: $(cat "$tmp/ci.err")"
-# AI 실사용 QA(대상 쪽): 행 칸 "확인"과 설정 "실사용 준비"가 둘 다 있을 때만. 행의 게이트 플랫폼(macOS 능력이면 macos)에서 돈다
+ci_checks=$("$lib/ap-config.sh" --root "$cfg_root" --optional "check runs" 2>"$tmp/ci.err") || die "설정 \"check runs\"를 읽지 못했다: $(cat "$tmp/ci.err")"
+# AI 실사용 QA(대상 쪽): 행 칸 "verify"과 설정 "qa setup"가 둘 다 있을 때만. 행의 게이트 플랫폼(macOS 능력이면 macos)에서 돈다
 qa_scn=""; qa_setup=""; qa_url=""; qa_limit=""; qa_plat=""
 [ -z "$row" ] || qa_scn=$("$lib/ap-status.sh" --root "$cfg_root" --qa "$row" 2>/dev/null) || qa_scn=""
 if [ -n "$qa_scn" ]; then
-  # macOS(iOS 시뮬레이터) 행은 "실사용 준비 ios"만 쓴다(웹용 "실사용 준비"를 맥에서 띄우지 않는다)
-  qkey="실사용 준비"; [ "$need_macos" != true ] || qkey="실사용 준비 ios"
+  # macOS(iOS 시뮬레이터) 행은 "qa setup ios"만 쓴다(웹용 "qa setup"를 맥에서 띄우지 않는다)
+  qkey="qa setup"; [ "$need_macos" != true ] || qkey="qa setup ios"
   qa_setup=$("$lib/ap-config.sh" --root "$cfg_root" --optional "$qkey" 2>/dev/null) || qa_setup=""
-  qa_url=$("$lib/ap-config.sh" --root "$cfg_root" --optional "실사용 주소" 2>/dev/null) || qa_url=""
-  qa_limit=$("$lib/ap-config.sh" --root "$cfg_root" --optional "실사용 시간" 2>/dev/null) || qa_limit=""
+  qa_url=$("$lib/ap-config.sh" --root "$cfg_root" --optional "qa url" 2>/dev/null) || qa_url=""
+  qa_limit=$("$lib/ap-config.sh" --root "$cfg_root" --optional "qa timeout" 2>/dev/null) || qa_limit=""
   if [ -n "$qa_setup" ]; then qa_plat=linux; [ "$need_macos" != true ] || qa_plat=macos
   else say "행 $row 에 확인 칸이 있지만 설정 \"$qkey\"가 없어 실사용 QA를 하지 않는다"; fi
 fi
@@ -298,7 +298,7 @@ if [ "$mode" = judge ]; then
       *) addr "실사용 QA($qa_plat)가 돌지 않았다(상태 $qs): QA 단계가 없거나 실패했다" ;;
     esac
   fi
-  # 검사: 설정 "검사 check"가 있으면 CI가 정본
+  # 검사: 설정 "check runs"가 있으면 CI가 정본
   ci='null'
   if [ -n "$ci_checks" ] && [ -z "$jerr" ]; then
     command -v gh >/dev/null || die "gh가 필요하다(검사 check)"
@@ -367,7 +367,7 @@ pmb=$(jq -r '.merge_base // ""' "$draft")
 if [ -n "$patch" ] && [ -n "$pr" ] && [ "$dry" -eq 0 ] && [ "$grc" -eq 0 ] && command -v gh >/dev/null &&
    [ "$(jq -r '.gates_ok and (.t1 | not) and (.needs_judgment | length == 0)' "$draft")" = true ] &&
    { [ -z "$qa_plat" ] || [ "$(printf '%s' "$qa_json" | jq -r '.result // ""')" = ok ]; }; then
-  who=$("$lib/ap-config.sh" --root "$cfg_root" --optional "검수 계정" 2>/dev/null) || who=""; who="${who:-github-actions}"
+  who=$("$lib/ap-config.sh" --root "$cfg_root" --optional "review accounts" 2>/dev/null) || who=""; who="${who:-github-actions}"
   reuse=$(gh pr view "$pr" --json comments 2>/dev/null | jq -r --arg who " $who " --arg patch "$patch" --arg h "$head" '
     [.comments[]? | (.author.login // "") as $a | select(($who | index(" " + $a + " ")) != null)
      | select(.body | test("^<!-- alice-verdict value=PASS head=[0-9a-f]+ ")) | select(.body | contains("<!-- alice-patch " + $patch + " -->"))
@@ -408,10 +408,10 @@ else
     if [ -n "$row" ]; then
       printf '\n### 행과 프로젝트 규칙(대상 쪽 brief.sh가 작업자에게 준 것)\n'
       if bout=$("$lib/brief.sh" --root "$cfg_root" "$row" 2>/dev/null); then
-        printf '%s\n' "$bout" | sed -n '/^## 행 /,/^## 시험$/p' | sed '$d'
+        printf '%s\n' "$bout" | sed -n '/^## Rows /,/^## 시험$/p' | sed '$d'
       else
         printf '(brief.sh로 조립하지 못했다: 계획 행 원문만 싣는다. 규칙은 %s/CLAUDE.md)\n' "$cfg_root"
-        glob=$("$lib/ap-config.sh" --root "$cfg_root" "계획 파일" 2>/dev/null) || glob=""
+        glob=$("$lib/ap-config.sh" --root "$cfg_root" "plan files" 2>/dev/null) || glob=""
         (cd "$cfg_root" && for f in $glob; do [ -f "$f" ] && grep -E '^(- \[.\] |\| )' "$f" | grep -F -- "$row"; done) | head -5
       fi
     else
@@ -446,15 +446,15 @@ fi
 
 # 5''. 사용자 승인: 사람·비용 인수 행은 승인 줄 없이 자동 병합하지 않는다
 acc_kind=""; [ -z "$row" ] || acc_kind=$("$lib/ap-status.sh" --root "$cfg_root" --accept-kind "$row" 2>/dev/null) || acc_kind=""
-if [ "$value" = PASS ] && { [ "$acc_kind" = 사람 ] || [ "$acc_kind" = 비용 ]; }; then
+if [ "$value" = PASS ] && { [ "$acc_kind" = human ] || [ "$acc_kind" = cost ]; }; then
   approved=0
-  pglob=$("$lib/ap-config.sh" --root "$cfg_root" "계획 파일" 2>/dev/null) || pglob=""
+  pglob=$("$lib/ap-config.sh" --root "$cfg_root" "plan files" 2>/dev/null) || pglob=""
   for f in $(cd "$cfg_root" && for g in $pglob; do [ -f "$g" ] && printf '%s\n' "$g"; done); do
     "$lib/plan-row.sh" approval "$row" < "$cfg_root/$f" >/dev/null 2>&1 && { approved=1; break; }
   done
   if [ "$approved" -eq 0 ]; then
     value=ESCALATE; hold=2
-    note="검수는 통과했다. 인수가 ${acc_kind}이라 사용자 승인이 있어야 병합한다: 사람이 인수를 확인하고 이 PR을 병합하거나, 대상 브랜치의 행 아래에 사용자가 \"승인:\" 줄을 적은 뒤 PR을 갱신한다.${note:+ 검수자: $note}"
+    note="검수는 통과했다. 인수가 ${acc_kind}이라 사용자 승인이 있어야 병합한다: 사람이 인수를 확인하고 이 PR을 병합하거나, 대상 브랜치의 행 아래에 사용자가 \"approved:\" 줄을 적은 뒤 PR을 갱신한다.${note:+ 검수자: $note}"
   fi
 fi
 
@@ -524,7 +524,7 @@ fi
   elif [ "$hold" -eq 2 ]; then printf '### alice 검수: **%s** · 사용자 승인 필요(인수 %s)\n\n' "$value" "$acc_kind"
   else printf '### alice 검수: **%s**\n\n' "$value"; fi
   [ -z "$mnote" ] || printf -- '- 병합: %s\n' "$mnote"
-  jq -r '"- 끝 \(.head[0:12]) · 대상 \(.base[0:12]) · 병합 \(.gates.merge)\n- 검사\(if (.gates.check.kind // "검사") == "검사" then "" else "(" + .gates.check.kind + ")" end) exit \(.gates.check.exit // "-") · 인수 \(.gates.accept.kind // "-") exit \(.gates.accept.exit // "-") · 게이트 \(if .gates_ok then "통과" else "실패" end)" + (if .error then "\n- 게이트 오류: \(.error)" else "" end) + (if (.needs_judgment | length) > 0 then "\n- 판단 항목: \(.needs_judgment | join("; "))" else "" end)' "$final"
+  jq -r '"- 끝 \(.head[0:12]) · 대상 \(.base[0:12]) · 병합 \(.gates.merge)\n- 검사\(if (.gates.check.kind // "check") == "check" then "" else "(" + .gates.check.kind + ")" end) exit \(.gates.check.exit // "-") · 인수 \(.gates.accept.kind // "-") exit \(.gates.accept.exit // "-") · 게이트 \(if .gates_ok then "통과" else "실패" end)" + (if .error then "\n- 게이트 오류: \(.error)" else "" end) + (if (.needs_judgment | length) > 0 then "\n- 판단 항목: \(.needs_judgment | join("; "))" else "" end)' "$final"
   jq -r 'if .gates.platforms then "- 게이트: " + ([.gates.platforms | to_entries[] | "\(.key) 검사 \(.value.check // "-") · 인수 \(.value.accept // "-")"] | join(" / ")) else "" end' "$final"
   jq -r 'if (.gates.check.ci // null) then "- CI: " + ([.gates.check.ci[] | "\(.name) \(.conclusion // .status)"] | join(", ")) else "" end' "$final"
   jq -r 'if .note and .note != .error then "\n\(.note)" else "" end' "$final"
@@ -539,15 +539,15 @@ else
   # 판정은 코멘트로만 전한다: 남기지 못하면(병합된 경우 말고) job을 ERROR로 끝낸다. 초록으로 끝나면 wait가 시간 한도까지 기다린다
   gh pr comment "$pr" --body-file "$tmp/comment.md" >&2 || { say "PR 코멘트를 남기지 못했다"; [ "$mstate" = merged ] || comment_failed=1; }
   if [ "$value" = ESCALATE ]; then
-    gh label create "alice:결정-필요" --color D93F0B --description "검수가 사람 결정을 요청했다(비가역·T1·계획과 어긋남)" --force >/dev/null 2>&1 || true
-    gh pr edit "$pr" --add-label "alice:결정-필요" >&2 || say "라벨을 붙이지 못했다"
+    gh label create "alice:decision-needed" --color D93F0B --description "검수가 사람 결정을 요청했다(비가역·T1·계획과 어긋남)" --force >/dev/null 2>&1 || true
+    gh pr edit "$pr" --add-label "alice:decision-needed" >&2 || say "라벨을 붙이지 못했다"
     # 켜져 있던 자동 병합을 끈다(켜져 있지 않으면 gh가 실패한다: 무시)
     if ! gh pr merge "$pr" --disable-auto >/dev/null 2>&1; then
       am=$(gh pr view "$pr" --json autoMergeRequest --jq '.autoMergeRequest != null' 2>/dev/null) || am=unknown
       [ "$am" = false ] || { say "자동 병합을 끄지 못했다(상태 $am): 사람 결정 없이 병합될 수 있다"; comment_failed=1; }
     fi
   else
-    gh pr edit "$pr" --remove-label "alice:결정-필요" >/dev/null 2>&1 || true
+    gh pr edit "$pr" --remove-label "alice:decision-needed" >/dev/null 2>&1 || true
   fi
 fi
 say "판정 $value (병합 $mstate)"

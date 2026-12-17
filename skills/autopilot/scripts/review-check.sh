@@ -6,12 +6,12 @@
 # 순서
 #   1. 행 상태(worktree·branch·base)와 행 worktree가 깨끗한지(커밋한 끝을 검수한다) 본다. 끝 = 행 브랜치 ref.
 #   2. 검사·병합 잠금(<상태 디렉터리 옆>/check.lock, row-check.sh·merge-row.sh와 같은 잠금) 안에서 돈다.
-#   3. 미리보기: mktemp -d 아래 git worktree add --detach <끝>. 대상이 끝의 조상이 아니면 git merge --no-ff --no-commit <대상>
+#   3. 미리보기: mktemp -d 아래 git worktree add --detach <tip>. 대상이 끝의 조상이 아니면 git merge --no-ff --no-commit <target>
 #      (충돌이면 gates.merge=conflict로 게이트 실패). preview_tree = 그 인덱스의 트리.
-#   4. 설정 "환경 준비" → "환경 진단"(각각 있으면) → "검사"(설정 "통합 필요"가 대상과의 병합 기준에 비해 출력을 내면 "전체 검사") →
-#      행 인수가 명령이면 그 명령(ap-status.sh --accept-cmd, 대상 계획 파일). 모두 ap-run.sh "시간 한도"로 미리보기에서 돈다.
+#   4. 설정 "env setup" → "env doctor"(각각 있으면) → "check"(설정 "needs full"가 대상과의 병합 기준에 비해 출력을 내면 "full check") →
+#      행 인수가 명령이면 그 명령(ap-status.sh --accept-cmd, 대상 계획 파일). 모두 ap-run.sh "time limit"로 미리보기에서 돈다.
 #      설정은 본 worktree(대상 쪽)에서 읽는다(행 브랜치가 고친 검사로 돌지 않게).
-#   5. changeset.sh --head <끝> --base <대상과 끝의 병합 기준>: 영역 밖·다른 행 겹침·T1 후보·의도 diff(대상 쪽 스크립트).
+#   5. changeset.sh --head <tip> --base <대상과 끝의 병합 기준>: 영역 밖·다른 행 겹침·T1 후보·의도 diff(대상 쪽 스크립트).
 #   6. 초안 <상태 디렉터리 옆>/verdicts/<행>/<시각>-<pid>.json을 쓰고 경로를 마지막 줄에 낸다. 실행 기록은 runs/<행>/<시각>-review-*/.
 # exit 0  게이트 통과, 판단할 항목 없음
 #      1  게이트 실패(충돌·검사·인수): 검수자는 FAIL로 확정한다
@@ -57,7 +57,7 @@ tip=$(mg rev-parse -q --verify "refs/heads/$branch") || die "행 브랜치 $bran
 target=$(mg symbolic-ref --short -q HEAD) || die "본 worktree가 브랜치에 서 있지 않다(대상 브랜치에 둔다)"
 target_sha=$(mg rev-parse HEAD)
 "$here/ap-status.sh" --root "$main_wt" --accept-kind "$row" >/dev/null || die "행 $row 이 대상 계획 파일에 열린 행 줄로 없다"
-cfg "검사" >/dev/null || exit 2
+cfg "check" >/dev/null || exit 2
 
 # 2. 잠금, 3. 미리보기
 . "$here/aplock.sh"

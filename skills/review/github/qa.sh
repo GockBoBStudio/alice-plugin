@@ -1,11 +1,11 @@
 #!/bin/bash
 # qa.sh: AI 실사용 QA. PR 검수 게이트 job(alice-review-split.yml)의 게이트 단계 뒤 단계에서 돈다. 앱을 띄우고 claude가 화면을 조작해
-#   계획 행의 "— 확인: …" 칸을 확인한 보고·스크린샷을 게이트 결과(gate.json qa, qa/)에 남긴다. 판정은 judge가 한다(이 보고는 증거).
+#   계획 행의 "— verify: …" 칸을 확인한 보고·스크린샷을 게이트 결과(gate.json qa, qa/)에 남긴다. 판정은 judge가 한다(이 보고는 증거).
 # 쓰는 법
 #   qa.sh --dir <PR 체크아웃> --gate <게이트 결과 디렉터리(gate-<플랫폼>)> [--claude-cmd <명령>]
 # 무엇을 할지는 gh-review.sh gate가 대상 쪽 설정·계획으로 정해 gate.json의 qa에 적어 둔다:
 #   null이면 QA 없음(그냥 끝난다). {state: "pending", scenario, setup, url, limit}이면 돈다.
-#   scenario 계획 행의 "확인" 칸, setup 설정 "실사용 준비"(앱을 띄우는 명령), url 설정 "실사용 주소"(없으면 데스크톱 앱), limit 설정 "실사용 시간"(초)
+#   scenario 계획 행의 "verify" 칸, setup 설정 "qa setup"(앱을 띄우는 명령), url 설정 "qa url"(없으면 데스크톱 앱), limit 설정 "qa timeout"(초)
 # 순서(Linux)
 #   1. Xvfb(빈 화면 번호를 스스로 고른다) 위에서 setup을 PR 체크아웃 루트에서 새 세션으로 띄운다(로그 qa/app.log). url이 있으면 응답할 때까지
 #      (ALICE_QA_READY_WAIT초, 기본 120), 없으면 5초 기다리고 앱이 살아 있는지 본다.

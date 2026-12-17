@@ -1,9 +1,9 @@
 # alice 검수 workflow (skills/review/github/alice-review-split.yml을 복사, judge 병합 켬). 틀을 고치면 이 파일도 맞춘다.
 # job: route(능력 판별) → gate-linux · gate-macos(능력에 gui-macos·ios가 있을 때만, 동시에) → judge(판정·코멘트·병합).
 #   PR 코드는 게이트 job에서만 돈다(토큰 없음). judge는 게이트 결과(artifact)에서 실행 결과만 받고 T1·영역·능력은 대상 쪽에서 다시 계산한다.
-#   설정 "검사 check"가 있으면 검사는 CI가 정본이다: 게이트는 검사를 돌리지 않고 judge가 그 check 결과를 읽는다(README "나눈 job").
+#   설정 "check runs"가 있으면 검사는 CI가 정본이다: 게이트는 검사를 돌리지 않고 judge가 그 check 결과를 읽는다(README "나눈 job").
 # runner 라벨: 게이트는 PR 코드를 돌리는 계정, judge는 토큰을 쥔 계정에 둔다(같은 계정이면 게이트가 남긴 파일이 판정 때 토큰을 가진 채 돈다).
-# AI 실사용 QA(옵트인): 계획 행 칸 "확인"과 설정 "실사용 준비"가 있으면 gate-linux의 "AI 실사용 QA" 단계가 앱을 Xvfb에 띄우고 claude가 화면을 조작해
+# AI 실사용 QA(옵트인): 계획 행 칸 "verify"과 설정 "qa setup"가 있으면 gate-linux의 "AI 실사용 QA" 단계가 앱을 Xvfb에 띄우고 claude가 화면을 조작해
 #   보고·스크린샷을 게이트 결과에 남긴다(qa.sh). claude 토큰은 그 단계에만 준다. judge가 보고를 증거로 싣고 스크린샷을 alice-qa 브랜치에 올려 코멘트에 건다.
 # ALICE_PLUGIN_DIR: 플러그인 경로(저장소 변수 vars.ALICE_PLUGIN_DIR, 없으면 ~/.claude/skills/alice).
 name: alice review
@@ -63,7 +63,7 @@ jobs:
         run: |
           d="${ALICE_PLUGIN_DIR:-$HOME/.claude/skills/alice}"
           "$d/skills/review/github/gh-review.sh" gate --platform linux --dir . --out "$RUNNER_TEMP/alice-gate"
-      # AI 실사용 QA: route가 qa=linux일 때만(행 칸 "확인" + 설정 "실사용 준비"). 브라우저 앱(설정 "실사용 주소")은 node로 Playwright MCP·chromium을 받는다.
+      # AI 실사용 QA: route가 qa=linux일 때만(행 칸 "verify" + 설정 "qa setup"). 브라우저 앱(설정 "qa url")은 node로 Playwright MCP·chromium을 받는다.
       # 앱을 띄우는 데 필요한 도구는 위 도구 설치 단계가 준다. 장비에는 Xvfb·xdotool·ImageMagick·claude CLI가 있어야 한다(README "AI 실사용 QA").
       - uses: actions/setup-node@v4
         if: needs.route.outputs.qa == 'linux'
@@ -109,7 +109,7 @@ jobs:
         run: |
           d="${ALICE_PLUGIN_DIR:-$HOME/.claude/skills/alice}"
           "$d/skills/review/github/gh-review.sh" gate --platform macos --dir . --out "$RUNNER_TEMP/alice-gate"
-      # AI 실사용 QA(iOS 시뮬레이터): route가 qa=macos일 때만(능력 ios 행의 칸 "확인" + 설정 "실사용 준비 ios" 또는 "실사용 준비").
+      # AI 실사용 QA(iOS 시뮬레이터): route가 qa=macos일 때만(능력 ios 행의 칸 "verify" + 설정 "qa setup ios" 또는 "qa setup").
       # QA마다 alice-e2e-qa-* 기기를 만들어 쓰고 지운다. 장비에는 Xcode·AXe·claude CLI가 있어야 한다. 맥 데스크톱 앱(gui-macos) QA는 아직 없다(ERROR).
       - name: AI 실사용 QA (iOS)
         timeout-minutes: 40   # 시뮬레이터·앱 준비(최대 약 23분)와 claude 한도(실사용 시간)를 넘으면 job 한도(120분)까지 기다리지 않고 끊는다
@@ -147,7 +147,7 @@ jobs:
     permissions:
       contents: write   # PASS(가역)면 병합한다(--merge-on-pass). 비가역이면 병합하지 않고 사람에게 넘긴다. AI 실사용 QA 스크린샷을 alice-qa 브랜치에 올린다
       pull-requests: write
-      checks: read      # 설정 "검사 check"의 CI 결과를 읽는다
+      checks: read      # 설정 "check runs"의 CI 결과를 읽는다
     env:
       ALICE_PLUGIN_DIR: ${{ vars.ALICE_PLUGIN_DIR }}
     steps:
@@ -193,9 +193,9 @@ jobs:
           mkdir -p "$RUNNER_TEMP/alice-gates"
           rc=0
           "$d/skills/review/github/gh-review.sh" judge --gates "$RUNNER_TEMP/alice-gates" --dir . --out "$RUNNER_TEMP/alice-review" --merge-on-pass || rc=$?
-          # ESCALATE(10)는 실패가 아니다: 사람 결정은 라벨 alice:결정-필요와 판정 코멘트로 알리고 job은 성공(초록)으로 끝낸다.
+          # ESCALATE(10)는 실패가 아니다: 사람 결정은 라벨 alice:decision-needed와 판정 코멘트로 알리고 job은 성공(초록)으로 끝낸다.
           # 빨간불은 FAIL(1)·ERROR(3)·환경 오류(2)뿐이다. ESCALATE는 병합하지 않는다(--merge-on-pass는 PASS만 병합).
-          if [ "$rc" -eq 10 ]; then echo "::notice title=alice 검수::ESCALATE: 사람 결정이 필요하다(라벨 alice:결정-필요, PR 코멘트). 병합은 사람이 한다"; exit 0; fi
+          if [ "$rc" -eq 10 ]; then echo "::notice title=alice 검수::ESCALATE: 사람 결정이 필요하다(라벨 alice:decision-needed, PR 코멘트). 병합은 사람이 한다"; exit 0; fi
           exit "$rc"
       - name: 검수 기록
         if: always()

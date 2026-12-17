@@ -1,4 +1,4 @@
 # 모델 표 기본값: ~/.config/alice/models.tsv(XDG_CONFIG_HOME)가 없을 때만 쓴다. 형식과 읽는 법은 scripts/models.sh 머리 주석.
 # 어느 도구를 쓸지는 사람·기계마다 다르므로 기본은 Claude Code 안에서 늘 쓸 수 있는 claude 하나다.
-도구	상	중	자문
+도구	high	mid	자문
 claude	opus@medium	sonnet@medium	opus@high

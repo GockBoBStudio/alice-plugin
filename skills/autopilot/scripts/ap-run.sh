@@ -1,7 +1,7 @@
 #!/bin/bash
 # ap-run.sh: 시간 한도·절전 방지·출력 파일·종료 코드 파일을 한 경로로 묶어 명령을 돌린다(B4·B3).
 #   ap-run.sh [--root <dir>] [--out <dir>] [--split] <초|설정 키> -- <명령...>
-#     <초>        양의 정수(초). 숫자가 아니면 ap-config.sh의 키로 읽는다(예 "시간 한도").
+#     <초>        양의 정수(초). 숫자가 아니면 ap-config.sh의 키로 읽는다(예 "time limit").
 #     --out       출력 디렉터리(기본: 새 임시 디렉터리). 안에 쓰는 파일:
 #                   output  명령의 stdout(--split이 없으면 stderr도 함께)
 #                   stderr  --split일 때 명령의 stderr

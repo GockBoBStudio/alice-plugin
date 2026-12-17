@@ -9,7 +9,7 @@
 #   reference-transaction: prepared 단계에서 브랜치·태그·분리된 HEAD를 움직이는 갱신을 거부한다.
 #     --no-verify 커밋, fast-forward 병합, cherry-pick·rebase·reset처럼 위 hook을 거치지 않는 길도 여기서 막힌다.
 #     분리된 HEAD를 다른 커밋으로 옮기는 것(git bisect, 분리 상태에서 다른 커밋 checkout)도 커밋과 구별할 수 없어 거부한다(의도).
-#     커밋을 둘러봐야 하면 브랜치로 돌아간 뒤 git checkout --detach <커밋>(분리 자체는 통과)이나 git show·git worktree add를 쓴다.
+#     커밋을 둘러봐야 하면 브랜치로 돌아간 뒤 git checkout --detach <commit>(분리 자체는 통과)이나 git show·git worktree add를 쓴다.
 #   그 밖의 hook과, 거부하지 않은 reference-transaction은 프로젝트의 원래 hook으로 넘긴다.
 # 푸시는 --no-verify로 pre-push를 건너뛸 수 있어서 dispatch.sh가 원격 push URL을 막힌 URL로 바꾸는 설정도 함께 넣는다.
 # 이 층은 우발적인 커밋·푸시를 막는다. 일부러 끄는 길(-c core.hooksPath=…, 환경 변수 지우기, refs 직접 쓰기)은 막지 못하고,
