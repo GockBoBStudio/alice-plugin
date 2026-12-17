@@ -55,7 +55,6 @@ mk() { good_md | sed "$@" > "$sandbox/CLAUDE.md"; }
 t_environment() {
   local d="$sandbox/env" sd="$sandbox/envst/rows" w="$sandbox/env-RW1" vf base tip
   local g="$here/../../review/github/gh-review.sh" o="$sandbox/envout"
-  export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
   rv_box "$d" "$sandbox/envst" && mr_row "$d" "$sd" RW1 || { fails=$((fails+1)); return; }
   env_row() { "$here/row-check.sh" --root "$d" --state-dir "$sd" RW1; }
   env_review() { "$here/review-check.sh" --root "$d" --state-dir "$sd" RW1; }
@@ -116,7 +115,6 @@ t_environment() {
 
 t_row-commit() {
   local d="$sandbox/commit" sd="$sandbox/commitst/rows" w="$sandbox/commit-P1"
-  export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
   pr_box "$d" "$sandbox/commit.git" && pr_row "$d" "$sd" P1 || { fails=$((fails+1)); return; }
   commit_row() { "$here/row-commit.sh" --root "$d" --state-dir "$sd" P1 "$@"; }
   touch "$w/객체 파일" "$w/log" "$w/needed"
@@ -2111,7 +2109,6 @@ MD
 }
 t_review() {
   local d="$sandbox/rv" sd="$sandbox/rvst/rows" rc="$here/review-check.sh" vf wts out before
-  export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
   rv_box "$d" "$sandbox/rvst" || { echo "FAIL 검수 모래상자"; fails=$((fails+1)); return; }
   # 대상이 그대로인 행: 미리보기 = 끝, 검사·인수 통과
   mr_row "$d" "$sd" RW1 || { echo "FAIL RW1 준비"; fails=$((fails+1)); return; }
@@ -2243,7 +2240,6 @@ t_verdict-sink() {
 
 t_verdict() {
   local d="$sandbox/vd" sd="$sandbox/vdst/rows" rc="$here/review-check.sh" vs="$here/verdict.sh" vf ff
-  export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
   rv_box "$d" "$sandbox/vdst" || { echo "FAIL 판정 모래상자"; fails=$((fails+1)); return; }
   local rsh="$here/rowstate.sh --state-dir $sd"
   draft() { "$rc" --root "$d" --state-dir "$sd" "$1" >/dev/null 2>&1; ls -t "$sandbox/vdst/verdicts/$1/"*.json | grep -v '\.final\.json$' | head -1; }
@@ -2309,7 +2305,6 @@ t_verdict() {
 
 t_merge() {
   local d="$sandbox/mr" sd="$sandbox/mrst/rows" mr="$here/merge-row.sh" before tip runs
-  export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
   mr_box "$d" "$sandbox/mrst" || { echo "FAIL 모래상자 저장소를 못 만듦"; fails=$((fails+1)); return; }
   local cr="$d/.git/check-runs" rsh="$here/rowstate.sh --state-dir $sd"
 
@@ -2472,7 +2467,6 @@ t_merge() {
 # t_merge-2: merge-row.sh 뒷부분(잠금·거부·② 도중 멈춤·신호·설정, t_merge와 모래상자를 따로 둬 동시에 돈다)
 t_merge-2() {
   local d="$sandbox/mr" sd="$sandbox/mrst/rows" mr="$here/merge-row.sh" before tip runs
-  export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
   mr_box "$d" "$sandbox/mrst" || { echo "FAIL 모래상자 저장소를 못 만듦"; fails=$((fails+1)); return; }
   local cr="$d/.git/check-runs" rsh="$here/rowstate.sh --state-dir $sd"
 
@@ -2752,7 +2746,6 @@ plan_has() { git -C "$1" show main:docs/plans/plan_x.md | grep -q "^- \[ \] $2 "
 
 t_merge-record() {
   local d="$sandbox/mrr" sd="$sandbox/mrrst/rows" mr="$here/merge-row.sh" before tip rc mp red out
-  export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
   mrr_box "$d" "$sandbox/mrrst" || { echo "FAIL 모래상자 저장소를 못 만듦"; fails=$((fails+1)); return; }
   local rsh="$here/rowstate.sh --state-dir $sd" calls="$d/.git/hook-calls"
 
@@ -2836,7 +2829,6 @@ t_merge-record() {
 # t_merge-record-2: 상태 기록 뒷부분(신호·본 worktree 변경·기록 명령 이상·hook·설정, t_merge-record와 모래상자를 따로 둬 동시에 돈다)
 t_merge-record-2() {
   local d="$sandbox/mrr" sd="$sandbox/mrrst/rows" mr="$here/merge-row.sh" before tip rc mp red out
-  export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
   mrr_box "$d" "$sandbox/mrrst" || { echo "FAIL 모래상자 저장소를 못 만듦"; fails=$((fails+1)); return; }
   local rsh="$here/rowstate.sh --state-dir $sd" calls="$d/.git/hook-calls"
 
@@ -3003,7 +2995,6 @@ ms_row() {
 
 t_merge-shrink() {
   local d="$sandbox/mrs" sd="$sandbox/mrsst/rows" mr="$here/merge-row.sh" before c mark frag r
-  export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
   mrs_box "$d" "$sandbox/mrsst" || { echo "FAIL 모래상자 저장소를 못 만듦"; fails=$((fails+1)); return; }
   local clean="test -z \"\$(git -C '$d' status --porcelain --untracked-files=no)\""
 
@@ -3085,7 +3076,6 @@ report_on() {
 t_report() {
   local home="$sandbox/report" d="$sandbox/report/seed" out
   local -a run
-  export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
   run=(env HOME="$home" "$here/ap-report.sh" --root "$d" --kind ops-mistake --row R1)
   out=$("${run[@]}" 2>&1)
   expect "기계 설정 없으면 조용히 성공" 0 "" test "$?:$out" = "0:"
@@ -3131,7 +3121,6 @@ t_report() {
 # doc-check: 문서만 바뀐 변경의 검사 고르기(change-kind.sh 분류, plan-lint.sh, gate_pick 사다리를 row-check·review-check·merge-row가 쓴다)
 t_doc-check() {
   local d="$sandbox/dc" sd="$sandbox/dcst/rows" ck="$here/change-kind.sh" pl="$here/plan-lint.sh" rck="$here/row-check.sh" runs before vf
-  export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
   rv_box "$d" "$sandbox/dcst" || { echo "FAIL 모래상자"; fails=$((fails+1)); return; }
   runs="$d/.git/check-runs"
   # 분류
@@ -3261,7 +3250,6 @@ t_row-check() {
   expect "check-time: 목표 시간을 넘으면 경고" 0 "검사 목표 시간을 넘었다" "$ct" record "$ctf" 검사 120 X5 --target 100
   expect "check-time: 기록은 시각·종류·초·행" 0 "검사	120	X5" tail -1 "$ctf"
   expect "check-time: 초가 숫자가 아니면 exit 2" 2 "정수" "$ct" record "$ctf" 검사 x X6
-  export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
   mr_box "$d" "$st" || { echo "FAIL 모래상자 저장소를 못 만듦"; fails=$((fails+1)); return; }
   mr_row "$d" "$sd" R1 || { echo "FAIL R1 준비"; fails=$((fails+1)); return; }
   expect "통과 → exit 0" 0 "검사 통과(./check.sh)" "$rck" --root "$d" --state-dir "$sd" R1
@@ -3390,7 +3378,6 @@ t_row-check() {
 
 t_abort() {
   local d="$sandbox/ab" sd="$sandbox/abst/rows" ab="$here/abort-row.sh" w="$sandbox/ab-R1" base ref p sp run i fdp c1
-  export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
   mr_box "$d" "$sandbox/abst" || { echo "FAIL 모래상자 저장소를 못 만듦"; fails=$((fails+1)); return; }
   local rsh="$here/rowstate.sh --state-dir $sd"
   git -C "$d" config --unset core.hooksPath
@@ -3619,7 +3606,6 @@ gh_merge() {
 }
 t_pr-row() {
   local d="$sandbox/pr" o="$sandbox/pr-origin.git" sd="$sandbox/prst/rows" p="$here/pr-row.sh" rsh rep="$sandbox/pr-report.md" tip om m f
-  export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
   export FAKE_GH="$sandbox/fake-gh"; rm -rf "$FAKE_GH"; mkdir -p "$FAKE_GH/bin"
   cat > "$FAKE_GH/bin/gh" <<'SH'
 #!/bin/bash
@@ -3920,7 +3906,6 @@ SH
 t_gh-split() {
   local d="$sandbox/ghs" g="$here/../../review/github/gh-review.sh" fk="$sandbox/fake-rev-s.sh" o="$sandbox/ghs-out" fb="$sandbox/ghs-bin" pv="$sandbox/ghs-pv" gs="$sandbox/ghs-gates" base head mb patch n0
   local pass='{"value":"PASS","note":"","reversible":true,"reversible_why":"","findings":[]}'
-  export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
   mr_box "$d" "$sandbox/ghsst" || { echo "FAIL ghs 준비"; fails=$((fails+1)); return; }
   mkdir -p "$d/docs/plans" && printf '%s\n' '## 행' '- [ ] L1 리눅스 행 — 인수: test -f L1.txt — 의존: 없음 — 영역: L1.txt' \
     '- [ ] M1 맥 행 — 인수: test -f M1.txt — 의존: 없음 — 영역: M1.txt — 능력: ios' '- [ ] X1 틀린 능력 — 인수: true — 의존: 없음 — 영역: X1.txt — 능력: windows' > "$d/docs/plans/plan_s.md"
@@ -4195,7 +4180,6 @@ EOF
 # t_gh-review-pr: PR 모드에 필요한 gh-review.sh의 동작(완료 기록, 사람·비용 인수 승인, 대상이 움직이면 병합 보류)
 t_gh-review-pr() {
   local d="$sandbox/ghp" g="$here/../../review/github/gh-review.sh" fk="$sandbox/fake-rev-p.sh" o="$sandbox/ghp-out" fb="$sandbox/ghp-bin" base head pv="$sandbox/ghp-pv"
-  export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
   mr_box "$d" "$sandbox/ghpst" || { echo "FAIL ghp 준비"; fails=$((fails+1)); return; }
   mkdir -p "$d/docs/plans" && printf '%s\n' '## 행' '- [ ] H1 명령 행 — 인수: test -f H1.txt — 의존: 없음 — 영역: H1.txt' '  왜: 시험' \
     '- [ ] H2 사람 행 — 인수: 사람: 화면을 본다 — 의존: 없음 — 영역: H2.txt' '- [ ] H3 비용 행 — 인수: 비용: API 1회 — 의존: 없음 — 영역: H3.txt' '  승인: 사용자 2026-12-12 비용 승인' > "$d/docs/plans/plan_h.md"
@@ -4298,6 +4282,10 @@ jobs_n=${SELFTEST_JOBS:-6}
 if [ "${1:-}" = -j ]; then jobs_n="${2:-}"; shift 2 || { echo "-j 뒤에 수가 없다" >&2; exit 2; }; fi
 case "$jobs_n" in ''|*[!0-9]*|0) echo "작업 수는 1 이상의 정수: $jobs_n" >&2; exit 2 ;; esac
 sandbox=$(mktemp -d "${TMPDIR:-/tmp}/ap-selftest.XXXXXX") || exit 1
+# 시험 저장소의 Git 신원과 전역 설정은 모래상자에서 정한다.
+: > "$sandbox/gitconfig" || exit 1
+export GIT_CONFIG_GLOBAL="$sandbox/gitconfig"
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
 export XDG_CACHE_HOME="$sandbox/xdg-cache"
 # 시험이 부르는 스크립트의 임시 파일(ask.sh의 alice-ask.*, exec-tests.sh의 잠금 등)도 모래상자에 둔다. 끝나면 함께 지워진다
 mkdir -p "$sandbox/tmp" && export TMPDIR="$sandbox/tmp"
