@@ -54,7 +54,6 @@ bundle() {
     }' "$principles_tsv"
 }
 
-# section <file> <title> [prefix] prints the matching ## section body without surrounding blank lines, or returns 1.
 section() {
   awk -v t="$2" -v pre="${3:-}" '
     { sub(/\r$/, "") }
@@ -77,7 +76,6 @@ section() {
 sha() { "$here/sha256.sh" "$1"; }
 rel() { case "$1" in "$root"/*) printf '%s\n' "${1#"$root"/}" ;; *) printf '%s\n' "$1" ;; esac; }
 
-# Guardrails section
 guard_title=$(cfg "guardrails") || err "Missing guardrails key in the CLAUDE.md autopilot section"
 guard=""
 if [ ! -f "$md" ]; then
@@ -90,7 +88,6 @@ elif [ -n "$guard_title" ]; then
   fi
 fi
 
-# Optional cautions file
 cautions_file=""
 if cpath=$(cfg "cautions" 2>/dev/null); then
   cautions_file="$root/$cpath"
@@ -110,7 +107,6 @@ cautions() {
       if (m == "유효") print NR "\t" s "\t" text
     }' "$cautions_file"
 }
-# load_cautions fills cautions_ok or reports an invalid marker or a file without active entries.
 load_cautions() {
   cautions_ok=""
   [ -n "$cautions_file" ] && [ -f "$cautions_file" ] || return 0
@@ -129,7 +125,6 @@ EOF
   [ -n "$cautions_ok" ] || err "Cautions file $(rel "$cautions_file") has no active entries"
 }
 
-# work_rules prints the Working rules included in every brief and checked line by line by --check.
 work_rules() {
   cat <<'EOF'
 - Design: Start with the row goal and acceptance criteria. Find equivalent mechanisms (schema languages, renderers, checkers and execution paths) across the codebase. Design the simplest unified end state before implementing.
@@ -142,7 +137,6 @@ work_rules() {
 EOF
 }
 
-# guard_items prints the display name and source text of each required guardrail bullet or table row as TSV.
 guard_items() {
   printf '%s\n' "$guard" | awk '
     /^- / { t = substr($0, 3); n = index(t, ":"); print "Guardrail: " (n ? substr(t, 1, n - 1) : t) "\t" t; next }
@@ -248,7 +242,6 @@ for t in $targets; do
     err "Guardrails table cites \`make $t\`, but the root Makefile has no such target"
   fi
 done
-# Resolve the principle bundle from the row's kind field, using the default when absent.
 kind=$(awk -v n="$row_line" 'NR == n' "$root/$plan_file" 2>/dev/null | grep -o 'kind: *[^ ,—|*]*' | head -1 | sed 's/^kind: *//')
 [ -n "$kind" ] || kind="기본"
 principle_files=""
@@ -264,9 +257,7 @@ EOF
 fi
 die_if_errs
 
-# Include the row and its indented metadata up to the next unindented line.
 row_text=$(awk -v n="$row_line" 'NR == n { print; on = 1; next } on && /^[ \t]+[^ \t]/ { print; next } on { exit }' "$root/$plan_file")
-# Include the ### or deeper heading section starting with the row ID.
 detail=$(awk -v id="$row" '
   /^#+ / {
     lv = index($0, " ") - 1
@@ -285,7 +276,6 @@ docs=$(printf '%s\n%s\n' "$row_text" "$detail" | grep -o '[A-Za-z0-9_./-]*\.md' 
 done | sort -u)
 exec_tests=$(cfg --optional "executor tests") || exit 2
 base_tests=$(cfg --optional "baseline tests") || exit 2
-# cmd_list formats semicolon-separated commands on one line as backticked entries.
 cmd_list() { printf '%s' "$1" | tr ';' '\n' | sed -e 's/^ *//' -e 's/ *$//' -e '/^$/d' -e 's/.*/`&`/' | paste -sd ',' - | sed 's/,/, /g'; }
 
 printf '<!-- brief.sh 행=%s 계획=%s -->\n' "$row" "$plan_file"

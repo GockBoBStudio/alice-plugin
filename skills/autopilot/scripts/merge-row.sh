@@ -444,7 +444,6 @@ if [ "$status" = "merge-pending" ] && ! mg merge-base --is-ancestor "$tip" "$tar
   [ -z "$(mg status --porcelain --untracked-files=no)" ] || die "The main worktree $main_wt gained uncommitted changes after step ①. Clean the target branch and retry."
   untracked0=$(mg ls-files --others --exclude-standard)
   rec_pid=""; shr_pid=""; hook_pid=""; work=""
-  # same_merge compares HEAD and MERGE_HEAD with the target and reviewed tip.
   same_merge() { [ "$(mg rev-parse HEAD)" = "$target_sha" ] && [ "$(mg rev-parse -q --verify MERGE_HEAD)" = "$tip" ]; }
   # Undo only this run's merge. Stage plan files first so merge --abort rolls them back.
   # Preserve any unrelated worktree changes.
@@ -620,13 +619,10 @@ if [ -z "$now" ] || ! mg merge-base --is-ancestor "$now" HEAD; then
 fi
 merged=$(mg rev-parse --short HEAD)
 
-# ⑥ Update row state.
 if [ "$status" != done ]; then rs set "$row" status=done || exit 2; fi
 rs unset "$row" pid pid_start >/dev/null 2>&1 || true
-# Remove the completed row's acceptance command from the Codex allow rules if the file exists.
 "$here/exec-tests.sh" --root "$main_wt" ${state_dir:+--state-dir "$state_dir"} codex-rules --if-exists >/dev/null 2>&1 || true
 
-# ⑦ Remove the worktree before deleting its checked-out branch.
 if [ -n "$wt" ] && wt_c=$(canon "$wt") && [ "$wt_c" != "$main_wt" ] && mg worktree list --porcelain | grep -qxF "worktree $wt_c"; then
   if ! out=$(mg worktree remove "$wt_c" 2>&1); then
     echo "$out"

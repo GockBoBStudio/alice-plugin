@@ -69,7 +69,6 @@ else
   cmd=$("$here/ap-config.sh" --root "$main_wt" "$key") || exit 2
 fi
 secs=$("$here/ap-config.sh" --root "$main_wt" "time limit") || exit 2
-# Release the Claude executor after its work completes.
 rs unset "$row" agent_at >/dev/null 2>&1 || true
 # Count a missing changeset as a failure.
 fail_count() { # <reason> [<output file>]: increment consecutive failures and exit 1 or 12.

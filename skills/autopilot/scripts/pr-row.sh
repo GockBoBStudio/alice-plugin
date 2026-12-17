@@ -99,7 +99,6 @@ review_wf() {
   basename "${f:-alice-review.yml}"
 }
 
-# plan_has <directory> <row> prints the root-relative plan file containing the row block in that tree.
 plan_has() {
   local f
   for f in $(cd "$1" && for g in $pglob; do [ -f "$g" ] && printf '%s\n' "$g"; done); do
@@ -107,9 +106,7 @@ plan_has() {
   done
   return 1
 }
-# row_recorded <base> checks whether the row branch contains a completion commit (Row: <row>) after base.
 row_recorded() { [ -n "$(git -C "$wt" log --format='%(trailers:key=Row,valueonly)' "$1..HEAD" | grep -Fx -- "$row")" ]; }
-# merge_commit <message> commits a staged target merge in the row worktree.
 # Run pre-merge-commit explicitly because git commit skips it while finishing a merge. Git without hook run invokes only its native commit hooks.
 merge_commit() {
   if git -C "$wt" hook run -h 2>&1 | grep -q -e '--ignore-missing'; then
@@ -148,13 +145,11 @@ commit_record() (
   git commit -q -m "완료 기록: $row" -m "Row: $row" -- "${changed[@]}" || exit 1
   trap - EXIT
 )
-# is_plan_path <path> matches the plan pattern with glob expansion disabled.
 is_plan_path() ( set -f; for g in $pglob; do case "$1" in $g) exit 0 ;; esac; done; exit 1 )
 need_row() {
   [ -n "${1:-}" ] || die "A row is required"
   rs exists "$1" || die "No state file for row $1. Start the row with dispatch.sh."
 }
-# plan_only <a> <b> returns 0 when all changes from their merge base to b touch plan files only.
 plan_only() {
   local f n=0
   for f in $(git -C "$main_wt" -c core.quotepath=off diff --no-renames --name-only "$1...$2"); do
@@ -179,7 +174,6 @@ ff_target() {
   fi
   die "Could not fast-forward $target to origin/$target. Check for non-plan commits on the target or local changes in the main worktree."
 }
-# origin_open <row> returns 0 if an origin/<target> plan contains the row block.
 origin_open() {
   local f
   for f in $(git -C "$main_wt" ls-tree -r --name-only "refs/remotes/origin/$target"); do
@@ -195,7 +189,6 @@ landed() {
   git -C "$main_wt" rev-list --first-parent --merges --parents -n 200 "refs/remotes/origin/$target" 2>/dev/null |
     awk -v h="$1" '$3 == h { print $1; found = 1; exit } END { exit !found }'
 }
-# finish <row> <merge commit> records completion and cleans up the row worktree and branch.
 finish() {
   local r="$1" mc="$2" wt br ph
   ff_target

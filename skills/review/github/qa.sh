@@ -54,7 +54,6 @@ cleanup() {
   return 0
 }
 trap cleanup EXIT
-# put <jq expression> [args...] updates qa in gate.json.
 put() { local f="$1"; shift; jq "$@" ".qa = ($f)" "$gj" > "$gj.t" && mv "$gj.t" "$gj" || die "Could not write QA results to gate.json"; }
 fail() {
   say "QA error: $*"
@@ -82,7 +81,6 @@ limited() {
     waitpid($pid, 0); exit($? & 127 ? 128 + ($? & 127) : $? >> 8)' "$s" "$@"
 }
 
-# 1. Display and app
 if [ "$platform" = macos ]; then
   # Create and boot a fresh alice-e2e-qa-* simulator per run. Pass ALICE_QA_SIM_UDID to setup. Cleanup shuts it down and deletes it.
   if [ "${ALICE_QA_NO_SIM:-}" = 1 ]; then
@@ -164,7 +162,6 @@ else
   [ "${ALICE_QA_NO_X:-}" = 1 ] || "$screen" shot 00-start > /dev/null 2>&1 || true
 fi
 
-# 2. Browser controls
 mcp_args=(); allow=("Bash($screen:*)" "Read(/$qd/**)"); deny=()
 if [ "$platform" = linux ] && [ -n "$url" ] && [ -z "$ccmd" ]; then
   ver="${ALICE_QA_PLAYWRIGHT_MCP:-0.0.87}"
@@ -188,7 +185,6 @@ if [ "$platform" = linux ] && [ -n "$url" ] && [ -z "$ccmd" ]; then
         mcp__playwright__browser_start_tracing)
 fi
 
-# 3. claude
 schema='{"type":"object","properties":{"result":{"type":"string","enum":["ok","defect","blocked"]},"summary":{"type":"string"},"findings":{"type":"array","items":{"type":"object","properties":{"claim":{"type":"string"},"screenshot":{"type":"string"}},"required":["claim"]}},"shots":{"type":"array","items":{"type":"object","properties":{"file":{"type":"string"},"caption":{"type":"string"}},"required":["file","caption"]}}},"required":["result","summary","findings","shots"]}'
 {
   printf 'Test the PR app through its UI. Do not inspect code. Verify the scenario below using only the screen.\n\n'
@@ -242,7 +238,7 @@ jq -e 'if (.structured_output | type) == "object" then .structured_output
        | select(type == "object" and (.result | IN("ok", "defect", "blocked")) and (.summary | type) == "string")' \
   "$qd/reply.raw" > "$qd/report.json" 2>/dev/null || fail "Could not parse the Claude response as a QA report: $(tail -c 300 "$qd/reply.raw" | tr '\n' ' ')"
 
-# 4. Collect screenshots from qa/ under shots, applying type, size and count limits.
+# Collect screenshots from qa/ under shots, applying type, size and count limits.
 find "$qd" -type f \( -name '*.png' -o -name '*.jpg' -o -name '*.jpeg' \) ! -path "$qd/shots/*" -exec mv -n {} "$qd/shots/" \; 2>/dev/null || true
 n=0; : > "$qd/shots.list"
 for f in $(cd "$qd/shots" && ls -1 2>/dev/null | LC_ALL=C sort); do

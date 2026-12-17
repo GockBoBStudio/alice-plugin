@@ -106,7 +106,6 @@ runs="$(dirname "$state_dir")/runs/$row"
 hooks="$skill/executor-githooks"
 lock="$(dirname "$state_dir")/dispatch.lock"
 
-# --sent records that the main agent sent the Claude prompt.
 if [ -n "$sent" ]; then
   sent_dir=$(cd "$sent" 2>/dev/null && pwd -P) || die "Run directory $sent is missing"
   runs_p=$(cd "$runs" 2>/dev/null && pwd -P) || die "Run log directory for row $row is missing ($runs)"
@@ -169,13 +168,11 @@ take_lock() {
 }
 release_lock() { lock_release; }
 
-# ap-status.sh decides whether the plan row can start a new assignment.
 check_can_start() {
   local why
   why=$("$here/ap-status.sh" --root "$main_wt" --can-start "$row") || die "$why: Use ap-status.sh --next to find runnable rows"
 }
 
-# --start creates a branch and worktree at the target branch tip.
 if [ -n "$start_dir" ]; then
   check_can_start
   case "$(rs get "$row" status 2>/dev/null || true)" in in-progress|"merge-pending"|"pr-pending") die "Row $row is already $(rs get "$row" status). Use --root with its recorded worktree." ;; esac
@@ -208,7 +205,6 @@ if [ -n "$start_dir" ]; then
   [ "$dry" -eq 0 ] || echo "== --start preview: create row branch $want from $target and worktree $start_dir"
 fi
 
-# 1. Use a supplied brief only when its source markers match, or build one from current sources.
 stale_sources() { # <brief>: print changed sources or return 1 for no markers. Compare brief.sh to the installed copy.
   local h p f cur n=0 saw_self=0 self
   self=$("$here/sha256.sh" "$here/brief.sh")
@@ -264,7 +260,6 @@ else
   "$here/brief.sh" --root "$main_wt" "$row" > "$tmp/brief.md" || exit 2
 fi
 
-# 2. Resolve grade from the plan row.
 row_line=$(awk '/^## Rows \(/ { getline; print; exit }' "$tmp/brief.md")
 row_grade=$(printf '%s\n' "$row_line" | awk -F ' — ' '{ for (i=2; i<=NF; i++) if (sub(/^grade: */, "", $i)) { sub(/ +$/, "", $i); print $i; exit } }')
 case "$row_grade" in ""|high|mid|low) ;; *) die "Row $row grade must be high, mid or low" ;; esac
@@ -274,7 +269,6 @@ if [ -n "$row_grade" ]; then
 fi
 [ -n "$grade" ] || die "Row $row in the target plan ($main_wt) lacks grade: high|mid|low. Use high for structural, storage or cross-area design, mid for scoped content, client or docs work, and low for small mechanical edits. Use --grade only if the project has no plan format check."
 
-# 3. Row state and dispatch mode
 alive() { [ -n "$1" ] && kill -0 "$1" 2>/dev/null && ps -o command= -p "$1" 2>/dev/null | grep -qE '(ap-run|dispatch)\.sh'; }
 st() { rs get "$row" "$1" 2>/dev/null || true; }
 read_state() { st_exec=$(st executor); st_sess=$(st session); st_pid=$(st pid); st_base=$(st base); st_wt=$(st worktree); }
@@ -298,18 +292,16 @@ if [ "$dry" -eq 0 ]; then
   fi
 fi
 
-# 4. Validate tool configuration and consider executors with both high and mid models.
 models() { "$here/models.sh" "$@"; }
 models check >&2 || die "Invalid model or executor configuration. See above. Model table: $(models file)"
 tsv_names() { models list --role high; }
-# claude_stale <row> returns 0 if agent_at (or started_at) is older than the time limit.
 claude_stale() {
   local t lim
   t=$(rs get "$1" agent_at 2>/dev/null || rs get "$1" started_at 2>/dev/null) || return 1
   lim=$(cfg "time limit" 2>/dev/null) || return 1
   jq -en --arg t "$t" --argjson lim "$lim" '(now - ($t | fromdateiso8601)) > $lim' >/dev/null 2>&1
 }
-busy_by() { # <executor>: find another active row occupying this executor.
+busy_by() {
   local r e p
   for r in $(rs rows); do
     [ "$r" != "$row" ] || continue
@@ -380,7 +372,7 @@ else
   [ -n "$session" ] || die "No session ID to resume"
 fi
 
-# 5. Read model and template cells with cut to preserve empty columns.
+# Read model and template cells with cut to preserve empty columns.
 model=""; effort=""; t_start="-"; t_resume="-"; s_spec="-"; r_spec="-"
 if [ -n "$executor" ]; then
   line=$(models def "$executor") || die "No executor table definition for $executor"
@@ -390,7 +382,6 @@ if [ -n "$executor" ]; then
   model="${cell%@*}"; case "$cell" in *@*) effort="${cell#*@}" ;; esac
 fi
 
-# 6. Prompt
 cautions_of() { awk '/^## (Cautions|주의사항)/ { on = 1; next } /^## / { on = 0 } on && /^- / { print }' "$1"; }
 prompt="$tmp/prompt.md"
 # Agent tools lack a shell working directory, so include the row worktree in the prompt.
@@ -427,7 +418,6 @@ wt_section() {
 } > "$prompt"
 "$here/brief.sh" --root "$main_wt" --check "$prompt" || die "Prompt failed brief.sh --check. See the omissions above."
 
-# 7. Command and environment
 secs=$(cfg "time limit") || exit 2
 # In agy's {allow_tests}, wrap executor test prefixes as ,"command(<prefix> *)".
 # Wrap complete baseline commands as ,"command(<command>*)".
@@ -444,7 +434,6 @@ $cmds
 EOF
   printf '%s' "$out"
 }
-# Synchronize project-specific Codex rules before launch.
 codex_rules() {
   case "$(basename "${argv[0]}")" in codex) ;; *) return 0 ;; esac
   "$here/exec-tests.sh" --root "$main_wt" codex-rules "$@" || echo "dispatch: Could not update Codex check rules. Continuing dispatch." >&2
