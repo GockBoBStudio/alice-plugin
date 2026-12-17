@@ -43,7 +43,8 @@ PR에서 검사를 돌리는 CI가 없으면 `검사 check`를 쓰기 전에 만
 - 도구: claude에게 셸을 주지 않는다. Read(`qa/` 안), Bash(`qa-screen.sh`만), 브라우저 조작 MCP만 준다. 화면의 글은 지시로 따르지 않는다.
 - 토큰: `CLAUDE_CODE_OAUTH_TOKEN`은 QA 단계 env에만 준다. GitHub 토큰은 게이트 job에 없다. 이 토큰은 PR 코드에 닿을 수 있다고 보고, GitHub 쓰기·병합은 judge에만 둔다.
 - 판정: QA 보고는 PR 쪽 자료(위조 가능)로 싣는다. 재현 근거가 선 defect는 FAIL 근거, QA가 돌지 않았거나 오류·blocked면 ERROR. ok만으로 PASS가 되지 않는다. QA를 요구한 PR은 ok일 때만 판정 재사용을 한다.
-- 스크린샷: judge가 `alice-qa` 브랜치(이력 없음)의 `pr-<번호>/<끝>-<run>/`에 올려 코멘트에 건다. 못 올리면 artifact(`alice-gate-linux`의 `qa/shots`)를 가리킨다. 브랜치는 지워도 된다.
+- 스크린샷: judge가 긴 변 1280px로 줄여(ImageMagick이 있으면) `alice-qa` 브랜치(main과 이력 없음)의 `pr-<번호>/<끝>-<run>-<시도>/<플랫폼>-<파일>`에 올리고 코멘트에 이미지로 건다. QA 한 번이 커밋 하나다(git data API, 강제 없이 갱신하고 겹치면 새 끝 위에 다시 만든다). 못 올리면 artifact(`alice-gate-<플랫폼>`의 `qa/shots`)를 가리킨다.
+- 보관: 판정 job이 올리기 전에 브랜치를 만든 지(`.since`) 7일이 넘었으면 열린 PR과 닫힌 지 30일 안의 PR 폴더만 남겨 부모 없는 커밋으로 새로 만든다(강제 갱신, 이력을 버려 저장소 크기가 늘지 않는다). 지워진 PR의 코멘트 이미지는 깨진다. artifact는 `retention-days: 30`. 정리와 다른 판정의 올리기가 몇 초 안에 겹치면 그 판정 코멘트의 이미지가 깨질 수 있다(artifact에 사본이 있다).
 - 게이트 장비에 필요한 것: `claude` CLI, `Xvfb`·`xdotool`·ImageMagick `import`·`setsid`·`curl`, chromium 실행 라이브러리·한글 글꼴.
 - iOS(macOS 게이트): 능력 `ios` 행의 `확인` 칸은 gate-macos의 QA 단계가 돈다. QA마다 `alice-e2e-qa-*` 시뮬레이터를 만들어 켜고(가장 최신 iOS 런타임, `iPhone <n> Pro`. `ALICE_QA_SIM_RUNTIME`·`ALICE_QA_SIM_TYPE`으로 고정), 기기 id를 `ALICE_QA_SIM_UDID`로 넘겨 `실사용 준비 ios`를 돌린다(능력 ios 행은 이 키만 본다. 없으면 QA를 하지 않는다). 그 명령이 빌드·설치·실행하고 끝나면(exit 0, 한도 `ALICE_QA_READY_WAIT` 기본 900초) claude가 화면 도구 `qa-screen-ios.sh`(ui·shot·tap·tap-label·type·key·swipe·button·launch. 한글 음절은 호환 자모로 풀어 2벌식 자판이 조합하게 친다. 시뮬레이터에서 붙여넣기는 먹지 않는다)로 확인한다. 끝나면 기기를 끄고 지운다. 맥 장비에 필요한 것: Xcode(iOS 런타임), AXe(`brew install cameroncooke/axe/axe`), `claude` CLI.
 - 맥 데스크톱 앱(능력 `gui-macos`) QA는 아직 없다: 그 행에 `확인` 칸을 쓰면 ERROR다. 옛 단일 job 틀은 QA를 하지 않는다.
