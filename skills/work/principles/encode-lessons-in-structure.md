@@ -1,11 +1,11 @@
 ---
 name: encode-lessons-in-structure
-description: 같은 지시를 두 번째 쓰고 있거나, 같은 지적이 되풀이될 때
+description: When writing an instruction twice or receiving a repeated finding
 ---
 
-# 교훈을 구조로 남기기
+# Encode lessons in structure
 
-- 같은 지시를 두 번째 쓰거나 같은 지적을 또 받으면, 글을 늘리지 말고 규칙을 구조로 옮긴다: 시험, lint, 검사 스크립트, 타입, 런타임 확인.
-- 구조로 막을 수 있으면 구조만 쓴다. 지시 문장이 필요하다는 것 자체가 구조가 빠졌다는 신호다.
-- 판단이 필요해 구조로 옮길 수 없으면, 지시를 눈에 잘 띄게 하고 실패 사례 하나를 예로 붙인다.
-- 그 구조가 행의 영역 밖(검사 도구, 보호 원칙 표, 주의사항)에 있어야 하면 직접 고치지 말고 제출 보고에 제안으로 적는다.
+- Turn repeated instructions or findings into tests, lint rules, check scripts, types or runtime checks.
+- Where structure suffices, use it alone. A need for prose suggests missing enforcement.
+- When judgment prevents automation, highlight the instruction and include a failure example.
+- If enforcement belongs outside the area (check tooling, guardrail table, cautions), propose it in the submission report and leave those files alone.

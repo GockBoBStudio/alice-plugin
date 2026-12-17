@@ -1,12 +1,12 @@
 ---
 name: laziness-protocol
-description: 행의 목표를 이루는 가장 작은 diff를 고를 때, 추상화·계층·설정을 더하고 싶을 때
+description: When choosing the smallest diff or considering abstractions, layers or settings
 ---
 
-# 최소 변경
+# Minimal changes
 
-- 행의 목표와 인수를 채우는 가장 작은 diff를 낸다. 줄 수가 적은 쪽이 "깔끔한" 뼈대보다 낫다.
-- 같은 판단을 여러 곳에서 되풀이하지 않는다. 판단은 한 곳에서 내리고, 나머지는 그 결과(값 하나, 플래그 하나)만 받는다.
-- 행이 요구하지 않은 일반화·옵션·확장 지점은 만들지 않는다. 다음 행이 필요로 하면 그 행이 만든다.
-- 영역 밖 파일은 건드리지 않는다. 고치고 싶은 것이 보이면 고치지 말고 제출 보고에 적는다.
-- 제출 전에 diff를 훑어 목표 없이 바뀐 줄(서식 정리, 이름 바꾸기, 주석 손질)을 되돌린다.
+- Submit the smallest diff meeting the goal and acceptance criteria. Prefer fewer lines over elaborate scaffolding.
+- Decide once in one place. Pass only the result (a value or flag) elsewhere.
+- Leave generalizations, options and extension points to the row that requires them.
+- Leave out-of-area files untouched. Report potential improvements.
+- Before submitting, inspect the diff and undo unrelated formatting, renaming and comment edits.

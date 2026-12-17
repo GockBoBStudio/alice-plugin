@@ -1,76 +1,74 @@
 ---
 name: consult
-description: 결정하기 어려운 사안에 여러 모델의 의견을 따로 받아 종합하거나 아이디어를 넓게 뽑는 스킬. 모델 표의 자문 칸에 적힌 모델마다 같은 질문을 던지고, 답이 모두 온 뒤 합의·불일치·새 위험(브레인스토밍이면 병합한 아이디어 목록)을 정리한다. 트리거는 "/alice:consult", "여러 모델한테 물어봐", "자문 받아줘", "결정 못 하겠어", "아이디어 모아줘". 사소한 결정·코드로 확인할 수 있는 사실·코드 리뷰에는 쓰지 않는다.
+description: Collect independent advice from each advisory model on a difficult decision or brainstorm ideas. Once all respond, synthesize agreement, disagreements and new risks or merge idea lists. Trigger on "/alice:consult", "ask several models", "get advice", "I cannot decide" or "gather ideas". Exclude trivial decisions, code-verifiable facts and code review.
 ---
 
-# 자문 (Consult)
+# Consult
 
-서로 다른 모델에게 같은 질문을 따로 묻고, 답을 모두 받은 뒤 한 번에 종합한다.
+Ask different models the same question independently. Synthesize once all responses are in.
+Write questions to the user and final reports in the user's language. If unknown, match the plan rows.
 
-## 패널
+## Panel
 
-- 패널은 `../autopilot/scripts/ask.sh --panel`이 내는 줄(`도구 모델 부르는 법`)이다. 모델 표가 없으면 claude 하나다.
-  부르는 법이 `셸`이면 `ask.sh <도구> <질문 파일>`로, `Agent`면 새 문맥 서브에이전트(그 model·effort)로 묻는다.
-- 패널 밖의 도구·서브에이전트를 표로 더하지 않는다.
-- 패널이 하나면 그대로 진행하고 결과에 "표 1개: 교차 검증 없음"을 적는다. 표를 늘리려면 모델 표의 자문 칸을 채우라고 안내한다.
-- 모델을 몰래 바꾸지 않는다. 모델 이름 오류면 대체하지 않고 그 표를 실패로 적어 사용자에게 알린다.
+- Use the rows from `../autopilot/scripts/ask.sh --panel` (tool, model, invocation method). Without a model table only claude participates.
+  For shell (`셸`) run `ask.sh <tool> <question-file>`. For `Agent` use a fresh subagent with that model and effort.
+- Give no votes to tools or agents outside the panel.
+- Proceed with a single vote when necessary. Report that one vote provides no cross-check. Explain how to add votes via the advisory column.
+- Never silently change models. Report invalid model names as failed votes and notify the user without substitution.
 
-## 절차
+## Procedure
 
-### 1. 질문 (자기완결, 중립)
+### 1. Prepare a neutral, self-contained question
 
-`mktemp -d` 디렉터리 안의 질문 파일 하나(예 `<dir>/q.md`)에 담는다. 받는 쪽은 이 대화를 모른다.
+Write one question file such as `<dir>/q.md` under a fresh `mktemp -d` directory. Recipients lack conversation context.
 
-- 맨 앞에 이 머리말: "자문 요청이다. 계획 파일을 만들거나 승인을 요청하지 말고, 필요한 파일만 읽은 뒤 답변 본문을 바로 출력하라. 파일을 고치거나 상태를 바꾸는 명령은 실행하지 않는다."
-- 목표 / 제약(배제한 것과 이유) / 선택지(중립 서술. 메인이 기우는 쪽은 쓰지 않는다)
-- 관련 파일은 본문 대신 경로로 준다.
-- 요청 형식
-  - 의견 종합: "추천 하나 + 근거 + 각 선택지의 가장 큰 위험 + 놓친 선택지. 간결하게."
-  - 브레인스토밍: "서로 다른 방향의 아이디어 N개(각 한 줄 설명 + 장점 + 가장 큰 위험). 뻔한 것만 내지 말 것."
+- Begin with “This is a consultation. Read only necessary files and output the answer directly. Do not create a plan file, request approval, edit files or run commands that change state.”
+- Provide the goal, constraints (including exclusions and reasons) and neutral options. Omit the main agent's preference.
+- Refer to relevant files by path without copying their contents.
+- Request a concise recommendation with rationale, the biggest risk per option and missed alternatives.
+- For brainstorming request N distinct ideas, each with a one-line description, benefit and largest risk. Include less obvious directions.
 
-메인 자신의 의견은 답이 모두 오기 전에 적지 않는다.
+Withhold your own opinion until all responses arrive.
 
-### 2. 모든 표를 한 번에
+### 2. Request all votes together
 
-한 응답에서 패널 전부를 동시에 낸다. 셸 표는 백그라운드로 `ask.sh <도구> <dir>/q.md --out <dir>/<도구>`(기본 한도 600초),
-Agent 표는 질문 파일 전문을 프롬프트로 부른다.
+Launch the entire panel concurrently in one response. Background shell votes with `ask.sh <tool> <dir>/q.md --out <dir>/<tool>` (default timeout 600 seconds). Send the complete question file as the Agent prompt.
 
-**모든 답이 오기 전에는 종합하지 않는다.** 먼저 온 답으로 중간 결론을 내거나 다른 표의 질문을 고치지 않는다.
+**Wait for all responses before synthesizing.** Never draw interim conclusions or revise other questions based on early replies.
 
-### 3. 실패
+### 3. Handle failures
 
-- 한 표가 실패해도(`ask.sh` exit 1·2) 나머지로 진행하고, 실패한 표와 사유를 결과에 적는다.
-- 인증 오류면 사용자가 칠 로그인 명령을 안내하고, 같은 호출을 그대로 다시 던지지 않는다.
-- 답 대신 "계획을 만들었다/승인해 달라"가 오면 머리말을 넣어 한 번만 다시 묻는다.
-- 권한 거부로 답이 비었으면 막힌 도구를 적고, 읽기 계열이면 허용 목록 보강을 사용자에게 제안한다(넓은 파일 읽기 허용은 넣지 않는다).
+- On one failed vote (`ask.sh` exit 1 or 2), continue with the rest. Identify the failed vote and reason.
+- For authentication errors give the user the login command. Avoid repeating the identical call.
+- If a model creates a plan or requests approval instead of answering, retry once with the preamble.
+- If permission denial leaves an empty answer, identify the blocked tool. For read operations suggest a narrow allowlist addition without broad file access.
 
-### 4. 종합 (그대로 옮기지 않는다)
-
-```
-결론 표
-| 표(도구·모델) | 추천 | 핵심 근거 | 가장 큰 위험 지적 |
-합의: 몇 표 중 몇 표가 같은 방향인지(예 3/3, 2/3, 갈림)
-불일치 지점: 어디서 왜 갈리나
-새로 나온 선택지·위험: (한 표만 냈어도 타당하면 포함)
-추천: 하나 + 이유 (이 대화에서만 아는 제약으로 기각한 의견은 이유를 적는다)
-```
-
-- 과반이 같은 방향이면 그쪽을 추천하고 소수 의견의 위험은 완화책으로 반영한다. 근거가 강한 소수를 택하면 이유를 적는다.
-- 갈리면 각 선택지가 맞는 조건("X가 중요하면 A, Y면 B")을 정리해 사용자에게 넘긴다.
-  autopilot의 T2는 예외로, 사용자를 기다리지 않고 되돌리기 가장 쉬운 쪽으로 간다.
-- 프로젝트 문서·사용자 지시와 충돌하는 의견보다 그쪽이 앞선다.
-
-브레인스토밍은 표 대신:
+### 4. Synthesize in your own words
 
 ```
-아이디어 목록 (중복 병합, 출처 표기)
-| 아이디어 | 출처 | 장점 | 가장 큰 위험 |
-여러 표에서 겹친 방향:
-한 표에서만 나온 참신한 것: (버리지 말고 따로)
-유망 후보 2~3개 + 이유 (최종 선택은 사용자)
+Decision table
+| Vote (tool and model) | Recommendation | Key reason | Biggest risk |
+Agreement count (3/3, 2/3 or split)
+Where and why votes differ
+New options and risks (include valid points even from a single vote)
+One recommendation and rationale, explaining exclusions based on conversation-only constraints
 ```
 
-## 쓰지 않는 경우
+- Recommend the majority direction and mitigate minority concerns. Explain any choice of a better-supported minority view.
+- On a split, describe when each option fits and defer to the user. For autopilot T2 choose the easiest reversal without waiting.
+- Project documents and user instructions take precedence over conflicting advice.
 
-사소한 선택, 코드·문서로 확인할 수 있는 사실, 코드 리뷰([검수 스킬](../review/SKILL.md)), 비용을 들일 가치가 없는 결정.
-사용자가 결정하기 어렵다고 하거나, 되돌리기 비싼 분기점이거나, 브레인스토밍을 원할 때만 쓴다.
+For brainstorming use this format.
+
+```
+Deduplicated ideas with attribution
+| Idea | Source | Benefit | Biggest risk |
+Directions shared by multiple votes
+Novel ideas from single votes, listed separately
+Two or three promising candidates with reasons (user makes the final choice)
+```
+
+## Exclusions
+
+Skip trivial choices, facts verifiable in code or docs, [code review](../review/SKILL.md) and decisions too small to justify the cost.
+Use only for decisions the user finds difficult, costly-to-reverse choices or requested brainstorming.

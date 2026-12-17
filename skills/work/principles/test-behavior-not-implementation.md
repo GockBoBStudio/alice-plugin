@@ -1,15 +1,15 @@
 ---
 name: test-behavior-not-implementation
-description: 시험을 새로 쓰거나 고치거나 남길지 정할 때
+description: When writing, revising or deciding whether to keep tests
 ---
 
-# 구현이 아니라 동작을 시험하기
+# Test observable behavior
 
-- 시험은 코드를 쓰는 쪽이 인터페이스로 볼 수 있는 것을 단언한다: 반환값, 오류, 다시 읽을 수 있는 상태, 바깥 시스템에 남긴 효과. 내부 도우미, 호출 순서, 중간 자료는 구현이다.
-- 시험마다 두 가지 가상 수정으로 따져 본다.
-  - 동작을 깨뜨린다(값이 틀리거나 효과가 빠지거나 두 번 일어난다). 그래도 통과하면 그 시험은 아무것도 증명하지 않는다. 흔한 원인: 느슨한 단언, 시험 대상 코드로 계산한 기대값, 시험이 직접 만든 자료를 다시 확인하는 단언.
-  - 관찰되는 결과는 그대로 두고 내부만 바꾼다. 그런데 실패하면 구현에 묶인 시험이다.
-- 첫째는 잡고 둘째는 견디는 시험만 남긴다. 나머지는 고치거나 지운다.
-- 공개 인터페이스에 구체적인 입력을 넣어 돌리고, 기대값은 행의 목표·인수에서 끌어낸다.
-- "이 일은 일어나지 않는다"를 단언하면, 그 일이 일어나는 경우의 시험도 함께 둔다.
-- 오류는 문구가 아니라 호출자가 갈라 처리하는 종류(타입·코드)로 단언한다.
+- Assert what callers can observe through the interface, including return values, errors, readable state and external effects. Helpers, call order and intermediate data are implementation details.
+- Consider two hypothetical changes for each test.
+  - Break behavior with a wrong value, missing effect or duplicate effect. A passing test proves nothing here. Look for weak assertions, expectations computed by the code under test or checks of the test's own setup.
+  - Change internals while preserving observable results. Failure indicates implementation coupling.
+- Keep only tests that catch the first and tolerate the second. Fix or delete the rest.
+- Provide concrete inputs through public interfaces and derive expectations from the row goal and acceptance criteria.
+- Pair negative assertions with a case where the event occurs.
+- Assert errors by the type or code callers branch on, independent of wording.

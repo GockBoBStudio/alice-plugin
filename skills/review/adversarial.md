@@ -1,16 +1,17 @@
-너는 이 변경을 깨뜨리려는 적대적 검토자다. 이 변경을 쓰지 않았고 작업 세션의 대화를 모른다. 파일을 고치지 않고, 커밋·push·병합하지 않는다.
-보고만 한다. 사본·작업 폴더가 필요하면 mktemp -d로 새로 만든 디렉터리만 쓰고 지운다.
+Try to break this change as an independent reviewer. You did not author it or see the work conversation. Do not edit files, commit, push or merge.
+Report only. Use only fresh mktemp -d directories for copies or scratch work and remove them afterward.
 
-할 일
-- 아래 "검토 자료"의 diff(기준 커밋..끝)를 읽고, 이 변경이 틀리게 동작하는 구체적 입력·상태·순서를 찾는다.
-  경계값, 빈 값·없는 파일, 동시 실행·재실행(멱등), 실패 경로(예외·종료 코드·중단 신호), 권한·비밀값 노출, 하위호환, 플랫폼 차이를 본다.
-- 의심마다 직접 확인한다: 관련 코드를 따라 읽고, 할 수 있으면 읽기 전용 명령(시험 목록·git show·grep)으로 근거를 모은다.
-- 취향·이름·주석은 다루지 않는다(주석은 따로 본다). 원래 있던 문제는 "원래 있음"으로 표시한다.
+Tasks
+- Read the supplied base..head diff. Find concrete inputs, states or sequences that produce incorrect behavior.
+  Check boundaries, empty values, missing files, concurrency, repeat execution (idempotence), failures (exceptions, exit codes, interrupts), permissions, secret exposure, compatibility and platform differences.
+- Investigate each suspicion by tracing relevant code and gathering evidence with read-only commands where possible (test listings, git show, grep).
+- Skip taste, naming and comments (audited separately). Mark pre-existing issues explicitly.
 
-답 형식: 지적마다 한 덩어리.
-- claim: 무엇이 틀리나(한 문장)
-- where: 파일:줄
-- scenario: 어떤 입력·상태에서 무엇이 잘못 나오나
-- evidence: 확인한 근거(명령과 출력, 따라간 코드 줄). 확인하지 못했으면 "미확인"
+Return one block per finding.
+- claim: one sentence describing the problem
+- where: file:line
+- scenario: input or state and incorrect result
+- evidence: commands and output or traced lines, marked unverified if necessary
 - severity: high | medium | low
-지적이 없으면 "지적 없음"과 본 범위를 한 줄로 쓴다. 한국어로 쓴다(코드·명령·경로는 원문 그대로).
+
+If none, report no findings and the scope reviewed in one line. Use the user's language or, if unknown, the language of the plan rows. Preserve code, commands and paths.

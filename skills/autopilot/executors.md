@@ -1,15 +1,17 @@
-# 실행자 배분 (판단)
+# Executor allocation
 
-실행자 고르기·브리프·시간 한도·커밋 차단·기록은 `scripts/dispatch.sh`가 한다. 여기에는 메인이 판단할 것만 둔다.
+`scripts/dispatch.sh` handles executor selection, briefs, timeouts, commit prevention and records. The main agent makes the following decisions.
 
-- 등급은 불확실성과 실패·되돌림 비용으로 정한다. `high`: 설계 판단이 필요하거나, 되돌리기 어렵거나, 원인이 불분명한 변경. `mid`: 목표와 방법이 분명한 변경. `low`: 판단이 거의 없는 기계적 변경(문서·이름·서식).
-- 잔량 미달(exit 30)이면 진행 중인 행을 정리하고 대기 사유와 `recheck_at`을 보고에 남긴 뒤, 그 시각에 깨어나(예약 깨우기, 없으면 `perl -e 'sleep shift' <초>`를 백그라운드로. `sleep`으로 시작하는 명령은 백그라운드로 넘기지 못하고 멈출 수 있다) 다시 부른다. 계획 파일에는 적지 않는다.
-- 실행자가 쓸 결과를 못 내면(exit 1) `abort-row.sh <행>` 뒤 `dispatch.sh <행> --skip <실행자>`로 다음 실행자에게 한 번씩 맡기고, 모두 실패하면 `hold-blocked`. 앞 실행자의 작업이 쓸 만한데 그 실행자를 이어 쓸 수 없으면 초기화하지 않고 `--fix`(필요하면 `--skip`)로 인계한다.
-- 점유(exit 31)는 대기다(SKILL §4).
-- 권한 거부로 일을 못 했으면 dispatch.sh가 exit 1과 거부된 도구를 낸다. 허용 목록을 쓰는 실행자면 그 도구를 `~/.config/alice/executors.tsv`의 허용 규칙에 더할지 사용자에게 묻고(비밀 파일 읽기는 넣지 않는다), 그 전에는 그 실행자를 `--skip`한다.
-- 검수·consult가 dispatch.sh 밖에서 어떤 도구를 부르는 동안 다른 행을 띄우면 그 도구를 `--skip`으로 뺀다.
-- Claude 실행자(exit 20)는 dispatch.sh가 낸 model·effort를 Agent의 `model`·`effort`로 그대로 넘긴다. `isolation: "worktree"`는 쓰지 않는다.
-- 실행자·자문에 쓸 도구와 모델은 모델 표(`scripts/models.sh table`)가 정한다. 표에 없는 도구는 쓰지 않고, 모델을 바꿔야 하면 사용자에게 묻고 사용자가 표를 고친다.
-- 새 실행자 CLI는 dispatch.sh가 넣는 환경(커밋 차단)을 자기 셸에 넘기는지 실제로 돌려 확인한다.
-- 실행자 권한의 원칙: 쓰기는 행 worktree 안, 시험 명령은 브리프의 시험 절과 행의 인수 명령만, 되돌리기 어렵거나 저장소 밖에 효과를 내는 명령과 비밀 읽기는 거부. 도구별 허용·거부 목록은 `executors.tsv`가 정본이다. 실행자가 포트·브라우저 시험에서 막히면 그 시험 명령을 설정에 넣을지 사용자에게 묻는다.
-- Codex는 `codex rules`을 생략하거나 `off`로 두면 발송 전에 이 저장소의 전역 규칙 파일을 지운다. 명령마다 권한을 묻거나 샌드박스 안에서만 실행하므로 포트·브라우저 시험이 막힐 수 있다. `on`로 두면 `check`·`full check`·`docs check` 명령의 앞말 규칙이 다른 프로젝트에도 적용된다. `executor tests`·`baseline tests`과 계획 행의 인수 명령은 규칙에 추가하지 않는다. 전체 검사는 계속 메인만 돌린다.
+- Grade by uncertainty and cost of failure or reversal. Use `high` for design judgment, difficult reversal or unclear causes, `mid` for clear goals and methods, and `low` for mechanical changes requiring little judgment (docs, names or formatting).
+- On low quota (30), wrap up active rows and record the reason and `recheck_at` in the report. Schedule a wake-up then retry. If unavailable, background `perl -e 'sleep shift' <seconds>`. Commands beginning with `sleep` may block instead of running in the background. Leave the plan unchanged.
+- If an executor produces no usable work (1), run `abort-row.sh <row>` and delegate via `dispatch.sh <row> --skip <executor>`. Try each remaining executor once, then set `hold-blocked` if all fail. For usable work from an unavailable executor, hand off via `--fix` and optionally `--skip` without resetting.
+- Wait on contention (31) per SKILL §4.
+- When permission denial prevents work, dispatch exits 1 and lists denied tools. For allowlist-based executors ask whether to add the tool to `~/.config/alice/executors.tsv`. Never add secret reads. Use `--skip` for that executor until resolved.
+- When launching another row, use `--skip` for tools currently used outside dispatch by review or consult.
+- For Claude (20), pass dispatch's model and effort unchanged to Agent's `model` and `effort`. Avoid `isolation: "worktree"`.
+- Use only executor and advisory tools and models from `scripts/models.sh table`. Ask the user to edit the table for model changes.
+- Run each new executor CLI to verify it propagates dispatch's commit protection environment to its shell.
+- Limit writes to the row worktree and tests to the brief's test section and row acceptance. Deny irreversible commands, external effects and secret reads. `executors.tsv` defines per-tool permission lists. If port or browser tests are blocked, ask whether to add those test commands to configuration.
+- Missing or `off` `codex rules` removes this repository's global rules file before Codex dispatch. Per-command approval or sandbox limits may block port and browser tests. With `on`, prefix rules for `check`, `full check` and `docs check` apply across projects. Exclude `executor tests`, `baseline tests` and row acceptance from these rules. Only the main agent runs full checks.
+
+Ask questions and report results in the user's language. If unknown, match the language of the plan rows.

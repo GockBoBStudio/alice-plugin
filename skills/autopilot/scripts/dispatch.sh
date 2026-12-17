@@ -391,7 +391,7 @@ if [ -n "$executor" ]; then
 fi
 
 # 6. 프롬프트
-cautions_of() { awk '/^## 주의사항/ { on = 1; next } /^## / { on = 0 } on && /^- / { print }' "$1"; }
+cautions_of() { awk '/^## (Cautions|주의사항)/ { on = 1; next } /^## / { on = 0 } on && /^- / { print }' "$1"; }
 prompt="$tmp/prompt.md"
 # Claude 실행자(템플릿 "-")는 Agent로 보내져 작업 디렉터리를 프롬프트로만 안다: 행 worktree 경로를 여기서 싣는다.
 # --start면 아직 없는 새 worktree의 경로(start_wt)다: 8단계가 만든 경로와 같은지 확인한다
@@ -399,17 +399,17 @@ if [ "$mode" = resume ]; then tpl_pre="$t_resume"; else tpl_pre="$t_start"; fi
 prompt_wt="${start_wt:-$root}"
 wt_section() {
   [ "$tpl_pre" = "-" ] || return 0
-  printf '## 작업 디렉터리 (dispatch.sh)\n행 worktree: %s\n이 경로에서만 일한다: 모든 명령은 이 경로에서 돌리고 파일은 이 경로 아래에서만 읽고 고친다(절대 경로 사용). 다른 worktree·본 저장소는 고치지 않는다.\n\n' "$prompt_wt"
+  printf '## Working directory (dispatch.sh)\nRow worktree: %s\nWork only in this directory. Run all commands here and read and edit only files beneath it using absolute paths. Do not modify other worktrees or the main repository.\n\n' "$prompt_wt"
 }
 {
   if [ "$mode" = resume ]; then
-    printf '# 이어 가는 지시: 행 %s\n\n' "$row"
+    printf '# Resume row %s\n\n' "$row"
     wt_section
-    printf '같은 세션을 잇는다. 아래 브리프 전체를 처음부터 다시 읽고 그대로 따른다. 맨 끝의 "새 주의사항"과 "수정 지시"가 이번에 더해진 것이다. 커밋·푸시·병합 금지.\n\n'
+    printf 'Continue in the same session. Reread the entire brief below and follow it exactly. See "New cautions" and "Fix instructions" at the end for additions. Never commit, push or merge.\n\n'
   elif [ "$handover" = 1 ]; then
-    printf '# 인계: 행 %s\n\n' "$row"
+    printf '# Handoff for row %s\n\n' "$row"
     wt_section
-    printf '앞 실행자의 작업을 이어받는다. 이 worktree에는 기준 커밋 위에 앞 실행자가 남긴 변경이 있다(git status·git diff로 본다). 버리거나 처음부터 다시 쓰지 말고, 기준 커밋 위 변경을 이어받아 맨 끝의 "수정 지시"대로 고친다. 아래 브리프 전체를 읽고 그대로 따른다. 커밋·푸시·병합 금지.\n\n'
+    printf 'Take over from the previous executor. Inspect git status and git diff in this worktree. Build on the changes above the base commit without discarding or rewriting them from scratch. Apply the "Fix instructions" at the end. Read the entire brief below and follow it exactly. Never commit, push or merge.\n\n'
   else
     wt_section
   fi
@@ -417,11 +417,11 @@ wt_section() {
   if [ "$mode" = resume ] && [ -f "$runs/sent.md" ]; then
     cautions_of "$runs/sent.md" > "$tmp/old"
     cautions_of "$tmp/brief.md" | grep -vxF -f "$tmp/old" > "$tmp/new" || true
-    printf '\n## 새 주의사항 (지난 발송 뒤 더해진 것)\n'
-    if [ -s "$tmp/new" ]; then cat "$tmp/new"; else echo "(없음)"; fi
+    printf '\n## New cautions (since last dispatch)\n'
+    if [ -s "$tmp/new" ]; then cat "$tmp/new"; else echo "(none)"; fi
   fi
   if [ -n "$fix" ]; then
-    printf '\n## 수정 지시 (%s)\n' "$(basename "$fix")"
+    printf '\n## Fix instructions (%s)\n' "$(basename "$fix")"
     cat "$fix"
   fi
 } > "$prompt"

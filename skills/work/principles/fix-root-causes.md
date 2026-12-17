@@ -1,13 +1,13 @@
 ---
 name: fix-root-causes
-description: 버그를 고칠 때, 증상이 나타난 곳과 잘못이 시작된 곳이 다를 수 있을 때
+description: When a bug may originate elsewhere than its symptoms
 ---
 
-# 근본 원인을 고치기
+# Fix root causes
 
-- 증상이 드러난 곳이 아니라 잘못이 처음 생긴 곳을 고친다. 근본 원인은 시스템이 하지 말아야 할 일을 처음 한 곳, 또는 다뤄야 할 상태를 처음 못 다룬 곳이다.
-- 적은 비용으로 재현할 수 있으면 수정 전에 재현하기를 권한다. 재현 시험을 만들었으면 수정 전후의 결과를 확인한다.
-- 답이 코드의 잘못된 판단 하나가 될 때까지 "왜"를 묻는다. 막히면 짐작하지 말고 로그를 넣거나 실제 상태를 읽는다.
-- 증상을 일으킨 상태가 정당한지 따진다. 정당하면 코드가 깨진 그 자리에서 다룬다. 있어서는 안 될 상태면 그 자리의 검사는 버그를 숨길 뿐이니, 그 상태를 만든 곳을 찾는다. 가드, 재시도, 삼킨 오류, 값 잘라내기, 상태 버리기가 흔한 숨김 방법이다.
-- 한 건이 아니라 같은 잘못이 있는 모든 곳을 찾아 고친다. 영역 밖이면 제출 보고에 위치를 적는다.
-- 원인을 찾는 데 깊이 파야 했다면, 다음에는 처음 보자마자 드러나게 해 줄 값싼 신호(오류 문구, 로그, 검사)를 제출 보고에 제안한다.
+- Fix the first place the system acted incorrectly or failed to handle a required state.
+- Reproduce cheaply when possible before fixing. If you write a reproducer, check its results before and after.
+- Ask why until you isolate one wrong decision in code. If stuck, add logging or read actual state before drawing conclusions.
+- Is the triggering state valid? Handle valid states where the code breaks. Trace invalid states to their producer. Guards, retries, swallowed errors, clamping and discarded state often hide bugs.
+- Find and fix every occurrence of the same mistake. Report locations outside the area.
+- If diagnosis required deep investigation, suggest a cheap signal (error message, log or check) in the report to expose it immediately next time.

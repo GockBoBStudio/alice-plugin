@@ -1,12 +1,12 @@
 ---
 name: subtract-before-you-add
-description: 기능 추가·리팩터·다시 쓰기의 순서를 정할 때
+description: When ordering feature work, refactoring or rewrites
 ---
 
-# 더하기 전에 빼기
+# Subtract before adding
 
-- 바꾸기 전에 먼저 덜어 낸다: 죽은 코드, 겹치는 검증, 아무도 쓰지 않는 참조를 지우고 단순해진 바탕 위에 짓는다.
-- 다듬기 전에 자른다. 최소한으로 줄인 다음에 품질에 공을 들인다.
-- 실제로 쓰이는 방식에 맞춰 설계한다. 생길지 모르는 경우를 위한 검증·파서·가드는 행이 요구할 때만 넣는다.
-- 새 내용이 없는 참조는 빈 껍데기로 남기지 말고 지운다.
-- 처음 받았을 때보다 같거나 더 작은 겉면으로, 조금 더 단순하고 쓸모 있게 남긴다. 지우는 변경도 행의 영역 안에서만 한다.
+- Remove dead code, redundant validation and unused references before building on the simpler base.
+- Cut to the minimum before polishing.
+- Design for actual usage. Add speculative validation, parsers or guards only if the row requires them.
+- Delete references that add nothing, leaving no empty shells.
+- Leave a simpler, more useful surface of equal or smaller size. Keep deletions within the row area.

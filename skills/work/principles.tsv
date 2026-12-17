@@ -1,6 +1,5 @@
-# 종류<TAB>원칙(쉼표로 나눔, principles/<이름>.md). 계획 행의 "종류:" 값으로 고른다. 없거나 표에 없는 값이면 "기본".
-# "공통"은 모든 브리프에 먼저 싣는다. 같은 원칙은 한 번만 싣는다.
-# 원칙 문서의 출처와 라이선스는 principles/README.md 참고.
+# kind<TAB>comma-separated principle names from principles/<name>.md. Unknown or missing kind uses 기본.
+# Include 공통 first and deduplicate. See principles/README.md for attribution and licensing.
 공통	laziness-protocol,sequence-verifiable-units,prove-it-works
 기본	foundational-thinking,test-behavior-not-implementation
 기능	foundational-thinking,model-the-domain,test-behavior-not-implementation
