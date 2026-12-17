@@ -2,6 +2,10 @@
 
 alice 작업 스킬의 원칙 문서다. autopilot이 실행자에게 보내는 작업 브리프의 "## 원칙" 절에 실린다.
 
+## 출처
+
+초기 원칙 13개는 [cursor/plugins의 pstack](https://github.com/cursor/plugins/tree/c6a1d76/pstack)에서 가져왔다. 원본은 `skills/principle-*/SKILL.md`이며, 현재 문서는 alice의 작업 절차에 맞춰 한국어로 다시 썼다. 원본의 Lauren Tan 저작권과 MIT 라이선스는 [LICENSE-pstack](LICENSE-pstack)에 있다.
+
 ## 브리프에 실리는 방식
 
 - `../principles.tsv`가 행의 `종류:`(기능·버그·리팩터·운영, 없으면 기본)마다 실을 원칙 묶음을 정한다. "공통" 묶음은 늘 먼저 싣고, 같은 원칙은 한 번만 싣는다.

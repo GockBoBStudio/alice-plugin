@@ -1,5 +1,13 @@
 # alice
 
+Claude Code 2.1.275 이상에서는 세션에서 마켓플레이스를 추가하고 설치할 수 있다.
+
+```text
+/plugin install alice --marketplace GockBoBStudio/alice-plugin
+```
+
+직접 복제해서 설치하려면 셸에서 실행한다.
+
 ```sh
 git clone https://github.com/GockBoBStudio/alice-plugin.git ~/.claude/skills/alice
 ```
@@ -19,7 +27,7 @@ git clone https://github.com/GockBoBStudio/alice-plugin.git ~/.claude/skills/ali
 
 ## 플러그인 개발
 
-설치본(`~/.claude/skills/alice`)은 main만 따라가고 병합 뒤 `git pull`만 한다. 고치는 일은 별도 clone에서 브랜치·PR로 한다(설치본을 고치면 그 기계에서 도는 autopilot이 고치는 중인 스크립트를 읽는다). 시험은 `skills/autopilot/scripts/selftest.sh <이름>`, 전체는 PR의 selftest CI가 돈다.
+직접 복제한 설치본(`~/.claude/skills/alice`)은 main만 따라가고 병합 뒤 `git pull`만 한다. 고치는 일은 별도 clone에서 브랜치·PR로 한다(설치본을 고치면 그 기계에서 도는 autopilot이 고치는 중인 스크립트를 읽는다). 시험은 `skills/autopilot/scripts/selftest.sh <이름>`, 전체는 PR의 selftest CI가 돈다.
 
 ## 리포트 깔때기
 
