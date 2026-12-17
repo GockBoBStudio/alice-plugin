@@ -276,6 +276,7 @@ docs=$(printf '%s\n%s\n' "$row_text" "$detail" | grep -o '[A-Za-z0-9_./-]*\.md' 
 done | sort -u)
 exec_tests=$(cfg --optional "executor tests") || exit 2
 base_tests=$(cfg --optional "baseline tests") || exit 2
+prmode=$(cfg --optional "review env") || exit 2
 cmd_list() { printf '%s' "$1" | tr ';' '\n' | sed -e 's/^ *//' -e 's/ *$//' -e '/^$/d' -e 's/.*/`&`/' | paste -sd ',' - | sed 's/,/, /g'; }
 
 printf '<!-- brief.sh 행=%s 계획=%s -->\n' "$row" "$plan_file"
@@ -296,7 +297,10 @@ printf '\n## Read first\n'
 if [ -n "$docs" ]; then printf '%s\n' "$docs" | sed 's/^/- /'; else echo "(none)"; fi
 printf '\n## Guardrails (CLAUDE.md `## %s`)\n%s\n' "$guard_title" "$guard"
 printf '\n## Tests\n'
-if [ -n "$exec_tests" ]; then
+if [ "$prmode" = github-pr ]; then
+  scope=""; [ -z "$exec_tests" ] || scope=$(printf ' (`executor tests`: %s)' "$(cmd_list "$exec_tests")")
+  printf -- '- PR mode: the PR runs `check` and the full tests. Run locally only the tests you wrote or changed and related tests the test tool scopes from changed paths%s. Never search for related tests. Skip row acceptance identical to `check`; run other acceptance and report results.\n' "$scope"
+elif [ -n "$exec_tests" ]; then
   printf -- '- Allowed test commands (`executor tests`): %s. Run these only for changed packages or files. Run row acceptance and report results.\n' "$(cmd_list "$exec_tests")"
 else
   printf -- '- Run only tests for changed packages or files and the row acceptance command.\n'
