@@ -18,8 +18,9 @@ spec_rows() {
 계획 파일	필수	계획 파일 경로 glob(루트 기준). 행은 `- [ ] [보류-<종류>(<사유>) ]<ID> <목표> — 인수: <명령|사람: …|비용: …> — 의존: <ID, …|없음>` 한 줄이고 끝난 행은 지운다(ap-status.sh가 읽는다)	docs/plans/plan_*.md
 검사	필수	한 줄로 통과/실패가 갈리는 명령. 메인만 돌린다(row-check.sh·merge-row.sh). 서브에이전트 실행자는 claude-hook.sh가 막는다	make verify
 전체 검사	선택	통합 시험까지 도는 명령(row-check.sh --full, 도장 확인이 요구할 때 merge-row.sh)	make verify-full
-실행자 시험	선택	실행자에게 허락할 시험 명령 앞말(;로 나열, 빈 명령 없이). 브리프의 시험 절(바꾼 패키지·파일에만), agy 허용 목록(앞말 뒤 인자), codex 허용 규칙(그 명령만 샌드박스 밖, 포트·브라우저 시험도 여기에)이 된다. 전체 검사와 make·sh·npx처럼 무엇이든 돌리는 앞말은 넣지 않는다	go test; flutter test
-기준선 시험	선택	실행자가 끝내기 전에 바꾼 패키지와 무관하게 늘 돌리는 완전한 명령(;로 나열, 빈 명령 없이. 기준선 파일을 읽는 래칫 시험처럼 바꾼 패키지 밖의 시험). 브리프의 시험 절, agy 허용 목록(그 명령 그대로), codex 허용 규칙이 된다. 전체 검사는 넣지 않는다	go test ./internal/repocheck -count=1 -run '^TestRatchet$'
+codex 규칙	선택	켜기 또는 끄기(기본 끄기). 켜면 검사·전체 검사·문서 검사 명령을 모든 프로젝트에 적용되는 codex 허용 규칙으로 쓴다	켜기
+실행자 시험	선택	실행자에게 허락할 시험 명령 앞말(;로 나열, 빈 명령 없이). 브리프의 시험 절(바꾼 패키지·파일에만), agy 허용 목록(앞말 뒤 인자)이 된다. 전체 검사와 make·sh·npx처럼 무엇이든 돌리는 앞말은 넣지 않는다	go test; flutter test
+기준선 시험	선택	실행자가 끝내기 전에 바꾼 패키지와 무관하게 늘 돌리는 완전한 명령(;로 나열, 빈 명령 없이. 기준선 파일을 읽는 래칫 시험처럼 바꾼 패키지 밖의 시험). 브리프의 시험 절, agy 허용 목록(그 명령 그대로)이 된다. 전체 검사는 넣지 않는다	go test ./internal/repocheck -count=1 -run '^TestRatchet$'
 통합 필요	선택	기준 커밋을 받아 작업 트리가 그 커밋에 비해 바꾼 통합 시험 경로를 내는 명령(빈 출력=일반 검사로 충분). row-check.sh가 --full 없이 불렸을 때 검사 전에 행 worktree에서 행의 기준 커밋으로 부르고, 출력이 있거나 실패하면 전체 검사를 돈다	scripts/verify-stamp.sh needs-full <기준 커밋>
 환경 준비	선택	행 검사와 병합 미리보기 검수 전에 의존성을 설치·갱신하는 명령. 실패하면 ERROR	make setup
 환경 진단	선택	환경 준비 뒤 도구·세션 등 전제를 확인하는 명령. 실패하면 ERROR	make doctor
@@ -64,7 +65,7 @@ valid() {
   case "$k" in
     "실사용 주소") case "$v" in http://?*|https://?*) case "$v" in *[[:space:]]*) return 1 ;; esac ;; *) return 1 ;; esac ;;
     "시간 한도"|"검사 목표 시간"|"실사용 시간") case "$v" in *[!0-9]*) return 1 ;; esac; [ "$v" -gt 0 ] ;;
-    "리포트") [ "$v" = "켜기" ] || [ "$v" = "끄기" ] ;;
+    "리포트"|"codex 규칙") [ "$v" = "켜기" ] || [ "$v" = "끄기" ] ;;
     "병렬"|"PR 직렬") [ "$v" = "켬" ] || [ "$v" = "끔" ] ;;
     "검수 환경") [ "$v" = "로컬" ] || [ "$v" = "github-pr" ] ;;
     "검사 check") printf '%s;' "$v" | awk 'BEGIN { RS = ";" } { gsub(/^[ \t\n]+|[ \t\n]+$/, "") } $0 == "" { bad = 1 } END { exit bad || NR == 0 }' ;;

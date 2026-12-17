@@ -143,6 +143,9 @@ t_ap-config() {
   expect "정상 --check" 0 "" "$cfg" --root "$sandbox" --check
   expect "따옴표 없는 두 낱말 키" 0 "3600" "$cfg" --root "$sandbox" 시간 한도
   expect "값 읽기: 기준선 시험(완전한 명령 그대로)" 0 "go test ./x -count=1 -run '^TestR$|^TestS$'; go -C server test ./y -count=1" "$cfg" --root "$sandbox" 기준선 시험
+  mk -e 's/## autopilot/## autopilot\
+- `codex 규칙`: `예`/'
+  expect "codex 규칙은 켜기·끄기만 허용" 2 "" "$cfg" --root "$sandbox" --check
   # ;로 나눈 명령 목록(실행자 시험·기준선 시험): 빈 명령이 있으면 형식 오류
   local lk lv
   for lk in "기준선 시험" "실행자 시험"; do
@@ -218,7 +221,7 @@ t_ap-config() {
   # --table: spec_rows 하나에서 키 표를 낸다(저장소 밖에서도). 모든 키가 한 줄씩 있고 칸 안의 |는 \|
   expect "--table은 저장소 밖에서도 exit 0" 0 "| 키 | 필수 | 값 형식 | 예 |" env -C "$sandbox" "$cfg" --table
   local k n=0 pat
-  for k in "계획 파일" 검사 "전체 검사" "실행자 시험" "기준선 시험" "통합 필요" "사전 점검" 브랜치 병합 "도장 확인" "상태 기록" "기준선 축소" "보호 원칙" 주의사항 "의도 diff" "T1 경로" "코드 경로" "문서 검사" "리뷰 강도" "시간 한도" "검사 목표 시간" 병렬 "검수 계정" "PR 직렬" "절전 방지" "미리보기 준비" "환경 준비" "환경 진단" "검수 환경" "리포트" "검사 check" "능력" "실사용 준비" "실사용 준비 ios" "실사용 주소" "실사용 시간"; do
+  for k in "계획 파일" 검사 "전체 검사" "codex 규칙" "실행자 시험" "기준선 시험" "통합 필요" "사전 점검" 브랜치 병합 "도장 확인" "상태 기록" "기준선 축소" "보호 원칙" 주의사항 "의도 diff" "T1 경로" "코드 경로" "문서 검사" "리뷰 강도" "시간 한도" "검사 목표 시간" 병렬 "검수 계정" "PR 직렬" "절전 방지" "미리보기 준비" "환경 준비" "환경 진단" "검수 환경" "리포트" "검사 check" "능력" "실사용 준비" "실사용 준비 ios" "실사용 주소" "실사용 시간"; do
     pat=$(printf '| \140%s\140 |' "$k")
     if "$cfg" --table | grep -qF -e "$pat"; then n=$((n+1)); else echo "FAIL --table에 키 $k 줄이 없다"; fails=$((fails+1)); fi
   done
@@ -1160,7 +1163,7 @@ dpr() {
 lastlog() { ls -t "$sandbox/fakelog/$1".* 2>/dev/null | grep -v '\.prompt$' | head -1; }
 dpreset() { git -C "$sandbox/dp" reset -q --hard; git -C "$sandbox/dp" clean -fdq; }
 
-# exec-tests.sh: 설정 "실행자 시험"·"기준선 시험" 나누기(agy·codex 공통)와 codex 허용 규칙 파일. 명령은 가짜(어느 언어에도 묶이지 않는다)
+# exec-tests.sh: 설정 "실행자 시험"·"기준선 시험" 나누기(agy)와 codex 허용 규칙 파일. 명령은 가짜(어느 언어에도 묶이지 않는다)
 t_exec-tests() {
   local et="$here/exec-tests.sh" b="$sandbox/et" tb fb nb f f2 real_codex c
   real_codex=$(command -v codex 2>/dev/null || true)
@@ -1183,30 +1186,30 @@ t_exec-tests() {
 ./tools/quick.sh --fast" ets "$b/x/app" list "실행자 시험"
   et_md "$b/y/app" "" ""
   expect "list: 없는 키는 빈 출력" 0 "" ets "$b/y/app" list "실행자 시험"
-  # codex 규칙
-  rm -rf "$b/ch1"
+  expect "기본은 끄기" 0 "" etc "$b/x/app" "$b/ch1" codex-rules
+  expect "기본 설정은 규칙 디렉터리도 만들지 않는다" 0 "" test ! -e "$b/ch1/rules"
+  et_checks() {
+    printf '## autopilot\n- `codex 규칙`: `켜기`\n- `검사`: `%s`\n' "$2" > "$1/CLAUDE.md"
+    [ -z "${3:-}" ] || printf -- '- `전체 검사`: `%s`\n' "$3" >> "$1/CLAUDE.md"
+    [ -z "${4:-}" ] || printf -- '- `문서 검사`: `%s`\n' "$4" >> "$1/CLAUDE.md"
+  }
+  et_checks "$b/x/app" "fake-unit run" "./tools/quick.sh --fast" "fake-unit run ./ratchet -only '^A\$|^B\$'"
   expect "codex 규칙: 쓴다(CODEX_HOME 존중)" 0 "$b/ch1/rules/alice-app-" etc "$b/x/app" "$b/ch1" codex-rules
   f=$(ls "$b/ch1/rules/"alice-app-*.rules 2>/dev/null | head -1)
   expect "codex 규칙: 파일 이름은 alice-<저장소>-<해시 8자>.rules" 0 "" sh -c 'basename "$1" | grep -qE "^alice-app-[0-9a-f]{8}\.rules$"' _ "$f"
   expect "codex 규칙: 머리 주석에 출처 경로" 0 "출처 프로젝트: $(cd "$b/x/app" && pwd -P)" cat "$f"
   expect "codex 규칙: 손으로 고치지 않는다" 0 "손으로 고치지 않는다" cat "$f"
-  expect "codex 규칙: 앞말 토큰" 0 'prefix_rule(pattern=["fake-unit", "run"], decision="allow", justification="alice 실행자 시험: app")' cat "$f"
-  expect "codex 규칙: 여러 명령 분리(둘째 명령)" 0 'pattern=["./tools/quick.sh", "--fast"]' cat "$f"
-  expect "codex 규칙: 작은따옴표 안 메타문자는 토큰 하나" 0 'pattern=["fake-unit", "run", "./ratchet", "-only", "^A$|^B$"]' cat "$f"
-  expect "codex 규칙: 메타문자 없는 기준선 명령" 0 'pattern=["other-tool", "lint"]' cat "$f"
-  for c in cd fake-e2e fake-lint fake-int; do
-    expect "codex 규칙: 메타문자가 남는 명령은 넣지 않는다($c)" 1 "" grep -qF "\"$c\"" "$f"
-  done
-  expect "codex 규칙: 메타문자 명령은 경고" 0 "셸 메타문자가 있어 규칙으로 만들지 않는다(설정 값을 명령 하나로 나눈다): cd sub && fake-unit" etc "$b/x/app" "$b/ch1" codex-rules
-  expect "codex 규칙: 전체 검사는 넣지 않는다" 1 "" grep -qF 'fake-check' "$f"
+  expect "codex 규칙: 앞말 토큰" 0 'prefix_rule(pattern=["fake-unit", "run"], decision="allow", justification="alice 검사: app")' cat "$f"
+  expect "codex 규칙: 전체 검사" 0 'pattern=["./tools/quick.sh", "--fast"]' cat "$f"
+  expect "codex 규칙: 문서 검사에서 작은따옴표 안은 토큰 하나" 0 'pattern=["fake-unit", "run", "./ratchet", "-only", "^A$|^B$"]' cat "$f"
   expect "codex 규칙: 임시 파일이 남지 않는다" 0 "1" sh -c 'ls -A "$1" | wc -l | tr -d " "' _ "$b/ch1/rules"
   # 덮어쓰기: 설정을 바꾸면 옛 규칙은 사라진다
-  et_md "$b/x/app" "fake-new go" ""
+  et_checks "$b/x/app" "fake-new go"
   etc "$b/x/app" "$b/ch1" codex-rules >/dev/null 2>&1
   expect "덮어쓰기: 새 규칙" 0 'pattern=["fake-new", "go"]' cat "$f"
   expect "덮어쓰기: 옛 규칙은 없다" 1 "" grep -qF 'fake-unit' "$f"
   # 두 프로젝트(같은 저장소 이름, 다른 경로)는 파일이 따로다
-  et_md "$b/y/app" "" "fake-other check"
+  et_checks "$b/y/app" "fake-other check"
   etc "$b/y/app" "$b/ch1" codex-rules >/dev/null 2>&1
   expect "두 프로젝트 파일 공존" 0 "2" sh -c 'ls "$1"/alice-app-*.rules | wc -l | tr -d " "' _ "$b/ch1/rules"
   expect "다른 프로젝트 파일은 그대로" 0 'pattern=["fake-new", "go"]' cat "$f"
@@ -1215,16 +1218,17 @@ t_exec-tests() {
   expect "worktree에서 불러도 본 저장소의 파일" 0 "$f" etc "$b/x/wt" "$b/ch1" codex-rules
   expect "worktree에서 불러도 파일은 둘" 0 "2" sh -c 'ls "$1"/alice-app-*.rules | wc -l | tr -d " "' _ "$b/ch1/rules"
   # --dry-run은 쓰지 않는다
-  et_md "$b/x/app" "fake-dry x" ""
+  et_checks "$b/x/app" "fake-dry x"
   expect "--dry-run: 내용을 보인다" 0 'pattern=["fake-dry", "x"]' etc "$b/x/app" "$b/ch1" codex-rules --dry-run
   expect "--dry-run: 파일은 그대로" 1 "" grep -qF 'fake-dry' "$f"
-  # 시험 명령이 없으면 그 프로젝트 파일만 지운다
-  et_md "$b/x/app" "" ""
-  expect "빈 설정이면 파일을 지운다" 0 "지웠다" etc "$b/x/app" "$b/ch1" codex-rules
-  [ ! -e "$f" ] && echo "ok   빈 설정 뒤 파일 없음" || { echo "FAIL 빈 설정인데 $f 가 남음"; fails=$((fails+1)); }
+  et_md "$b/x/app" "fake-unit run" ""
+  expect "끄기 미리보기" 0 "" etc "$b/x/app" "$b/ch1" codex-rules --dry-run
+  expect "미리보기는 옛 파일 유지" 0 "" test -f "$f"
+  expect "키를 빼면 옛 파일을 지운다" 0 "" etc "$b/x/app" "$b/ch1" codex-rules
+  expect "본 저장소 파일만 삭제" 0 "" test ! -e "$f"
   expect "다른 프로젝트 파일은 남는다" 0 "1" sh -c 'ls "$1"/alice-app-*.rules | wc -l | tr -d " "' _ "$b/ch1/rules"
   # CODEX_HOME이 없으면 ~/.codex
-  et_md "$b/x/app" "fake-unit run" ""
+  et_checks "$b/x/app" "fake-unit run"
   expect "CODEX_HOME 없으면 ~/.codex/rules" 0 "$b/home/.codex/rules/alice-app-" ets "$b/x/app" codex-rules
   # codex가 없으면 건너뛴다(파일을 만들지 않는다)
   if PATH="$nb" command -v codex >/dev/null 2>&1; then
@@ -1233,37 +1237,41 @@ t_exec-tests() {
     expect "codex 없으면 건너뜀 한 줄" 0 "건너뜀(codex가 PATH에 없다)" env PATH="$nb" HOME="$b/home" CODEX_HOME="$b/ch2" "$et" --root "$b/x/app" codex-rules
     [ ! -e "$b/ch2" ] && echo "ok   codex 없으면 아무것도 만들지 않는다" || { echo "FAIL codex 없는데 $b/ch2 가 생김"; fails=$((fails+1)); }
   fi
-  # 진행 중 행의 인수 명령: codex 규칙과 agy 조각에 들어가고, 행이 진행이 아니면 다시 쓸 때 빠진다(본 worktree 계획에서 읽는다)
-  { printf '# 가짜 프로젝트\n\n## autopilot\n- `계획 파일`: `docs/plans/plan_*.md`\n- `검사`: `fake-check all`\n- `전체 검사`: `fake-full`\n- `실행자 시험`: `fake-unit run`\n'; } > "$b/x/app/CLAUDE.md"
+  et_checks "$b/x/app" "fake-check all" "fake-full"
+  printf '%s\n' '- `계획 파일`: `docs/plans/plan_*.md`' '- `실행자 시험`: `fake-unit run`' '- `기준선 시험`: `fake-base`' >> "$b/x/app/CLAUDE.md"
   mkdir -p "$b/x/app/docs/plans"
   printf '%s\n' '## 행' '- [ ] A1 브라우저 — 인수: fake-e2e --browser — 의존: 없음' '- [ ] A2 검사 — 인수: fake-check all --x — 의존: 없음' \
     '- [ ] A3 메타 — 인수: fake-a && fake-b — 의존: 없음' '- [ ] A4 끝남 — 인수: fake-done — 의존: 없음' '- [ ] A5 사람 — 인수: 사람: 본다 — 의존: 없음' > "$b/x/app/docs/plans/plan_a.md"
   local asd="$b/ast/rows"; rm -rf "$b/ast"
   for c in A1 A2 A3 A5; do "$here/rowstate.sh" --state-dir "$asd" begin "$c" status=진행 >/dev/null; done
   "$here/rowstate.sh" --state-dir "$asd" begin A4 status="PR 대기" >/dev/null
-  etc "$b/x/app" "$b/ch1" --state-dir "$asd" codex-rules > "$b/acc.out" 2>&1
-  f=$(ls "$b/ch1/rules/"alice-app-*.rules | xargs grep -l "fake-unit" | head -1)
-  expect "인수: 진행 행의 인수 명령이 codex 규칙에" 0 'pattern=["fake-e2e", "--browser"], decision="allow", justification="alice 행 A1 인수: app"' cat "$f"
+  expect "진행 행이 있어도 검사만 허용" 0 "" etc "$b/x/app" "$b/ch1" --state-dir "$asd" codex-rules
+  expect "검사 규칙" 0 'pattern=["fake-check", "all"]' cat "$f"
+  expect "실행자·기준선 시험과 진행 행 인수는 제외" 1 "" grep -qE 'fake-unit|fake-base|fake-e2e' "$f"
   expect "인수: 설정 검사로 시작하는 인수는 넣지 않는다" 1 "" grep -qF '"--x"' "$f"
-  expect "인수: 검사 인수는 경고" 0 "행 A2 의 인수가 설정 \"검사\"" cat "$b/acc.out"
+  expect "agy: 검사 인수는 경고" 0 "행 A2 의 인수가 설정 \"검사\"" etc "$b/x/app" "$b/ch1" --state-dir "$asd" accept-allow A2
   expect "인수: 메타문자 인수는 넣지 않는다" 1 "" grep -qF 'fake-a' "$f"
   expect "인수: 진행이 아닌 행은 넣지 않는다" 1 "" grep -qF 'fake-done' "$f"
-  expect "인수: 시험 명령 규칙도 그대로" 0 'pattern=["fake-unit", "run"]' cat "$f"
   expect "accept-allow: agy 조각" 0 ',"command(fake-e2e --browser*)"' etc "$b/x/app" "$b/ch1" --state-dir "$asd" accept-allow A1
   expect "accept-allow: 사람 인수는 빈 출력" 0 "" etc "$b/x/app" "$b/ch1" --state-dir "$asd" accept-allow A5
-  "$here/rowstate.sh" --state-dir "$asd" set A1 status=완료 >/dev/null
-  etc "$b/x/app" "$b/ch1" --state-dir "$asd" codex-rules --if-exists >/dev/null 2>&1
-  expect "인수: 행이 끝나면 다시 쓸 때 빠진다" 1 "" grep -qF 'fake-e2e' "$f"
+  sed -i.bak 's/켜기/끄기/' "$b/x/app/CLAUDE.md"
+  expect "명시적 끄기" 0 "" etc "$b/x/app" "$b/ch1" codex-rules --if-exists
+  expect "끄기 뒤 파일 없음" 0 "" test ! -e "$f"
   rm -rf "$b/ch4"
   etc "$b/x/app" "$b/ch4" --state-dir "$asd" codex-rules --if-exists >/dev/null 2>&1
   expect "--if-exists: 파일이 없으면 만들지 않는다" 0 "" test ! -e "$b/ch4/rules"
   rm -rf "$b/x/app/docs" "$b/ast"
+  for c in 'cd sub && fake-unit' 'fake-e2e > out.log' 'fake-lint | tee l' 'fake-int $(pwd)' 'fake-a; fake-b' 'fake-unit "q"' "bash -c ''"; do
+    et_checks "$b/x/app" "$c" "" 생략
+    expect "규칙으로 만들 수 없는 명령: $c" 0 "경고" etc "$b/x/app" "$b/ch1" codex-rules
+    expect "해당 명령과 문서 검사 생략은 규칙 없음" 0 "" test ! -e "$f"
+  done
   # 설정 오류(따옴표)는 exit 2
   et_md "$b/x/app" 'fake-unit "q"' ""
-  expect "따옴표 든 설정은 거부" 2 "JSON 문자열" etc "$b/x/app" "$b/ch1" codex-rules
+  expect "따옴표 든 설정은 거부" 2 "JSON 문자열" etc "$b/x/app" "$b/ch1" list "실행자 시험"
   # 진짜 codex가 있으면 execpolicy로 allow를 확인한다
   if [ -n "$real_codex" ] && "$real_codex" execpolicy check --help >/dev/null 2>&1; then
-    et_md "$b/x/app" "fake-unit run" "fake-unit run ./ratchet -only '^A\$|^B\$'; cd sub && fake-unit"
+    et_checks "$b/x/app" "fake-unit run" "fake-unit run ./ratchet -only '^A\$|^B\$'"
     etc "$b/x/app" "$b/ch3" codex-rules >/dev/null 2>&1
     f2=$(ls "$b/ch3/rules/"alice-app-*.rules | head -1)
     expect "execpolicy: 앞말 뒤 인자도 allow" 0 '"decision":"allow"' "$real_codex" execpolicy check --rules "$f2" fake-unit run ./pkg -v
@@ -1410,10 +1418,12 @@ t_dispatch() {
   expect "인계 뒤에도 기준 커밋은 그대로" 0 "$base" "$here/rowstate.sh" --state-dir "$st" get R5 base
   dpreset
   expect "codex: 세션은 로그에서" 0 "세션: 0199-fake-codex" dp R5 --skip agy --skip grok --quota-json "$(quota agy grok codex)"
+  expect "codex 발송 기본값은 규칙 파일 없음" 0 "" test ! -e "$sandbox/home/.codex/rules"
+  sed -i.bak 's/^- `병렬`:.*/- `codex 규칙`: `켜기`/' "$d/CLAUDE.md"
   expect "codex 결과 파일" 0 "가짜 codex 마지막 메시지" dp R5 --resume 0199-fake-codex --quota-json "$(quota codex)"
   expect "codex 환경에서도 커밋 거부" 0 "실행자는 커밋·푸시하지 않는다" cat "$(lastlog codex)"
   expect "codex 재개 명령" 0 "arg=resume" cat "$(lastlog codex)"
-  expect "codex 발송 전 시험 허용 규칙 파일(모래상자 HOME)" 0 'decision="allow"' sh -c 'cat "$1"/.codex/rules/alice-dp-*.rules' _ "$sandbox/home"
+  expect "켜면 발송 시 검사 규칙 생성" 0 'pattern=["make", "verify"]' sh -c 'cat "$1"/.codex/rules/alice-dp-*.rules' _ "$sandbox/home"
   expect "codex 미리보기는 규칙 파일 내용만 보인다" 0 "codex 규칙(미리보기, 쓰지 않음)" dp --dry-run R5 --quota-json "$(quota codex)"
   dp --dry-run R5 --quota-json "$(quota agy)" > "$sandbox/agy-dry.txt" 2>&1
   expect "agy 미리보기에는 codex 규칙이 없다" 1 "" grep -qF "codex 규칙" "$sandbox/agy-dry.txt"
