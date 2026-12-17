@@ -8,7 +8,7 @@
 #   스크립트가 막는 것(검수자가 쓴 값을 그대로 믿지 않는다):
 #   - 초안을 쓴 뒤 행 브랜치 끝이 움직였으면 거부(review-check.sh를 다시)
 #   - PASS: 게이트 실패(gates_ok false)·게이트 오류(error)·차단 지적(block true)이 있으면 거부. T1(초안 t1)이면 --t1-approved가 있어야 하고,
-#     그 밖의 판단 항목(needs_judgment: 영역 밖·겹침)이 있으면 판단 근거 --note가 있어야 한다.
+#     그 밖의 판단 항목(needs_judgment: 영역 밖·겹침)이 있으면 판단 근거 --note가 있어야 한다. 영역 밖 경로는 행 본문에도 있어야 한다.
 #     로컬 PASS는 검수자 JSON의 가역성·근거(evidence)가 필수다. 검수자가 비가역(reversible false: 병합 뒤 되돌릴 수 없는 일이 생긴다)으로 봤으면 T1과 같이 --t1-approved가 있어야 한다
 #     (사람이 병합을 정한다. 승인이 없으면 ESCALATE). 확정 파일 irreversible = T1 또는 검수자 비가역
 #   - FAIL: 게이트 실패나 차단 지적이 하나는 있어야 한다(막으려면 근거가 있어야 한다)
@@ -150,6 +150,10 @@ case "$cmd" in
           [ "$target" = "$(jq -r '.target' "$draft")" ] && approved "$row" "$(git -C "$main_wt" rev-parse HEAD)" ||
             die "PASS 거부: 대상 브랜치의 행 $row 아래에 사용자 승인: 줄이 필요하다"
         fi
+        jq -e '(.gates.changeset // {}) as $cs |
+          (($cs.outside_area // []) - ($cs.listed_outside // []) | length == 0) and
+          (all(.needs_judgment[]; startswith("outside_area:") | not) or ($cs.outside_area | length > 0))' "$draft" >/dev/null ||
+          die "PASS 거부: 영역 밖 경로가 계획 행 본문에 없다"
         [ -z "$others" ] || [ -n "$note" ] || die "PASS 거부: 판단 항목($others)이 있다. 받아들인 근거를 --note로 적는다(위임 범위 밖 변경이면 FAIL)" ;;
       FAIL) [ "$gates_ok" != true ] || [ "$blocks" -gt 0 ] || die "FAIL 거부: 게이트가 통과했고 차단 지적(block true)이 없다. 막으려면 재현 근거가 있는 차단 지적을 낸다" ;;
       ESCALATE|ERROR) [ -n "$note" ] || die "$value 에는 --note(질문·사유)가 있어야 한다" ;;

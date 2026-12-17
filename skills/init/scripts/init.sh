@@ -190,6 +190,11 @@ for row, why in args.row:
 if blocks:
     if insert is None:
         parser.error("계획 파일에 코드 펜스 밖의 행 절이 필요합니다")
+    staged_plan = stage / plan.relative_to(root)
+    staged_plan.parent.mkdir(parents=True, exist_ok=True)
+    staged_plan.write_text("## 행\n" + "".join(blocks))
+    if subprocess.run([scripts / "plan-lint.sh", "--root", stage], stdout=sys.stderr).returncode:
+        parser.error("추가할 계획 행을 확인하세요")
     prefix = "".join(lines[:insert])
     plan_doc = prefix + ("\n" if prefix and not prefix.endswith("\n") else "") + "".join(blocks + lines[insert:])
 

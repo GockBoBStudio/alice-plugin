@@ -3,7 +3,7 @@
 #   프로젝트 "검사"와 별개로 돈다. 문서만 바뀐 변경의 검사 고르기(gate-lib.bash gate_pick)가 계획 파일이 바뀌었을 때 부른다.
 #   계획 파일 glob은 --root(대상 쪽)의 설정 "계획 파일", 파일은 --dir(기본 --root)에서 읽는다.
 #   행 줄을 읽는 규칙은 ap-status.sh와 같다: "## 행" 절 안(없으면 파일 전체), 코드 펜스 밖의 "- [ ] " 줄.
-#   거부하는 것은 스크립트들이 실제로 읽지 못하는 것뿐이다(등급·영역은 dispatch.sh --grade 같은 대체가 있어 보지 않는다):
+#   영역은 필수다. 문서·계획 외 영역에서 무의미한 인수를 거부하고 설정 검사와 같은 인수는 경고한다.
 #     보류 접두 형식("보류-<종류>[(<사유>)] "), 행 ID(비거나 . / - 로 시작하거나 * 또는 끝 : . 이 붙음, init.sh와 같다),
 #     계획 파일 사이 ID 중복, "— 인수: " 칸 없음(merge-row.sh가 거부), "— 의존: " 칸 없음(ap-status.sh --can-start가 거부),
 #     의존 목록의 ID 형식(쉼표 나열 또는 없음), "— 능력: " 칸의 값이 caps.sh 어휘, "— 등급: " 칸이 있으면 값이 상·중·하(칸이 없는 것은 dispatch.sh --grade로 대신할 수 있어 거부하지 않는다).
@@ -26,12 +26,26 @@ done
 cd "$dir" 2>/dev/null || die "$dir 로 갈 수 없다"
 glob=$("$here/ap-config.sh" --root "$root" "계획 파일") || exit 2
 local_files=()
+local IFS=
 shopt -s nullglob
 for f in $glob; do [ -f "$f" ] && local_files+=("$f"); done
 shopt -u nullglob
 [ "${#local_files[@]}" -gt 0 ] || { echo "plan-lint: 계획 파일($glob)이 $dir 에 없다: 통과 없음" >&2; exit 0; }
-awk -v vocab="$("$here/caps.sh" vocab)" '
+check=$("$here/ap-config.sh" --root "$root" --optional 검사) || exit 2
+suspects=$(CHECK="$check" awk -v vocab="$("$here/caps.sh" vocab)" '
   function bad(msg) { printf "%s:%d: %s\n", FILENAME, FNR, msg > "/dev/stderr"; errs++ }
+  function noop(cmd,   count, commands, j, part) {
+    sub(/[[:space:]]+#.*/, "", cmd)
+    count = split(cmd, commands, /;|&&|\|\|/)
+    for (j = 1; j <= count; j++) {
+      part = commands[j]
+      sub(/[[:space:]]*>[[:space:]]*\/dev\/null[[:space:]]*$/, "", part)
+      gsub(/^[[:space:]]+|[[:space:]]+$/, "", part)
+      if (part ~ /^#/) break
+      if (part != "" && part !~ /^(((\/usr)?\/bin\/)?(true|:|echo|printf)([[:space:]][^|<>]*)?|exit([[:space:]]+0+)?)$/) return 0
+    }
+    return 1
+  }
   function idok(x) { return x != "" && x !~ /^[.\/-]/ && x !~ /[ \/*]/ && x !~ /[:.]$/ }
   FNR == 1 { sect = 0; fence = 0; while ((getline l < FILENAME) > 0) if (l ~ /^## 행( |$)/) { sect = 1; break }; close(FILENAME); insect = !sect }
   /^```/ { fence = !fence; next }
@@ -48,7 +62,7 @@ awk -v vocab="$("$here/caps.sh" vocab)" '
     if (!idok(raw)) { bad("행 ID를 그대로 읽을 수 없다: \"" raw "\""); next }
     if (raw in seen) bad("행 ID " raw " 가 겹친다(" seen[raw] ")")
     else seen[raw] = FILENAME ":" FNR
-    n = split($0, parts, " — "); has_dep = 0; has_acc = 0
+    n = split($0, parts, " — "); has_dep = has_acc = 0; acc = area = ""
     for (i = 2; i <= n; i++) {
       p = parts[i]
       if (sub(/^의존: */, "", p)) {
@@ -58,15 +72,55 @@ awk -v vocab="$("$here/caps.sh" vocab)" '
           m = split(p, d, ",")
           for (k = 1; k <= m; k++) { gsub(/^ +| +$/, "", d[k]); if (!idok(d[k])) bad("의존 ID 형식: \"" d[k] "\"(쉼표로 나열하거나 없음)") }
         }
-      } else if (p ~ /^인수: *[^ ]/) has_acc = 1
+      } else if (sub(/^인수:[[:space:]]*/, "", p)) {
+        sub(/[[:space:]]+$/, "", p)
+        if (has_acc) bad("인수 칸 중복")
+        has_acc = 1
+        if (p == "") bad("행 " raw " 의 인수가 비었다")
+        acc = p
+      } else if (sub(/^영역: +/, "", p)) {
+        if (area != "") bad("영역 칸 중복")
+        area = p
+      }
       else if (sub(/^능력: */, "", p)) { gsub(/ +$/, "", p); m = split(p, c, /[, ]+/); for (k = 1; k <= m; k++) if (c[k] != "" && index(" " vocab " ", " " c[k] " ") == 0) bad("능력 \"" c[k] "\" 을 모른다(" vocab ")") }
       else if (sub(/^확인: */, "", p)) { gsub(/ +$/, "", p); if (p == "") bad("행 " raw " 의 \"— 확인: \" 칸이 비었다(AI 실사용 QA로 화면에서 볼 것을 적는다)") }
       else if (sub(/^등급: */, "", p)) { gsub(/ +$/, "", p); if (p != "상" && p != "중" && p != "하") bad("등급은 상·중·하: \"" p "\"(dispatch.sh가 읽지 못한다)") }
     }
+    if (area !~ /[^,[:space:]]/) bad("행 " raw " 에 영역 경로가 없다")
+    if (acc != "" && acc == ENVIRON["CHECK"]) printf "%s:%d: 경고: 행 %s 인수가 설정 검사와 같다\n", FILENAME, FNR, raw > "/dev/stderr"
+    if (acc != "" && noop(acc)) {
+      # 중괄호 안의 쉼표는 영역 구분자가 아니다.
+      depth = 0; path = ""
+      for (i = 1; i <= length(area)+1; i++) {
+        ch = substr(area, i, 1)
+        if (ch == "{") depth++
+        if (ch == "}") depth--
+        if (ch == "" || (ch == "," && !depth)) {
+          gsub(/^[[:space:]]+|[[:space:]]+$/, "", path)
+          if (path != "") print FILENAME ":" FNR ": 행 " raw "\t" path
+          path = ""
+        } else path = path ch
+      }
+    }
     if (!has_acc) bad("행 " raw " 에 \"— 인수: <명령|사람: …|비용: …>\" 칸이 없다")
     if (!has_dep) bad("행 " raw " 에 \"— 의존: <ID, …|없음>\" 칸이 없다")
   }
-  END { exit errs ? 1 : 0 }' "${local_files[@]}" || { echo "plan-lint: 계획 행 형식 오류" >&2; exit 1; }
+  END { exit errs ? 1 : 0 }' "${local_files[@]}") || { echo "plan-lint: 계획 행 형식 오류" >&2; exit 1; }
+if [ -n "$suspects" ]; then
+  . "$here/glob-lib.bash"
+  tracked=$(git -c core.quotepath=off ls-files 2>/dev/null || git -C "$root" -c core.quotepath=off ls-files 2>/dev/null) || tracked=""
+  while IFS=$'\t' read -r label path; do
+    paths="$path"
+    case "$path" in
+      *[\*\?\[\{]*) paths="$path"$'\n'"$(gfilter match "$path" <<< "$tracked")" || exit 2 ;;
+    esac
+    kinds=$("$here/change-kind.sh" --root "$root" <<< "$paths") || exit 2
+    if grep -qE '^(코드|시험)' <<< "$kinds"; then
+      echo "$label 의 인수가 동작을 확인하지 않는다 ($path)" >&2
+      exit 1
+    fi
+  done <<< "$suspects"
+fi
 echo "plan-lint: 계획 파일 ${#local_files[@]}개 통과"
 }
 main "$@"; exit

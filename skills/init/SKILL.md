@@ -23,11 +23,12 @@ description: 새 프로젝트에 autopilot 설정과 설계 의도를 지키는 
    - `환경 준비`(새 worktree·병합 뒤 의존성 맞추기)와 `환경 진단`(도구·SDK·세션 확인) 명령을 각각 묻고, 필요 없으면 생략한다. 옛 `미리보기 준비`가 있으면 재사용하되 둘 다 있으면 `환경 준비`가 우선한다. 준비는 반복 실행해도 안전하고 lockfile을 따르게 하며, 도구 버전은 저장소가 이미 고정한 방식을 로컬과 CI가 같이 따르게 한다.
    - 준비·진단 실패와 전제 부족의 판정은 [판정 형식](../review/verdict.md#환경-error와-전제-없음)을 따른다. 특정 인수에만 기계 전제가 필요하면 그 규약의 표지 줄을 출력하도록 제안한다.
 5. `scripts/init.sh`를 인자만 주어 실행해 diff를 살핀 뒤 같은 인자에 `--apply`를 더한다. `--name`은 `plan_<이름>.md`의 이름이고, 기존 glob이 다르면 `--plan-file`을 준다(공백이 있으면 인용). 기본값은 `--check-cmd`, `--env-prep`, `--env-doctor`, `--executor-tests`, `--branch`, `--merge=--no-ff`, `--timeout`, `--guard-title`, `--cautions`로 바꾼다. 규칙마다 `--rule`, 계획 행마다 `--row`(행 전체, `왜:`에 넣을 이유)를 한 번씩 준다. 행 ID는 기존 것과 겹치지 않게 한다.
+   - 모든 행의 `영역:`에 바꿀 경로를 적는다. 문서 외 파일이 있으면 `true`·`:` 같은 명령 대신 변경한 동작을 확인하는 인수를 적는다. 설정 `검사`와 같은 인수는 경고만 나온다. 새 행은 적용 전에 `plan-lint.sh`로 검사한다.
 
    ```sh
    "${CLAUDE_PLUGIN_ROOT}/skills/init/scripts/init.sh" --name setup --check-cmd '<검사 명령>' \
      --rule '| 코어는 DB 교체를 위해 어댑터를 직접 참조하지 않는다. | 예정 INIT-1 · import 경계 시험 |' \
-     --row '- [ ] INIT-1 import 경계 검사 추가 — 인수: go test ./internal/arch — 의존: 없음 — 영역: internal/arch/, Makefile — 등급: 중' 'DB 교체가 코어 수정으로 번지는 회귀를 잡는다.'
+     --row '- [ ] INIT-1 코어의 DB 어댑터 import를 막는 시험 추가 — 인수: go test ./internal/arch — 의존: 없음 — 영역: internal/arch/, Makefile — 등급: 중' 'DB 교체가 코어 수정으로 번지는 회귀를 잡는다.'
    ```
 
    표준 오류에 나온 실제 플러그인 루트와 `permissions.allow`·`statusLine` 제안을 사용자에게 보여 준다. 설정에 넣는 방법은 [도입 안내](../autopilot/SETUP.md)를 따른다.
