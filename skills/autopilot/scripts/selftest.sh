@@ -11,7 +11,7 @@ unset GITHUB_EVENT_PATH GITHUB_EVENT_NAME
 # (dispatch.sh가 넣는 것)이 "메인" 쪽 시험에 섞이지 않게 지우고 시작한다.
 unset GIT_CONFIG_PARAMETERS AUTOPILOT_GIT_COMMON_DIR AUTOPILOT_EXECUTOR AUTOPILOT_ROW XDG_CONFIG_HOME CLAUDE_PROJECT_DIR CODEX_HOME
 here=$(cd "$(dirname "$0")" && pwd)
-NAMES=(report environment row-commit ap-config changeset rowstate status start brief brief-cautions brief-sources brief-check skill-text ap-run executor-hooks exec-tests dispatch dispatch-run dispatch-start claude-hook claude-quota review verdict verdict-sink gh-review gh-review-pr gh-split plan-row pr-row merge merge-2 merge-record merge-record-2 merge-shrink doc-check row-check abort script-form script-live)
+NAMES=(report environment row-commit ap-config changeset rowstate status start brief brief-cautions brief-sources brief-check skill-text ap-run executor-hooks exec-tests dispatch dispatch-run dispatch-start claude-hook claude-quota review light verdict verdict-sink gh-review gh-review-pr gh-split plan-row pr-row merge merge-2 merge-record merge-record-2 merge-shrink doc-check row-check abort script-form script-live)
 fails=0
 sandbox=""
 cleanup() { [ -n "$sandbox" ] && rm -rf "$sandbox"; }
@@ -2190,6 +2190,54 @@ rv_box() {
 - [ ] RW7 사람 인수 — 인수: 사람: 화면을 본다 — 의존: 없음 — 영역: RW7.txt
 MD
   (cd "$1" && ./check.sh >/dev/null) && git -C "$1" add -A && git -C "$1" commit -q -m "계획"
+}
+t_light() {
+  local d="$sandbox/light" start tip base
+  light() (cd "$d" && PATH="$sandbox/bin:$PATH" bash "$here/../../review/light.sh" "$@")
+  git init -q -b main "$d" && git -C "$d" commit -q --allow-empty -m start || { fails=$((fails+1)); return; }
+  start=$(git -C "$d" rev-parse HEAD)
+  git -C "$d" switch -qc topic
+  echo ok > "$d/result"
+  printf '%s\n' '## autopilot' '- `검사`: `echo private-sentinel; exit 8`' > "$d/CLAUDE.md"
+  git -C "$d" add -A && git -C "$d" commit -qm topic
+  tip=$(git -C "$d" rev-parse HEAD)
+  expect "행·설정 없이 현재 브랜치" 0 "검사 설정 없음 — 건너뜀" light
+  git -C "$d" switch -q main
+  printf '%s\n' '## autopilot' '- `검사`: `grep -qx ok result && touch ran`' > "$d/CLAUDE.md"
+  git -C "$d" add -A && git -C "$d" commit -qm check
+  base=$(git -C "$d" rev-parse HEAD)
+  git -C "$d" tag topic main
+  expect "동명 태그보다 브랜치를 우선하고 공통 조상부터 끝까지, 대상 검사 실행" 0 "git diff $start $tip --" light topic
+  git -C "$d" tag -d topic >/dev/null
+  expect "두 점은 양 끝 직접 비교" 0 "git diff $base $tip --" light main..topic
+  expect "세 점은 대상 검사로 끝을 검사" 0 "검사 exit=0" light main...topic
+  local output
+  output=$(light topic..main 2>&1)
+  expect "검사 실패 전달" 0 "" test "$?" = 1
+  expect "실패 종료 코드" 0 "검사 exit=8" echo "$output"
+  expect "검사 원문 비공개" 1 "" grep -q private-sentinel <<< "$output"
+  git -C "$d" switch -qc prereq
+  printf '%s\n' '## autopilot' '- `검사`: `echo alice: 전제 없음: private-sentinel`' > "$d/CLAUDE.md"
+  git -C "$d" commit -qam prerequisite
+  git -C "$d" switch -q main
+  output=$(light prereq..topic 2>&1)
+  expect "전제 없음 전달" 0 "" test "$?" = 10
+  expect "전제 없음 사유 원문 비공개" 1 "" grep -q private-sentinel <<< "$output"
+  expect "없는 끝" 2 "" light main..missing
+  expect "빈 diff" 2 "" light main
+  git -C "$d" remote add origin git@github.com:owner/project.git
+  mkdir -p "$sandbox/bin"
+  cat > "$sandbox/bin/gh" <<'SH'
+#!/bin/bash
+[ "$1 $2 $3 $4 $5" = "pr view 17 --repo github.com/owner/project" ] || exit 1
+printf '{"baseRefOid":"%s","headRefOid":"%s"}\n' "$(git rev-parse main)" "$(git rev-parse refs/heads/topic)"
+SH
+  chmod +x "$sandbox/bin/gh"
+  expect "PR 번호로 base와 head 조회" 0 "git diff $start $tip --" light 17
+  expect "PR 조회 실패" 2 "" light 18
+  expect "원래 브랜치 끝 유지" 0 "$base" git -C "$d" rev-parse HEAD
+  expect "행 상태 없음" 0 "" test ! -e "$d/.autopilot"
+  expect "검사 부산물 격리" 0 "" test ! -e "$d/ran"
 }
 t_review() {
   local d="$sandbox/rv" sd="$sandbox/rvst/rows" rc="$here/review-check.sh" vf wts out before
