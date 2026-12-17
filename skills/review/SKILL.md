@@ -29,15 +29,15 @@ description: 행 브랜치(또는 PR)를 작업 세션과 문맥을 나누어 �
    받아들인 지적은 axis `adversarial`로 넣는다. evidence가 있는 high·medium만 `block: true` 후보, 나머지는 `block: false`.
    재검수(재작업 뒤)는 앞 지적과 게이트만 다시 본다.
 4. **주석(첫 전체 검수에서만):** [comment-audit.md](comment-audit.md) 원문에 같은 검토 자료를 붙여 새 문맥 서브에이전트(읽기 전용)로 돌린다. 받아들인 것은 `block: false`로 넣는다.
-5. **확정:** 지적을 JSON 파일로 모아 `verdict.sh finalize <초안> <값> --findings <파일> [--note <글>] [--t1-approved]`.
-   - T1 후보는 사용자가 승인했을 때만 `--t1-approved`로 PASS, 아니면 ESCALATE.
-   - 검수자가 비가역으로 봤으면 `--reversible false --reversible-why <근거>`(T1과 같이 다룬다: 승인 없으면 ESCALATE), 가역이면 `--reversible true`.
+5. **확정:** 검수자 응답을 그대로 저장하고 `verdict.sh finalize <초안> <값> --review <검수자 JSON> [--findings <추가 지적 배열>] [--note <글>] [--t1-approved]`로 확정한다. 3·4에서 더한 지적만 별도 배열로 준다. 검수자를 건너뛰었으면 `--review`를 생략한다.
+   - 로컬 PASS는 검수자가 PASS로 답하고 `reversible`과 `evidence`를 쓴 경우에만 가능하다.
+   - T1 후보·비가역이면 사용자가 대상 브랜치의 계획 파일에서 그 행 아래에 들여쓴 `승인:` 줄을 커밋했을 때만 `--t1-approved`로 PASS를 확정한다. 승인이 없으면 ESCALATE다. 에이전트는 승인 줄을 쓰지 않는다.
    - 영역 밖·겹침은 `--note`로 근거를 남기거나, 막을 일이면 FAIL.
 
 ## 검수자 지시
 
 지시 본문은 [reviewer.md](reviewer.md) 하나다.
-- 환경 1(로컬): 메인이 reviewer.md 원문에 검수 자료(행 원문·diff 명령·제출 보고·판정 초안 경로·보호 원칙·주의사항)를 붙여 새 문맥 서브에이전트로 띄운다.
+- 환경 1(로컬): 메인이 reviewer.md 원문에 검수 자료(행 원문·diff 명령·제출 보고·판정 초안 경로·보호 원칙·주의사항)를 붙여 새 문맥 서브에이전트로 띄운다. 다음 지시도 붙인다. “응답 JSON의 최상위에 `evidence` 문자열을 추가한다. PASS이면 확인한 인수·검사 결과와 지적별 확인 내용(없으면 지적 없음)을 적는다. T1·비가역에 사용자 승인이 있으면 나머지 조건을 충족할 때 PASS를 권할 수 있다.”
 - 환경 2(GitHub PR): `github/gh-review.sh`가 같은 원문에 PR 자료를 붙여 `claude -p`로 돌린다. job 구성은 [github/README.md](github/README.md).
 
 ## 환경
