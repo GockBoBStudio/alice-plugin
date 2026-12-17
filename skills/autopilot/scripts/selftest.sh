@@ -884,12 +884,14 @@ JSON
   # claude-hook 등록: Bash·Agent·SendMessage를 모두 받아야 한다(Bash만이면 brief 표지 경고가 나지 않는다)
   seen_now
   expect "claude-hook 등록됨 → exit 0" 0 "등록됨(Bash·Agent·SendMessage)" env HOME="$sandbox/nohome" "$as" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd"
-  local pc="$sandbox/plug" pas="$sandbox/plug/skills/autopilot/scripts/ap-start.sh"
+  local pc="$sandbox/plug copy" pas="$sandbox/plug copy/skills/autopilot/scripts/ap-start.sh"
   rm -rf "$pc"; mkdir -p "$pc/skills/autopilot" && cp -R "$here" "$pc/skills/autopilot/scripts" && cp "$here/../executors.tsv" "$here/../models.default.tsv" "$pc/skills/autopilot/"
   sed -i.bak -e 's/Bash|Agent|SendMessage/Bash/' "$d/.claude/settings.json" && rm -f "$d/.claude/settings.json.bak"
   expect "matcher가 Bash뿐(플러그인 밖) → exit 10과 고칠 줄" 10 "받지 않는 도구: Agent SendMessage" env HOME="$sandbox/nohome" "$pas" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd"
   rm -f "$d/.claude/settings.json"
   expect "등록 없음(플러그인 밖) → exit 10" 10 "받지 않는 도구: Bash Agent SendMessage" env HOME="$sandbox/nohome" "$pas" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd"
+  expect "hook 복구 안내는 설치된 플러그인 ID를 찾는다" 10 "claude plugin list" env HOME="$sandbox/nohome" "$pas" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd"
+  expect "수동 hook 안내는 공백이 있는 실제 스크립트 경로를 인용한다" 10 "'$(cd "$pc" && pwd)/skills/autopilot/scripts/claude-hook.sh'" env HOME="$sandbox/nohome" "$pas" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd"
   seen_now
   expect "settings 등록 없이 플러그인 hook이 이 세션에 돌면 등록됨" 0 "등록됨(Bash·Agent·SendMessage)" env HOME="$sandbox/nohome" "$as" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd"
   echo $(( $(date +%s) - 120 )) > "$XDG_CACHE_HOME/alice/hook-seen"
@@ -900,9 +902,9 @@ JSON
   expect "claude-hook.sh가 남긴 표지로 등록됨" 0 "등록됨(Bash·Agent·SendMessage)" env HOME="$sandbox/nohome" "$as" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd"
   cp -R "$here/../../../.claude-plugin" "$here/../../../hooks" "$pc/"
   expect "플러그인 사본의 hooks.json도 등록으로 센다" 0 "등록됨(Bash·Agent·SendMessage)" env HOME="$sandbox/nohome" "$pas" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd"
-  mkdir -p "$d/.claude" && printf '{"enabledPlugins":{"alice@skills-dir":false}}\n' > "$d/.claude/settings.json"
+  mkdir -p "$d/.claude" && printf '{"enabledPlugins":{"alice@fixture-market":false}}\n' > "$d/.claude/settings.json"
   expect "꺼진 플러그인의 hook은 등록이 아니다 → exit 10" 10 "받지 않는 도구: Bash Agent SendMessage" env HOME="$sandbox/nohome" "$as" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd"
-  printf '{"enabledPlugins":{"alice@skills-dir":true}}\n' > "$d/.claude/settings.local.json"
+  printf '{"enabledPlugins":{"alice@fixture-market":true}}\n' > "$d/.claude/settings.local.json"
   expect "local 설정이 다시 켜면 등록됨" 0 "등록됨(Bash·Agent·SendMessage)" env HOME="$sandbox/nohome" "$as" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd"
   rm -rf "$pc" "$d/.claude/settings.local.json"
   git -C "$d" checkout -q -- .claude/settings.json

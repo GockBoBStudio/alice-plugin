@@ -7,8 +7,10 @@ trap 'rm -rf "$stage"' EXIT
 python3 -I - "$here" "$stage" "$@" <<'PY'
 import argparse
 import difflib
+import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -35,7 +37,9 @@ args = parser.parse_args(sys.argv[3:])
 detected = subprocess.check_output([here / "detect.sh", "--root", args.root], text=True)
 config = dict(line.split("=", 1) for line in detected.splitlines())
 root = Path(config["git_root"])
-cfg = here.parent.parent / "autopilot/scripts/ap-config.sh"
+plugin_root = here.resolve().parents[2]
+scripts = plugin_root / "skills/autopilot/scripts"
+cfg = scripts / "ap-config.sh"
 
 
 def project_file(name):
@@ -244,4 +248,14 @@ if args.apply:
         for directory in reversed(created):
             directory.rmdir()
         raise
+
+print(f"플러그인 루트: {plugin_root}", file=sys.stderr)
+print("이 기계의 Claude Code 설정 제안 (상태줄은 선택)", file=sys.stderr)
+claude_settings = {
+    "permissions": {"allow": [
+        f"Bash({shlex.quote(str(script))} *)" for script in sorted(scripts.glob("*.sh")) if script.is_file()
+    ]},
+    "statusLine": {"type": "command", "command": shlex.quote(str(scripts / "statusline-tee.sh"))},
+}
+print(json.dumps(claude_settings, ensure_ascii=False), file=sys.stderr)
 PY

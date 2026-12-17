@@ -72,7 +72,7 @@ PR에서 검사를 돌리는 CI가 없으면 `검사 check`를 쓰기 전에 만
 - PR 본문은 작업 쪽 제출 보고를 적는 자리다.
 
 ## 준비
-1. runner: 틀의 라벨을 단 self-hosted runner를 둔다(조직이면 조직 단위 runner 하나를 저장소들이 함께 쓸 수 있다). runner 머신의 `~/.claude/skills/alice`에 이 플러그인(main)을 두거나, 다른 위치면 저장소 변수 `ALICE_PLUGIN_DIR`.
+1. 틀의 라벨을 단 self-hosted runner를 둔다(조직이면 조직 단위 runner 하나를 저장소들이 함께 쓸 수 있다). runner 머신에 이 플러그인의 main을 복제하고, 설치본에서 `git rev-parse --show-toplevel`로 확인한 절대 경로를 저장소 변수 `ALICE_PLUGIN_DIR`에 넣는다.
 2. claude 로그인: `claude setup-token`으로 만든 토큰을 저장소마다 Secret으로 넣는다(`gh secret set CLAUDE_CODE_OAUTH_TOKEN -R <저장소>`). Secret이 없으면 runner 머신의 로그인을 쓴다.
 3. 틀을 `.github/workflows/`에 두고, 설정 `T1 경로`에 병합 뒤 되돌리기 어려운 경로(CI 설정, DB 마이그레이션 등)를 적는다.
 4. 의존성은 설정 `환경 준비`로 맞춘다. 틀에는 스택별 설치를 넣지 않고, init이 필요한 설치 단계를 diff로 제안한다.
