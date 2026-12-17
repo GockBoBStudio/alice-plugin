@@ -1,63 +1,63 @@
 #!/bin/bash
-# qa.sh: AI 실사용 QA. PR 검수 게이트 job(alice-review-split.yml)의 게이트 단계 뒤 단계에서 돈다. 앱을 띄우고 claude가 화면을 조작해
-#   계획 행의 "— verify: …" 칸을 확인한 보고·스크린샷을 게이트 결과(gate.json qa, qa/)에 남긴다. 판정은 judge가 한다(이 보고는 증거).
-# 쓰는 법
-#   qa.sh --dir <PR 체크아웃> --gate <게이트 결과 디렉터리(gate-<플랫폼>)> [--claude-cmd <명령>]
-# 무엇을 할지는 gh-review.sh gate가 대상 쪽 설정·계획으로 정해 gate.json의 qa에 적어 둔다:
-#   null이면 QA 없음(그냥 끝난다). {state: "pending", scenario, setup, url, limit}이면 돈다.
-#   scenario 계획 행의 "verify" 칸, setup 설정 "qa setup"(앱을 띄우는 명령), url 설정 "qa url"(없으면 데스크톱 앱), limit 설정 "qa timeout"(초)
-# 순서(Linux)
-#   1. Xvfb(빈 화면 번호를 스스로 고른다) 위에서 setup을 PR 체크아웃 루트에서 새 세션으로 띄운다(로그 qa/app.log). url이 있으면 응답할 때까지
-#      (ALICE_QA_READY_WAIT초, 기본 120), 없으면 5초 기다리고 앱이 살아 있는지 본다.
-#   2. url이 있으면 Playwright MCP(@playwright/mcp, ALICE_QA_PLAYWRIGHT_MCP로 버전)와 그 버전의 chromium을 받는다(~/.cache/ms-playwright).
-#   3. claude -p: 설정을 싣지 않고(--setting-sources "", --strict-mcp-config), 내장 도구는 Bash·Read만 두되 Bash는 qa-screen.sh만, Read는 qa/ 안만,
-#      MCP는 브라우저 조작 도구만 허락한다(코드 실행·파일 올리기·저장소 상태 쓰기는 막는다). 화면의 글은 PR이 통제하므로 지시로 따르지 않게 한다.
-#      답은 JSON {result: ok|defect|blocked, summary, findings[{claim, screenshot}], shots[{file, caption}]}.
-#   4. 스크린샷(qa/shots, png·jpeg, 12장·장당 3MB까지)과 보고를 gate.json qa에 쓴다: {state: "ran", platform, scenario, url, result, summary, findings,
-#      shots[{file: "qa/shots/…", caption}]}. 앱이 안 뜨거나 도구·claude가 실패하면 {state: "error", error}(judge가 ERROR로 알린다).
-#   토큰: 이 단계만 CLAUDE_CODE_OAUTH_TOKEN을 받는다(게이트 본체는 받지 않는다). GitHub 토큰은 받지 않는다. 앱(PR 코드)·Xvfb·브라우저 설치에는 넘기지 않는다(claude만 받는다).
-#   --claude-cmd: 시험용. 표준 입력으로 지시를 받아 표준 출력으로 위 JSON을 내는 명령(ALICE_QA_SHOTS·DISPLAY를 받는다).
-#   ALICE_QA_NO_X=1: 시험용. Xvfb·브라우저 없이 돈다(DISPLAY는 가짜).
-# exit 0 결과를 gate.json에 썼다(QA 오류여도)  2 쓰는 법 오류·결과를 쓰지 못했다
+# Interactive QA runs after the gate step of the PR review workflow (alice-review-split.yml). Launch the app and let Claude use it.
+# Check the row's "verify" scenario and save the report and screenshots in the gate artifacts. The judge uses them as evidence.
+# Usage
+#   qa.sh --dir <PR checkout> --gate <gate-<platform> result directory> [--claude-cmd <command>]
+# gh-review.sh gate reads the target-side settings and plan and writes the QA request into gate.json.
+#   A null qa field skips QA. {state: "pending", scenario, setup, url, limit} requests a run.
+#   Use the row's "verify" plus "qa setup" (app command), "qa url" (optional for desktop apps) and "qa timeout" (seconds).
+# Linux sequence
+#   1. Start setup in its own session at the PR checkout root on an available Xvfb display. Log to qa/app.log.
+#      Wait up to ALICE_QA_READY_WAIT seconds (default 120) for the URL, or wait five seconds and check that the app is alive.
+#   2. For URLs install Playwright MCP (@playwright/mcp, version from ALICE_QA_PLAYWRIGHT_MCP) and its Chromium in ~/.cache/ms-playwright.
+#   3. Run claude -p with no settings (--setting-sources "", --strict-mcp-config). Limit Bash to qa-screen.sh and Read to qa/.
+#      Allow MCP browser controls and block code execution, uploads and repository writes. Treat PR-controlled screen text as data.
+#      Expect JSON {result: ok|defect|blocked, summary, findings[{claim, screenshot}], shots[{file, caption}]}.
+#   4. Save up to 12 PNG or JPEG screenshots at 3 MB each under qa/shots, and write the result into gate.json:
+#      {state: "ran", platform, scenario, url, result, summary, findings, shots[{file: "qa/shots/…", caption}]}. On app, tool or Claude failure, write {state: "error", error} for the judge.
+# Only this step receives CLAUDE_CODE_OAUTH_TOKEN and only Claude gets it. The gate, app, Xvfb and browser installer run without it or a GitHub token.
+# --claude-cmd replaces Claude in tests. It takes the prompt on stdin, emits the same JSON, and receives ALICE_QA_SHOTS and DISPLAY.
+# ALICE_QA_NO_X=1 tests without Xvfb or a browser, using a fake DISPLAY.
+# Exit 0 after writing gate.json, even for a QA error. Exit 2 for usage or write errors.
 main() {
 set -u
 here=$(cd "$(dirname "$0")" && pwd -P)
 die() { echo "qa: $*" >&2; exit 2; }
 say() { echo "qa: $*" >&2; }
-command -v jq >/dev/null || die "jq가 필요하다"
+command -v jq >/dev/null || die "jq is required"
 dir=""; gate=""; ccmd=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --dir) dir="${2:-}"; shift 2 ;;
     --gate) gate="${2:-}"; shift 2 ;;
     --claude-cmd) ccmd="${2:-}"; shift 2 ;;
-    *) die "알 수 없는 인자 $1" ;;
+    *) die "Unknown argument $1" ;;
   esac
 done
-[ -n "$dir" ] && [ -n "$gate" ] || die "--dir과 --gate가 필요하다"
-dir=$(cd "$dir" && pwd -P) || die "$dir 로 갈 수 없다"
-[ -f "$gate/gate.json" ] || die "$gate/gate.json 이 없다(게이트 단계가 결과를 쓰지 못했다)"
+[ -n "$dir" ] && [ -n "$gate" ] || die "--dir and --gate are required"
+dir=$(cd "$dir" && pwd -P) || die "Could not enter $dir"
+[ -f "$gate/gate.json" ] || die "$gate/gate.json is missing. The gate step did not write results."
 gate=$(cd "$gate" && pwd -P)
 gj="$gate/gate.json"
-qa=$(jq -c '.qa' "$gj") || die "gate.json을 읽지 못했다"
-if [ "$qa" = null ]; then say "이 PR은 QA를 요구하지 않는다"; exit 0; fi
-[ "$(printf '%s' "$qa" | jq -r '.state // ""')" = pending ] || { say "QA가 이미 끝났다($(printf '%s' "$qa" | jq -r '.state'))"; exit 0; }
+qa=$(jq -c '.qa' "$gj") || die "Could not read gate.json"
+if [ "$qa" = null ]; then say "This PR does not require QA"; exit 0; fi
+[ "$(printf '%s' "$qa" | jq -r '.state // ""')" = pending ] || { say "QA has already finished ($(printf '%s' "$qa" | jq -r '.state'))"; exit 0; }
 platform=$(jq -r '.platform' "$gj")
 scenario=$(printf '%s' "$qa" | jq -r '.scenario // ""'); setup=$(printf '%s' "$qa" | jq -r '.setup // ""')
 url=$(printf '%s' "$qa" | jq -r '.url // ""'); limit=$(printf '%s' "$qa" | jq -r '.limit // 900')
-qd="$gate/qa"; rm -rf "$qd"; mkdir -p "$qd/shots" || die "$qd 를 만들 수 없다"
+qd="$gate/qa"; rm -rf "$qd"; mkdir -p "$qd/shots" || die "Could not create $qd"
 apid=""; xpid=""; udid=""
 cleanup() {
-  if [ -n "$udid" ]; then limited 60 xcrun simctl shutdown "$udid" >/dev/null 2>&1; limited 60 xcrun simctl delete "$udid" >/dev/null 2>&1 || say "시뮬레이터 $udid 를 지우지 못했다"; fi
+  if [ -n "$udid" ]; then limited 60 xcrun simctl shutdown "$udid" >/dev/null 2>&1; limited 60 xcrun simctl delete "$udid" >/dev/null 2>&1 || say "Could not delete simulator $udid"; fi
   if [ -n "$apid" ]; then kill -TERM -- "-$apid" 2>/dev/null || kill -TERM "$apid" 2>/dev/null; sleep 1; kill -KILL -- "-$apid" 2>/dev/null; fi
   [ -z "$xpid" ] || kill "$xpid" 2>/dev/null
   return 0
 }
 trap cleanup EXIT
-# put <jq 식> [인자…]: gate.json의 qa를 고친다
-put() { local f="$1"; shift; jq "$@" ".qa = ($f)" "$gj" > "$gj.t" && mv "$gj.t" "$gj" || die "gate.json에 QA 결과를 쓰지 못했다"; }
+# put <jq expression> [args...] updates qa in gate.json.
+put() { local f="$1"; shift; jq "$@" ".qa = ($f)" "$gj" > "$gj.t" && mv "$gj.t" "$gj" || die "Could not write QA results to gate.json"; }
 fail() {
-  say "QA 오류: $*"
+  say "QA error: $*"
   put '{state: "error", platform: $p, scenario: $s, url: (if $u == "" then null else $u end), error: $e, log: (if $l then "qa/app.log" else null end)}' \
     --arg p "$platform" --arg s "$scenario" --arg u "$url" --arg e "$*" --argjson l "$([ -s "$qd/app.log" ] && echo true || echo false)"
   exit 0
@@ -65,15 +65,15 @@ fail() {
 case "$platform" in
   linux) ;;
   macos) printf '%s\n' "$(jq -r '.caps // ""' "$gj" | tr ', ' '\n\n')" | grep -qx ios ||
-           fail "macOS 실사용 QA는 iOS 시뮬레이터 앱만 된다(능력 ios). 맥 데스크톱 앱(gui-macos) QA는 아직 없다" ;;
-  *) fail "알 수 없는 플랫폼 $platform" ;;
+           fail "macOS QA supports iOS simulator apps (ios). Mac desktop app QA (gui-macos) is unavailable." ;;
+  *) fail "Unknown platform $platform" ;;
 esac
-[ -n "$scenario" ] && [ -n "$setup" ] || fail "QA 계획이 비었다(scenario·setup)"
+[ -n "$scenario" ] && [ -n "$setup" ] || fail "QA plan is missing scenario or setup"
 case "$limit" in ''|*[!0-9]*) limit=900 ;; esac
 screen="$here/qa-screen.sh"; [ "$platform" = linux ] || screen="$here/qa-screen-ios.sh"
-[ -x "$screen" ] || fail "화면 도구 $screen 이 없다"
+[ -x "$screen" ] || fail "Screen tool $screen is missing"
 
-# limited <초> <명령…>: 시간 한도(넘기면 exit 124). macOS에는 timeout이 없어 perl로 한다
+# limited <seconds> <command...> uses Perl on macOS, where timeout is unavailable. Return 124 on timeout.
 limited() {
   local s="$1"; shift
   if command -v timeout >/dev/null; then timeout -k 15 "$s" "$@"; return; fi
@@ -82,36 +82,36 @@ limited() {
     waitpid($pid, 0); exit($? & 127 ? 128 + ($? & 127) : $? >> 8)' "$s" "$@"
 }
 
-# 1. 화면과 앱
+# 1. Display and app
 if [ "$platform" = macos ]; then
-  # iOS 시뮬레이터: QA마다 alice-e2e-qa-* 기기를 새로 만들어 부팅하고, 끝나면(cleanup) 끄고 지운다. 실사용 준비는 ALICE_QA_SIM_UDID로 받는다
+  # Create and boot a fresh alice-e2e-qa-* simulator per run. Pass ALICE_QA_SIM_UDID to setup. Cleanup shuts it down and deletes it.
   if [ "${ALICE_QA_NO_SIM:-}" = 1 ]; then
     udid=""; export ALICE_QA_SIM_UDID=qa-test-sim
   else
     missing=""
     for t in xcrun axe perl; do command -v "$t" >/dev/null || missing="$missing $t"; done
     [ -n "$ccmd" ] || command -v claude >/dev/null || missing="$missing claude"
-    [ -z "$missing" ] || fail "장비·job에 도구가 없다:$missing"
-    rts=$(limited 60 xcrun simctl list runtimes available -j 2>/dev/null) || fail "시뮬레이터 런타임 목록을 읽지 못했다(xcrun simctl)"
+    [ -z "$missing" ] || fail "Tools missing from runner or job:$missing"
+    rts=$(limited 60 xcrun simctl list runtimes available -j 2>/dev/null) || fail "Could not list simulator runtimes with xcrun simctl"
     rt="${ALICE_QA_SIM_RUNTIME:-$(printf '%s' "$rts" | jq -r '[.runtimes[] | select(.platform == "iOS" and .isAvailable != false)]
           | sort_by([(.version | split(".") | map(tonumber? // 0)), (if (.identifier | test("iOS-[0-9]+(-[0-9]+)*$")) then 1 else 0 end)]) | last | .identifier // empty')}"
     dt="${ALICE_QA_SIM_TYPE:-$(printf '%s' "$rts" | jq -r --arg r "$rt" '[.runtimes[] | select(.identifier == $r) | .supportedDeviceTypes[]?
           | select(.productFamily == "iPhone")] | ((map(select(.name | test("^iPhone [0-9]+ Pro$"))) | last) // last) | .identifier // empty')}"
-    [ -n "$rt" ] && [ -n "$dt" ] || fail "iOS 런타임·기기 타입을 찾지 못했다(runtime '${rt}', type '${dt}')"
-    # 이름의 난수는 정해진 바이트만 읽는다. runner가 SIGPIPE를 무시시키면 BSD tr이 /dev/urandom을 끝없이 읽어 | head가 끝나지 않는다(PR #32·#33 2시간 정지)
+    [ -n "$rt" ] && [ -n "$dt" ] || fail "Could not find an iOS runtime and device type(runtime '${rt}', type '${dt}')"
+    # Read a bounded amount of randomness. If the runner ignores SIGPIPE, BSD tr can read /dev/urandom forever after head exits (PRs #32 and #33).
     sim="alice-e2e-qa-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
-    udid=$(limited 120 xcrun simctl create "$sim" "$dt" "$rt" 2>"$qd/sim.log") || { udid=""; fail "시뮬레이터를 만들지 못했다: $(tail -c 300 "$qd/sim.log")"; }
-    limited 60 xcrun simctl boot "$udid" >>"$qd/sim.log" 2>&1 || fail "시뮬레이터를 켜지 못했다: $(tail -c 300 "$qd/sim.log")"
-    limited "${ALICE_QA_BOOT_WAIT:-300}" xcrun simctl bootstatus "$udid" -b >>"$qd/sim.log" 2>&1 || fail "시뮬레이터가 다 켜지지 않았다: $(tail -c 300 "$qd/sim.log")"
-    # bootstatus 뒤에도 화면·자동화 세션이 늦게 준비된다: AXe가 화면 트리를 읽을 때까지 기다린다
+    udid=$(limited 120 xcrun simctl create "$sim" "$dt" "$rt" 2>"$qd/sim.log") || { udid=""; fail "Could not create the simulator: $(tail -c 300 "$qd/sim.log")"; }
+    limited 60 xcrun simctl boot "$udid" >>"$qd/sim.log" 2>&1 || fail "Could not boot the simulator: $(tail -c 300 "$qd/sim.log")"
+    limited "${ALICE_QA_BOOT_WAIT:-300}" xcrun simctl bootstatus "$udid" -b >>"$qd/sim.log" 2>&1 || fail "Simulator did not finish booting: $(tail -c 300 "$qd/sim.log")"
+    # The display and automation session can lag behind bootstatus. Wait until AXe can read the UI tree.
     t0=$(date +%s)
     until limited 60 axe describe-ui --udid "$udid" > /dev/null 2>>"$qd/sim.log"; do
-      [ $(( $(date +%s) - t0 )) -lt "${ALICE_QA_AXE_WAIT:-180}" ] || fail "AXe가 시뮬레이터 화면을 읽지 못했다: $(tail -c 300 "$qd/sim.log")"
+      [ $(( $(date +%s) - t0 )) -lt "${ALICE_QA_AXE_WAIT:-180}" ] || fail "AXe could not read the simulator screen: $(tail -c 300 "$qd/sim.log")"
       sleep 3
     done
     rm -f "$qd/sim.log"
     export ALICE_QA_SIM_UDID="$udid"
-    say "시뮬레이터 $sim ($dt, $rt) $udid"
+    say "Simulator $sim ($dt, $rt) $udid"
   fi
 elif [ "${ALICE_QA_NO_X:-}" = 1 ]; then
   export DISPLAY=:qa-test
@@ -120,21 +120,21 @@ else
   for t in Xvfb xdotool import curl setsid; do command -v "$t" >/dev/null || missing="$missing $t"; done
   if [ -n "$url" ] && [ -z "$ccmd" ]; then for t in node npx npm; do command -v "$t" >/dev/null || missing="$missing $t"; done; fi
   [ -n "$ccmd" ] || command -v claude >/dev/null || missing="$missing claude"
-  [ -z "$missing" ] || fail "장비·job에 도구가 없다:$missing"
+  [ -z "$missing" ] || fail "Tools missing from runner or job:$missing"
   exec 3> "$qd/display"
   env -u CLAUDE_CODE_OAUTH_TOKEN -u ANTHROPIC_API_KEY Xvfb -displayfd 3 -screen 0 1440x900x24 -nolisten tcp > "$qd/xvfb.log" 2>&1 &
   xpid=$!; exec 3>&-
   for _ in $(seq 1 50); do [ -s "$qd/display" ] && break; sleep 0.2; done
-  [ -s "$qd/display" ] || fail "Xvfb가 화면 번호를 내지 않았다: $(tail -c 300 "$qd/xvfb.log")"
+  [ -s "$qd/display" ] || fail "Xvfb did not return a display number: $(tail -c 300 "$qd/xvfb.log")"
   export DISPLAY=":$(head -1 "$qd/display" | tr -cd '0-9')"
   rm -f "$qd/display" "$qd/xvfb.log"
 fi
 export ALICE_QA_SHOTS="$qd/shots"
-say "앱을 띄운다: $setup (${ALICE_QA_SIM_UDID:+시뮬레이터 $ALICE_QA_SIM_UDID}${DISPLAY:+DISPLAY $DISPLAY})"
+say "Starting app: $setup (${ALICE_QA_SIM_UDID:+simulator $ALICE_QA_SIM_UDID}${DISPLAY:+DISPLAY $DISPLAY})"
 if command -v setsid >/dev/null; then
   (cd "$dir" && exec env -u CLAUDE_CODE_OAUTH_TOKEN -u ANTHROPIC_API_KEY -u GH_TOKEN -u GITHUB_TOKEN setsid bash -c "$setup") > "$qd/app.log" 2>&1 < /dev/null &
 elif command -v perl >/dev/null; then
-  # setsid가 없는 macOS: perl로 새 프로세스 그룹을 만들어 cleanup이 앱을 통째로 끄게 한다
+  # Use Perl to start a process group on macOS without setsid so cleanup stops the app and its children.
   (cd "$dir" && exec env -u CLAUDE_CODE_OAUTH_TOKEN -u ANTHROPIC_API_KEY -u GH_TOKEN -u GITHUB_TOKEN perl -e 'setpgrp(0, 0); exec @ARGV' bash -c "$setup") > "$qd/app.log" 2>&1 < /dev/null &
 else
   (cd "$dir" && exec env -u CLAUDE_CODE_OAUTH_TOKEN -u ANTHROPIC_API_KEY -u GH_TOKEN -u GITHUB_TOKEN bash -c "$setup") > "$qd/app.log" 2>&1 < /dev/null &
@@ -142,38 +142,38 @@ fi
 apid=$!
 wait_s="${ALICE_QA_READY_WAIT:-120}"
 if [ "$platform" = macos ]; then
-  # iOS: 실사용 준비가 빌드·설치·실행하고 끝나면(exit 0) 시작한다. 계속 떠 있는 명령(개발 서버 등)이면 한도까지 기다린 뒤 살아 있으면 시작한다
+  # On iOS, setup may build, install and launch before exiting 0. A long-running command can stay alive through the readiness wait.
   wait_s="${ALICE_QA_READY_WAIT:-900}"; t0=$(date +%s)
   while kill -0 "$apid" 2>/dev/null && [ $(( $(date +%s) - t0 )) -lt "$wait_s" ]; do sleep 2; done
   if ! kill -0 "$apid" 2>/dev/null; then
     arc=0; wait "$apid" || arc=$?; apid=""
-    [ "$arc" -eq 0 ] || fail "실사용 준비가 실패했다(exit $arc): $(tail -n 5 "$qd/app.log" | tr '\n' ' ' | cut -c1-300)"
+    [ "$arc" -eq 0 ] || fail "QA setup failed (exit $arc): $(tail -n 5 "$qd/app.log" | tr '\n' ' ' | cut -c1-300)"
   fi
   [ "${ALICE_QA_NO_SIM:-}" = 1 ] || "$screen" shot 00-start > /dev/null 2>&1 || true
 elif [ -n "$url" ]; then
   ok=0; t0=$(date +%s)
   while [ $(( $(date +%s) - t0 )) -lt "$wait_s" ]; do
     if curl -fsS -o /dev/null --max-time 5 "$url" 2>/dev/null; then ok=1; break; fi
-    kill -0 "$apid" 2>/dev/null || fail "앱이 주소($url)에 응답하기 전에 끝났다: $(tail -n 5 "$qd/app.log" | tr '\n' ' ' | cut -c1-300)"
+    kill -0 "$apid" 2>/dev/null || fail "App exited before responding at $url: $(tail -n 5 "$qd/app.log" | tr '\n' ' ' | cut -c1-300)"
     sleep 2
   done
-  [ "$ok" -eq 1 ] || fail "앱이 ${wait_s}초 안에 주소($url)에 응답하지 않았다"
+  [ "$ok" -eq 1 ] || fail "App did not respond at $url within ${wait_s} seconds"
 else
   sleep "${ALICE_QA_DESKTOP_WAIT:-5}"
-  kill -0 "$apid" 2>/dev/null || fail "앱이 바로 끝났다: $(tail -n 5 "$qd/app.log" | tr '\n' ' ' | cut -c1-300)"
+  kill -0 "$apid" 2>/dev/null || fail "App exited immediately: $(tail -n 5 "$qd/app.log" | tr '\n' ' ' | cut -c1-300)"
   [ "${ALICE_QA_NO_X:-}" = 1 ] || "$screen" shot 00-start > /dev/null 2>&1 || true
 fi
 
-# 2. 브라우저 조작 도구
+# 2. Browser controls
 mcp_args=(); allow=("Bash($screen:*)" "Read(/$qd/**)"); deny=()
 if [ "$platform" = linux ] && [ -n "$url" ] && [ -z "$ccmd" ]; then
   ver="${ALICE_QA_PLAYWRIGHT_MCP:-0.0.87}"
   pwv=$(npm view "@playwright/mcp@$ver" dependencies.playwright 2>/dev/null | tail -1) || pwv=""
-  [ -n "$pwv" ] || fail "@playwright/mcp@$ver 의 playwright 버전을 읽지 못했다(npm)"
-  inst=$(cd "$qd" && env -u CLAUDE_CODE_OAUTH_TOKEN -u ANTHROPIC_API_KEY npx -y "playwright@$pwv" install chromium 2>&1) || fail "chromium을 받지 못했다: $(printf '%s' "$inst" | tail -n 3 | tr '\n' ' ' | cut -c1-300)"
+  [ -n "$pwv" ] || fail "npm could not read the Playwright version for @playwright/mcp@$ver"
+  inst=$(cd "$qd" && env -u CLAUDE_CODE_OAUTH_TOKEN -u ANTHROPIC_API_KEY npx -y "playwright@$pwv" install chromium 2>&1) || fail "Could not install Chromium: $(printf '%s' "$inst" | tail -n 3 | tr '\n' ' ' | cut -c1-300)"
   loc=$(cd "$qd" && npx -y "playwright@$pwv" install --dry-run chromium 2>/dev/null | awk '/Install location:/ { print $3; exit }')
   exe=$(find "$loc" -maxdepth 2 -type f -name chrome -perm -u+x 2>/dev/null | head -1)
-  [ -n "$exe" ] || fail "받은 chromium 실행 파일을 찾지 못했다($loc)"
+  [ -n "$exe" ] || fail "Could not find the installed Chromium executable ($loc)"
   jq -n --arg v "$ver" --arg exe "$exe" --arg out "$qd/shots" \
     '{mcpServers: {playwright: {command: "npx", args: ["-y", "@playwright/mcp@\($v)", "--executable-path", $exe, "--output-dir", $out, "--viewport-size", "1440x900", "--isolated"]}}}' \
     > "$qd/mcp.json"
@@ -224,7 +224,7 @@ schema='{"type":"object","properties":{"result":{"type":"string","enum":["ok","d
 - Keep summary, findings and caption brief. Use the user's language or, if unknown, the language of the plan rows. Set file in shots to the screenshot filename (e.g. 01-start.png).
 EOF
 } > "$qd/prompt.md"
-say "claude로 확인한다(한도 ${limit}초)"
+say "Running Claude QA (time limit ${limit}s)"
 rc=0
 if [ -n "$ccmd" ]; then
   (cd "$qd" && bash -c "$ccmd") < "$qd/prompt.md" > "$qd/reply.raw" 2> "$qd/claude.err" || rc=$?
@@ -234,15 +234,15 @@ else
      ${ALICE_QA_MODEL:+--model "$ALICE_QA_MODEL"} --output-format json --json-schema "$schema") \
      < "$qd/prompt.md" > "$qd/reply.raw" 2> "$qd/claude.err" || rc=$?
 fi
-[ "$rc" -ne 124 ] || fail "claude가 시간 한도(${limit}초)를 넘겼다"
-[ "$rc" -eq 0 ] || fail "claude 실행 실패(exit $rc): $(tail -c 300 "$qd/claude.err" | tr '\n' ' ')"
+[ "$rc" -ne 124 ] || fail "Claude exceeded the time limit (${limit}s)"
+[ "$rc" -eq 0 ] || fail "Claude failed (exit $rc): $(tail -c 300 "$qd/claude.err" | tr '\n' ' ')"
 jq -e 'if (.structured_output | type) == "object" then .structured_output
        elif (.result | type) == "string" and (.result | IN("ok", "defect", "blocked") | not) then (.result | capture("(?s)(?<j>\\{.*\\})").j | fromjson)
        else . end
        | select(type == "object" and (.result | IN("ok", "defect", "blocked")) and (.summary | type) == "string")' \
-  "$qd/reply.raw" > "$qd/report.json" 2>/dev/null || fail "claude 답을 QA 보고로 읽지 못했다: $(tail -c 300 "$qd/reply.raw" | tr '\n' ' ')"
+  "$qd/reply.raw" > "$qd/report.json" 2>/dev/null || fail "Could not parse the Claude response as a QA report: $(tail -c 300 "$qd/reply.raw" | tr '\n' ' ')"
 
-# 4. 스크린샷 모으기: qa/ 아래 그림을 shots로, 형식·크기·장수 제한
+# 4. Collect screenshots from qa/ under shots, applying type, size and count limits.
 find "$qd" -type f \( -name '*.png' -o -name '*.jpg' -o -name '*.jpeg' \) ! -path "$qd/shots/*" -exec mv -n {} "$qd/shots/" \; 2>/dev/null || true
 n=0; : > "$qd/shots.list"
 for f in $(cd "$qd/shots" && ls -1 2>/dev/null | LC_ALL=C sort); do
@@ -260,7 +260,7 @@ put '$r[0] | {state: "ran", platform: $p, scenario: $s, url: (if $u == "" then n
   --arg p "$platform" --arg s "$scenario" --arg u "$url" --slurpfile r "$qd/report.json" \
   --argjson files "$(jq -R . "$qd/shots.list" | jq -s -c .)"
 rm -f "$qd/shots.list"
-say "QA $(jq -r '.qa.result' "$gj"): $(jq -r '.qa.summary' "$gj" | head -1 | cut -c1-200) (스크린샷 ${n}장)"
+say "QA $(jq -r '.qa.result' "$gj"): $(jq -r '.qa.summary' "$gj" | head -1 | cut -c1-200) (${n} screenshots)"
 exit 0
 }
 main "$@"; exit
