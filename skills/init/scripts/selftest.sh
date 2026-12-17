@@ -176,6 +176,10 @@ for id in .hidden -option a/b; do
   grep -Fq '계획 행 형식' "$scratch/rejection"
 done
 echo 'ok M7 dispatch에서 거부하는 ID'
+bad_row=${row/INIT-1/NOOP}
+reject "$here/init.sh" --apply --plan-file "$plan" --row "${bad_row/go test .\/internal\/arch/true}" 이유
+! grep -q NOOP "$plan" || exit 1
+echo 'ok 코드 행의 무의미한 인수를 쓰기 전에 거부'
 
 printf '.autopilot/\n!.autopilot/\n' > .gitignore
 reject git check-ignore -q .autopilot/rows/x.json

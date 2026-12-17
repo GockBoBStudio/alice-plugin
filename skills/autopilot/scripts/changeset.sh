@@ -65,7 +65,7 @@ jl() { printf '%s\n' "$1" | jq -Rn '[inputs | select(length > 0)]'; }
 
 . "$here/glob-lib.bash"
 
-# plan_area <행>: 계획 파일에서 행의 영역 glob을 줄마다 하나씩. 행이 없으면 exit 3
+# plan_area <행> [body]: body면 ID 뒤의 행 본문만, 기본은 계획 파일에서 행의 영역 glob을 줄마다 하나씩. 행이 없으면 exit 3
 plan_area() {
   local glob
   local -a files
@@ -75,18 +75,28 @@ plan_area() {
   files=("$main_wt"/$glob)
   shopt -u nullglob
   [ "${#files[@]}" -gt 0 ] || return 3
-  awk -v id="$1" '
+  awk -v id="$1" -v mode="${2:-}" '
+  FNR == 1 { sect = 0; fence = 0; while ((getline l < FILENAME) > 0) if (l ~ /^## 행( |$)/) { sect = 1; break }; close(FILENAME); insect = !sect }
+  /^```/ { fence = !fence; next }
+  fence { next }
+  /^## / { if (sect) insect = ($0 ~ /^## 행( |$)/); next }
+  !insect { next }
   /^- \[ \] / {
     s = substr($0, 7)
     sub(/^보류-[^ (]+(\([^)]*\))? /, "", s)
     split(s, w, " ")
     if (w[1] "" != id "") next
     found = 1
-    at = 0; k = 0
-    while ((k = index(substr(s, at + 1), "영역: ")) > 0) at += k
-    if (at == 0) next
-    rest = substr(s, at + length("영역: "))
-    cut = index(rest, " — "); if (cut > 0) rest = substr(rest, 1, cut - 1)
+    if (mode == "body") {
+      sub(/^[^ ]+ */, "", s)
+      sub(/ — (인수|의존|영역|등급|능력|확인):.*/, "", s)
+      print s
+      exit
+    }
+    n = split(s, parts, " — ")
+    for (j = 2; j <= n; j++) if (sub(/^영역: +/, "", parts[j])) break
+    if (j > n) next
+    rest = parts[j]
     depth = 0; cur = ""
     for (i = 1; i <= length(rest); i++) {
       c = substr(rest, i, 1)
@@ -181,7 +191,7 @@ EOF2
 fi
 
 # ---- 3·4. 영역·겹침
-area=""; outside=""; overlap='{}'
+area=""; outside=""; listed=""; overlap='{}'
 if [ -n "$row" ]; then
   area=$(plan_area "$row"); rc=$?
   [ "$rc" -eq 0 ] || die "행 $row 를 계획 파일에서 찾지 못했다(또는 계획 파일 설정 오류, rc=$rc)"
@@ -189,6 +199,22 @@ if [ -n "$row" ]; then
     outside=$(printf '%s\n' "$files" | gfilter nomatch "$area")
   else
     outside="$files"
+  fi
+  if [ -n "$outside" ]; then
+    body=$(plan_area "$row" body) || die "행 $row 의 본문을 읽지 못했다"
+    # 경로 전체가 독립적으로 적혀 있어야 한다. 파일명 일부나 상위 디렉터리는 허용하지 않는다.
+    listed=$(BODY="$body" awk '
+      BEGIN {
+        n = split(ENVIRON["BODY"], spans, /`/)
+        for (i = 1; i <= n; i++) {
+          if (i % 2 == 0) names[spans[i]] = 1
+          else {
+            m = split(spans[i], words, /[[:space:],()]+/)
+            for (j = 1; j <= m; j++) names[words[j]] = 1
+          }
+        }
+      }
+      $0 in names { print }' <<< "$outside") || exit 2
   fi
   for oid in $(rs rows); do
     [ "$oid" != "$row" ] || continue
@@ -230,7 +256,7 @@ jq -n \
   --arg row "$row" --arg base "$base_c" --arg head "$head" \
   --argjson head_moved "$head_moved" --argjson folded "$folded" \
   --argjson commits "$(jl "$commits")" --argjson files "$(jl "$files")" \
-  --argjson area "$(jl "$area")" --argjson outside "$(jl "$outside")" \
+  --argjson area "$(jl "$area")" --argjson outside "$(jl "$outside")" --argjson listed "$(jl "$listed")" \
   --argjson overlap "$overlap" --argjson t1 "$(jl "$t1")" --argjson record "$(jl "$record")" \
   --arg intent_cmd "$intent_cmd" --arg intent_out "$intent_out" --argjson intent_rc "$intent_rc" \
   --argjson needs "$needs" '
@@ -238,7 +264,7 @@ jq -n \
    head_moved: $head_moved, folded: $folded, folded_commits: $commits,
    file_count: ($files | length), files: $files, row_record: $record,
    area: (if $row == "" then null else $area end),
-   outside_area: $outside, overlap: $overlap,
+   outside_area: $outside, listed_outside: $listed, overlap: $overlap,
    t1_candidates: $t1, t1_count: ($t1 | length),
    intent_diff: (if $intent_cmd == "" then null else {exit: $intent_rc, output: $intent_out} end),
    needs_judgment: $needs}'

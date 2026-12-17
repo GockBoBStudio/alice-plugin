@@ -243,8 +243,12 @@ cs_repo() {
   cs_md > "$d/CLAUDE.md"
   cs_cfg '- `T1 경로`: `mig/ docs/*.md`'
   cat > "$d/docs/plans/plan_x.md" <<'MD'
+- [ ] R1 예시 b/other.txt — 영역: b/**
 ## 행
-- [ ] R1 첫 행 — 인수: true — 의존: 없음 — 영역: a/**, {b,c}/x.txt — 등급: 중
+```
+- [ ] R1 예시 b/other.txt — 영역: b/**
+```
+- [ ] R1 첫 행 `b/extra.txt` `a/file b/other.txt` b/other.txt.bak — 인수: test -f b/other.txt — 의존: 없음 — 영역: a/**, {b,c}/x.txt — 등급: 중
 - [ ] 보류-결정(나중에 다시) R2 둘째 — 인수: true — 의존: 없음 — 영역: b/**
 - [ ] R3 영역 없음 — 인수: true — 의존: 없음
 MD
@@ -266,7 +270,17 @@ t_changeset() {
   echo x > "$d/b/other.txt"
   expect "영역 밖 파일 exit 10" 10 '"b/other.txt"' "$cs" --root "$d" R1 --base "$base" --state-dir "$none"
   expect "영역 밖 사유" 10 'outside_area' "$cs" --root "$d" R1 --base "$base" --state-dir "$none"
-  rm -f "$d/b/other.txt"; echo y > "$d/b/x.txt"
+  echo y > "$d/b/extra.txt"
+  outside_pass() {
+    "$cs" --root "$d" R1 --base "$base" --state-dir "$none" > "$sandbox/change.json"
+    jq '{row, head, base, tree:"t", gates_ok:true, final:false, t1:false, needs_judgment, gates:{changeset:.}}' "$sandbox/change.json" > "$sandbox/draft.json"
+    "$here/verdict.sh" --root "$d" finalize "$sandbox/draft.json" PASS --sink none "$@"
+  }
+  expect "일부 경로만 본문에 있고 나머지는 인수·부분 일치뿐이면 note로 PASS 불가" 2 "" outside_pass --note "필요한 파일"
+  rm -f "$d/b/other.txt"
+  expect "본문에 적은 영역 밖 경로도 근거 필요" 2 "" outside_pass
+  expect "영역 밖 경로가 모두 본문에 있으면 note로 PASS" 0 "" outside_pass --note "필요한 파일"
+  rm -f "$d/b/extra.txt"; echo y > "$d/b/x.txt"
   expect "중괄호 영역 {b,c}/x.txt 안은 통과" 0 '"outside_area": []' "$cs" --root "$d" R1 --base "$base" --state-dir "$none"
   rm -f "$d/b/x.txt"
   echo s > "$d/mig/001.sql"
@@ -2169,10 +2183,10 @@ rv_box() {
 ## 행
 - [ ] RW1 통과 — 인수: test -f RW1.txt — 의존: 없음 — 영역: RW1.txt
 - [ ] RW2 대상 움직임 — 인수: test -f RW2.txt — 의존: 없음 — 영역: RW2.txt
-- [ ] RW3 검사 실패 — 인수: true — 의존: 없음 — 영역: RW3.txt, FAIL
+- [ ] RW3 검사 실패 — 인수: test -f RW3.txt — 의존: 없음 — 영역: RW3.txt, FAIL
 - [ ] RW4 인수 실패 — 인수: test -f nothing.txt — 의존: 없음 — 영역: RW4.txt
-- [ ] RW5 충돌 — 인수: true — 의존: 없음 — 영역: RW5.txt, a.txt
-- [ ] RW6 검증 장치 — 인수: true — 의존: 없음 — 영역: RW6.txt, hooks/**
+- [ ] RW5 충돌 — 인수: test -f RW5.txt — 의존: 없음 — 영역: RW5.txt, a.txt
+- [ ] RW6 검증 장치 — 인수: test -f RW6.txt — 의존: 없음 — 영역: RW6.txt, hooks/**
 - [ ] RW7 사람 인수 — 인수: 사람: 화면을 본다 — 의존: 없음 — 영역: RW7.txt
 MD
   (cd "$1" && ./check.sh >/dev/null) && git -C "$1" add -A && git -C "$1" commit -q -m "계획"
@@ -3235,7 +3249,22 @@ t_doc-check() {
   printf -- '- \140코드 경로\140: \140skills/**/SKILL.md\140\n' >> "$d/CLAUDE.md"
   expect "코드 경로 glob(**)은 코드" 0 "$(printf '코드\tskills/x/SKILL.md')" kinds skills/x/SKILL.md
   git -C "$d" checkout -q -- CLAUDE.md
-  # 계획 lint: 기존 파서가 읽지 못하는 줄만 거부한다
+  # 계획 lint
+  local trial="$sandbox/trial/docs/plans/plan_test.md" cmd
+  mkdir -p "${trial%/*}"
+  lint_row() {
+    printf -- '- [ ] X 작업 — 인수: %s — 의존: 없음%s\n' "$1" "${2:+ — 영역: $2}" > "$trial"
+    "$pl" --root "$d" --dir "$sandbox/trial"
+  }
+  expect "영역 필수" 1 "" lint_row "test -f a"
+  expect "빈 영역 거부" 1 "" lint_row "test -f a" " , "
+  for cmd in "" true : "exit 0" "true ; # 통과" "echo ok" "true && :" "true >/dev/null"; do
+    expect "혼합 영역의 무의미한 인수 거부 ($cmd)" 1 "" lint_row "$cmd" "a.md, src/x"
+  done
+  expect "지침은 코드" 1 "" lint_row : CLAUDE.md
+  expect "지침이 포함된 glob도 코드" 1 "" lint_row : "*.md"
+  expect "문서만이면 true 허용" 0 "" lint_row true "docs/{a,b}.md, x.rst"
+  expect "설정 검사와 같은 인수는 경고" 0 "경고" lint_row ./check.sh "src/**"
   expect "계획 lint 통과" 0 "계획 파일 1개 통과" "$pl" --root "$d"
   mkdir -p "$sandbox/dc-bad/docs/plans"
   printf '## 행\n- [ ] RW1 겹침 — 인수: x — 의존: 없음\n- [ ] Z1 칸 없음\n- [ ] 보류 Z2 x — 인수: x — 의존: 없음\n- [ ] Z3 x — 인수: x — 의존: a b\n\140\140\140\n- [ ] 펜스 안\n\140\140\140\n## 다른 절\n- [ ] 절 밖\n' > "$sandbox/dc-bad/docs/plans/plan_bad.md"
@@ -3251,7 +3280,7 @@ t_doc-check() {
   expect "계획 파일이 없으면 통과(계획이 저장소 밖)" 0 "없다" "$pl" --root "$d" --dir "$sandbox/dc-bad/docs"
   # 사다리. 커밋 hook·도장 확인은 도장을 요구하므로 끈다(도장 확인이 있으면 사다리를 쓰지 않는 것은 아래에서 본다)
   git -C "$d" config --unset core.hooksPath
-  sed -i.bak 's/인수: test -f RW1.txt/인수: true/' "$d/docs/plans/plan_rv.md" && rm -f "$d/docs/plans/plan_rv.md.bak"
+  sed -i.bak 's/인수: test -f RW1.txt/인수: test -f RW1.md/' "$d/docs/plans/plan_rv.md" && rm -f "$d/docs/plans/plan_rv.md.bak"
   dc_cfg() { sed -e '/^- .도장 확인./d' -e '/^- .문서 검사./d' -e '/^- .코드 경로./d' "$d/CLAUDE.md" > "$d/CLAUDE.md.new" && mv "$d/CLAUDE.md.new" "$d/CLAUDE.md"
     local l; for l in "$@"; do printf -- '- \140%s\140: \140%s\140\n' "${l%%=*}" "${l#*=}" >> "$d/CLAUDE.md"; done
     git -C "$d" add -A && git -C "$d" commit -q -m "설정"; }
@@ -3673,15 +3702,15 @@ MD
 - [ ] P1 첫 행 — 인수: test -f P1.txt — 의존: 없음 — 영역: P1.txt
   왜: 시험
 - [ ] P2 둘째 행 — 인수: test -f P2.txt — 의존: 없음 — 영역: P2.txt
-- [ ] P3 P2 뒤 — 인수: true — 의존: P2 — 영역: P3.txt
+- [ ] P3 P2 뒤 — 인수: test -f P3.txt — 의존: P2 — 영역: P3.txt
 - [ ] P4 사람 인수 긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표 — 인수: 사람: 화면을 본다 — 의존: 없음 — 영역: P4.txt
-- [ ] P5 다섯 — 인수: true — 의존: 없음 — 영역: P5.txt
-- [ ] P6 여섯 — 인수: true — 의존: 없음 — 영역: P6.txt
+- [ ] P5 다섯 — 인수: test -f P5.txt — 의존: 없음 — 영역: P5.txt
+- [ ] P6 여섯 — 인수: test -f P6.txt — 의존: 없음 — 영역: P6.txt
 MD
   cat > "$d/docs/plans/plan_q.md" <<'MD'
 ## 행
-- [ ] Q1 다음 — 인수: true — 의존: P1 — 영역: Q1.txt
-- [ ] Q2 다음 — 인수: true — 의존: P5, P6 — 영역: Q2.txt
+- [ ] Q1 다음 — 인수: test -f Q1.txt — 의존: P1 — 영역: Q1.txt
+- [ ] Q2 다음 — 인수: test -f Q2.txt — 의존: P5, P6 — 영역: Q2.txt
 MD
   printf '.autopilot/\n' > "$d/.gitignore"
   if [ "${3:-}" = reports ]; then report_on "$d"; rm "$d/CLAUDE.md.bak"; fi
@@ -3901,7 +3930,7 @@ SH
   expect "병합 확인 뒤 행 P6 완료·pr_merged" 0 "완료 $m" sh -c "$rsh get P6 status | tr '\n' ' '; $rsh get P6 pr_merged"
   expect "병합 확인 뒤 본 worktree main = 원격 병합" 0 "$m" git -C "$d" rev-parse main
   # PR 직렬로 줄 선 행(아직 한 번도 내지 않음): 앞 행 병합 뒤 update → row-check → submit이 첫 제출로 이어진다
-  printf -- '- [ ] P7 일곱 — 인수: true — 의존: 없음 — 영역: P7.txt\n' >> "$d/docs/plans/plan_p.md"
+  printf -- '- [ ] P7 일곱 — 인수: test -f P7.txt — 의존: 없음 — 영역: P7.txt\n' >> "$d/docs/plans/plan_p.md"
   git -C "$d" commit -qam "P7 행" && git -C "$d" push -q origin main || { echo "FAIL P7 행 준비"; fails=$((fails+1)); return; }
   pr_row "$d" "$sd" P7 || { echo "FAIL P7 준비"; fails=$((fails+1)); return; }
   sed -i.bak '/PR 직렬/d' "$d/CLAUDE.md" && rm -f "$d/CLAUDE.md.bak"
@@ -3921,7 +3950,7 @@ SH
   # 검사 도장 hook(검사를 통과한 트리만 커밋하는 저장소, NatCrit): 대상 반영 병합은 검사 전이라 hook이 거부한다.
   #   update는 병합을 스테이징한 채 두고, row-check가 그 트리를 검사(도장)한 뒤 submit(P8) 또는 row-commit(P9, 재작업)이 반영 커밋을 만든다.
   #   통합 필요는 대상 쪽이 바꾼 경로(int.txt)를 행 변경으로 세지 않는다(행 base 대비 diff가 아니다)
-  printf -- '- [ ] P8 여덟 — 인수: true — 의존: 없음 — 영역: P8.txt\n- [ ] P9 아홉 — 인수: true — 의존: 없음 — 영역: P9.txt\n' >> "$d/docs/plans/plan_p.md"
+  printf -- '- [ ] P8 여덟 — 인수: test -f P8.txt — 의존: 없음 — 영역: P8.txt\n- [ ] P9 아홉 — 인수: test -f P9.txt — 의존: 없음 — 영역: P9.txt\n' >> "$d/docs/plans/plan_p.md"
   git -C "$d" commit -qam "P8·P9 행" && git -C "$d" push -q origin main || { echo "FAIL P8 행 준비"; fails=$((fails+1)); return; }
   pr_row "$d" "$sd" P8 && pr_row "$d" "$sd" P9 || { echo "FAIL P8·P9 준비"; fails=$((fails+1)); return; }
   rm -rf "$sandbox/mv-clone" && git clone -q "$o" "$sandbox/mv-clone" && echo int > "$sandbox/mv-clone/int.txt" &&
@@ -3968,7 +3997,7 @@ SH
   git -C "$d" checkout -q -- CLAUDE.md
   # 계획 행 추가(PR 모드): 로컬 대상에만 커밋한 계획 행은 submit이 거부하고, 대상이 갈라지면 sync가 계획 커밋을 origin 위로 옮기고,
   #   plan이 그 커밋을 PR로 낸다. 계획 PR이 병합되면 sync가 fast-forward하고 행을 낼 수 있다
-  printf -- '- [ ] P10 열 — 인수: true — 의존: 없음 — 영역: P10.txt\n' >> "$d/docs/plans/plan_p.md"
+  printf -- '- [ ] P10 열 — 인수: test -f P10.txt — 의존: 없음 — 영역: P10.txt\n' >> "$d/docs/plans/plan_p.md"
   git -C "$d" commit -qam "P10 행" || { echo "FAIL P10 행 준비"; fails=$((fails+1)); return; }
   pr_row "$d" "$sd" P10 || { echo "FAIL P10 준비"; fails=$((fails+1)); return; }
   expect "계획: origin 계획에 없는 행은 submit 거부" 2 "pr-row.sh plan" "$p" --root "$d" --state-dir "$sd" submit P10 --report "$rep"
@@ -3990,7 +4019,7 @@ SH
   expect "계획: main = 원격 병합" 0 "$m" git -C "$d" rev-parse main
   echo 17 > "$FAKE_GH/next-pr"
   expect "계획: 병합 뒤 submit은 행을 낸다" 0 "PR #17 를 열었다" "$p" --root "$d" --state-dir "$sd" submit P10 --report "$rep"
-  printf -- '- [ ] P11 열하나 — 인수: true — 의존: 없음 — 영역: P11.txt\n' >> "$d/docs/plans/plan_p.md"
+  printf -- '- [ ] P11 열하나 — 인수: test -f P11.txt — 의존: 없음 — 영역: P11.txt\n' >> "$d/docs/plans/plan_p.md"
   git -C "$d" commit -qam "P11 행"
   expect "계획: ap-start는 계획 커밋만 앞선 대상을 막지 않고 알린다" 0 "계획 커밋이 있다(계획 파일만)" sh -c '"$1" --root "$2" --no-sleep-guard 2>&1; true' _ "$here/ap-start.sh" "$d"
   echo 16 > "$FAKE_GH/pr-list"; : > "$FAKE_GH/calls"
