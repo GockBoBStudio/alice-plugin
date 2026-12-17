@@ -1,27 +1,27 @@
 #!/bin/bash
-# 실행자 전용 git hook(E2). dispatch.sh가 실행자 프로세스 환경에 GIT_CONFIG_PARAMETERS로
-# core.hooksPath=<이 디렉터리>를 넣는다. 이 디렉터리의 hook 이름은 모두 이 파일을 가리키는 심볼릭 링크다.
-# 지키는 저장소: AUTOPILOT_GIT_COMMON_DIR(dispatch.sh가 넣는 대상 저장소의 git common dir, 그 모든 worktree 포함).
-#   다른 저장소(실행자가 도는 시험이 만드는 임시 저장소 등)에서는 아무것도 거부하지 않고 그 저장소의 hook으로 넘긴다.
-#   변수가 비어 있으면 모든 저장소를 지킨다(닫힌 쪽).
-# 지키는 저장소에서:
-#   pre-commit·pre-merge-commit·pre-push: 늘 거부한다(실행자는 커밋·병합·푸시하지 않는다).
-#   reference-transaction: prepared 단계에서 브랜치·태그·분리된 HEAD를 움직이는 갱신을 거부한다.
-#     --no-verify 커밋, fast-forward 병합, cherry-pick·rebase·reset처럼 위 hook을 거치지 않는 길도 여기서 막힌다.
-#     분리된 HEAD를 다른 커밋으로 옮기는 것(git bisect, 분리 상태에서 다른 커밋 checkout)도 커밋과 구별할 수 없어 거부한다(의도).
-#     커밋을 둘러봐야 하면 브랜치로 돌아간 뒤 git checkout --detach <commit>(분리 자체는 통과)이나 git show·git worktree add를 쓴다.
-#   그 밖의 hook과, 거부하지 않은 reference-transaction은 프로젝트의 원래 hook으로 넘긴다.
-# 푸시는 --no-verify로 pre-push를 건너뛸 수 있어서 dispatch.sh가 원격 push URL을 막힌 URL로 바꾸는 설정도 함께 넣는다.
-# 이 층은 우발적인 커밋·푸시를 막는다. 일부러 끄는 길(-c core.hooksPath=…, 환경 변수 지우기, refs 직접 쓰기)은 막지 못하고,
-#   그건 changeset.sh(HEAD≠기준)와 merge-row 도장 확인이 잡는다.
-# 원래 hook 디렉터리: 이 덮어쓰기를 뺀 core.hooksPath(상대 경로는 worktree 루트 기준), 없으면 <git common dir>/hooks.
+# Executor Git hook (E2). dispatch.sh adds core.hooksPath=<this directory> via GIT_CONFIG_PARAMETERS
+# in the executor environment. Each hook name in this directory is a symlink to this file.
+# Protect the repository whose common Git directory dispatch.sh supplies in AUTOPILOT_GIT_COMMON_DIR, including all worktrees.
+#   In other repositories, including temporary test repositories, hand off to their hooks without applying these restrictions.
+#   An empty variable protects every repository.
+# In protected repositories
+#   Reject pre-commit, pre-merge-commit and pre-push. Executors leave commits, merges and pushes to the main agent.
+#   At the prepared stage of reference-transaction, reject updates that move branches, tags or a detached HEAD.
+#     This covers --no-verify commits, fast-forward merges, cherry-pick, rebase and reset as well.
+#     Reject moves between detached commits, including bisect and checkout, because they are indistinguishable from commits.
+#     To inspect another commit, return to a branch before git checkout --detach <commit>, or use git show or git worktree add.
+#   Hand off other hooks and permitted reference transactions to the project's original hooks.
+# dispatch.sh also replaces remote push URLs because --no-verify skips pre-push.
+# This prevents accidental commits and pushes. Deliberate overrides of core.hooksPath, environment variables, or refs can bypass it.
+#   changeset.sh detects changed HEADs and merge-row checks the verification stamp.
+# Original hooks come from core.hooksPath without this override (relative to the worktree root), or <git common dir>/hooks.
 set -u
 name=$(basename "$0")
 self=$(cd "$(dirname "$0")" && pwd -P)
 refuse() {
   {
-    echo "실행자는 커밋·푸시하지 않는다. 변경을 남기고 보고하라."
-    echo "(autopilot executor-githooks: $name${1:+, $1}. 메인이 검사 뒤 커밋·병합한다)"
+    echo "Executors cannot commit or push. Leave the changes in the working tree and report them."
+    echo "(autopilot executor-githooks: $name${1:+, $1}. The main agent checks, commits, and merges the changes.)"
   } >&2
   exit 1
 }
@@ -44,7 +44,7 @@ project_hook() {
   printf '%s\n' "$dir/$name"
 }
 
-# 지키는 저장소가 아니면 거부 없이 원래 hook으로
+# Run the original hook directly for repositories outside the protected scope.
 guarded=1
 if [ -n "${AUTOPILOT_GIT_COMMON_DIR:-}" ]; then
   want=$(cd "$AUTOPILOT_GIT_COMMON_DIR" 2>/dev/null && pwd -P) || want="$AUTOPILOT_GIT_COMMON_DIR"
@@ -69,7 +69,7 @@ case "$name" in
         [ "$old" != "$new" ] || continue
         case "$ref" in
           refs/heads/*|refs/tags/*) refuse "$ref" ;;
-          # 분리된 HEAD 위의 이동만 막는다(분리 자체는 old가 0이라 통과)
+          # Protect moves between detached commits. Initial detachment has an all-zero old value.
           HEAD) [ "$old" = "$zero" ] || [ "$new" = "$zero" ] || refuse "$ref" ;;
         esac
       done <<EOF

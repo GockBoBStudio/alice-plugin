@@ -118,7 +118,7 @@ if [ -n "$suspects" ]; then
       *[\*\?\[\{]*) paths="$path"$'\n'"$(gfilter match "$path" <<< "$tracked")" || exit 2 ;;
     esac
     kinds=$("$here/change-kind.sh" --root "$root" <<< "$paths") || exit 2
-    if grep -qE '^(코드|시험)' <<< "$kinds"; then
+    if grep -qE '^(code|test)' <<< "$kinds"; then
       echo "$label 의 인수가 동작을 확인하지 않는다 ($path)" >&2
       exit 1
     fi

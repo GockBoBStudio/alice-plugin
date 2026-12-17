@@ -195,20 +195,20 @@ gates() {
   levels=$(opt "review levels") || exit 2
   [ -n "$levels" ] || levels="code=2 test=1 docs=0"
   level_of() { local t; for t in $levels; do [ "${t%%=*}" != "$1" ] || { echo "${t#*=}"; return; }; done; echo 0; }
-  # 종류는 change-kind.sh(분류 정본, 대상 쪽 설정)가 정한다. 계획은 문서 강도다
+  # change-kind.sh classifies paths using target-side settings. Plans use the documentation review level.
   local kinds
   kinds=$(mg diff --no-renames --name-only "$target_sha...$1" | "$here/change-kind.sh" --root "$main_wt") || die "change-kind.sh가 바뀐 파일을 나누지 못했다"
   need=0; need_why=""; nfiles=0
   while IFS=$'\t' read -r k f; do
     [ -n "$f" ] || continue
     nfiles=$((nfiles + 1))
-    [ "$k" != 계획 ] || k=문서
-    case "$k" in 문서) n=$(level_of docs) ;; 시험) n=$(level_of test) ;; 코드) n=$(level_of code) ;; esac
+    [ "$k" != plan ] || k=docs
+    case "$k" in docs) n=$(level_of docs) ;; test) n=$(level_of test) ;; code) n=$(level_of code) ;; esac
     if [ "$n" -gt "$need" ]; then need="$n"; need_why="$k $f"; fi
   done <<< "$kinds"
   if [ "$nfiles" -eq 0 ]; then
     for t in $levels; do [ "${t#*=}" -le "$need" ] || need="${t#*=}"; done
-    need_why="없음(저장소 변경 없는 행은 가장 높은 요구)"
+    need_why="none (rows without repository changes require the highest review level)"
   fi
   # 검수 판정(verdict.sh가 확정): 요구가 0보다 크면 행 상태 verdict가 이 행의 확정 PASS여야 한다. 0이면(문서만 바꾼 행) 판정 없이 병합한다
   #   판정은 그것을 낸 끝의 트리에 묶인다: 병합할 끝의 트리와 다르면 검수하지 않은 변경이 있다.
@@ -216,7 +216,7 @@ gates() {
   if [ "$need" -gt 0 ]; then
     local rt c="$1" vv
     verdict_f=$(st verdict)
-    [ -n "$verdict_f" ] || die "검수 판정이 필요하다(바뀐 파일 $need_why, 리뷰 강도 '$levels'): review-check.sh $row 뒤 verdict.sh finalize <초안> PASS --review <검수자 JSON>으로 확정한다"
+    [ -n "$verdict_f" ] || die "A review verdict is required (changed files: $need_why, review levels '$levels'). Run review-check.sh $row, then verdict.sh finalize <draft> PASS --review <reviewer JSON>"
     [ -f "$verdict_f" ] || die "행 $row 의 판정 파일 $verdict_f 가 없다: 다시 검수한다(review-check.sh → verdict.sh)"
     vv=$(jq -r --arg r "$row" 'if .final == true and .row == $r then (.value // "없음") else "확정 판정 아님" end' "$verdict_f" 2>/dev/null) || vv="읽을 수 없음"
     [ "$vv" = PASS ] || die "행 $row 의 검수 판정이 PASS가 아니다($vv, $verdict_f): 판정값대로 처리한다(FAIL은 재작업, ESCALATE는 hold-decision, ERROR는 검수 다시)"
@@ -378,11 +378,11 @@ if [ "$status" = "merge-pending" ] && ! mg merge-base --is-ancestor "$tip" "$tar
     if [ -n "$verdict_f" ] && [ "$(git -C "$wt_c" write-tree)" = "$(jq -r '.preview_tree // ""' "$verdict_f")" ] &&
        [ "$(jq -r '.gates.check.exit' "$verdict_f")" = 0 ]; then v_same=1; fi
     # 같은 트리면 검사·인수 모두 생략한다. 그 밖에는 도장이 있어도 인수를 다시 돌릴 수 있다.
-    # 문서만 바꾼 행(대상...끝, gate_pick)은 준비·진단·검사 대신 문서 검사(또는 생략)
-    pick=검사; pick_cmd=""
+    # A docs-only change can run a docs check or skip the check, including environment setup and diagnosis.
+    pick=check; pick_cmd=""
     if [ "$v_same" -eq 0 ]; then
       gate_pick "$main_wt" "$(mg -c core.quotepath=off diff --no-renames --name-only "$target_sha...$tip")" || { abort_reflect; exit 2; }
-      if [ "$pick" = 검사 ]; then
+      if [ "$pick" = check ]; then
         for phase in "env setup" "env doctor"; do
           env_cmd=$(cfg --optional "$phase") || { abort_reflect; exit 2; }
           [ -z "$env_cmd" ] || reflect_check "$env_cmd" "$phase" "$phase"
@@ -395,7 +395,7 @@ if [ "$status" = "merge-pending" ] && ! mg merge-base --is-ancestor "$tip" "$tar
       say "② 반영한 트리가 이미 도장 확인을 통과한다(대상 쪽 변경이 도장이 보지 않는 경로뿐): 검사를 다시 돌리지 않는다"
     elif [ "$pick" = skip ]; then
       say "② 행이 문서만 바꿨다(docs check: skip): 검사를 다시 돌리지 않는다"
-    elif [ "$pick" = 문서 ]; then
+    elif [ "$pick" = docs ]; then
       reflect_check "$pick_cmd" doc-check
     else
       check=$(cfg "check") || { abort_reflect; exit 2; }

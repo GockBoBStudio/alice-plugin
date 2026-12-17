@@ -1,14 +1,14 @@
 #!/bin/bash
-# selftest.sh [-j N] [이름...]: 스크립트별 자체 시험. 이름 없이 부르면 등록된 것을 모두 돈다.
-# 묶음이 여럿이면 동시에 N개씩 돈다(기본 6, SELFTEST_JOBS로도 정한다. -j 1이면 차례로).
-# 새 스크립트는 t_<이름> 함수를 더하고 NAMES에 이름을 적는다. 오래 걸리는 묶음은 par_run의 먼저 띄울 목록에 둔다.
-# SELFTEST_PROFILE=1: expect마다 걸린 초(PROF)와 묶음마다 시작·끝(PROF-SUITE)을 표준 오류로 낸다(느린 시험 찾기).
+# selftest.sh [-j N] [names...] runs the named script suites. With no names it runs all registered suites.
+# Suites run up to N at a time (6 by default, also configurable through SELFTEST_JOBS). Use -j 1 for sequential runs.
+# Add a t_<name> function and register its name in NAMES. List slow suites early in par_run.
+# SELFTEST_PROFILE=1 prints elapsed seconds for each expectation (PROF) and suite start and end times (PROF-SUITE) to stderr.
 main() {
 set -u
-# CI(Actions)에서 돌아도 시험이 그 실행의 PR 이벤트를 읽지 않게 한다(gh-review.sh는 GITHUB_EVENT_PATH가 있으면 그 PR을 검수한다)
+# Prevent gh-review.sh from reading the current Actions PR event during tests.
 unset GITHUB_EVENT_PATH GITHUB_EVENT_NAME
-# 모래상자 시험은 메인·실행자 환경을 스스로 만든다(xgit·ygit·dispatch.sh). 실행자 안에서 돌 때 물려받은 실행자 환경
-# (dispatch.sh가 넣는 것)이 "메인" 쪽 시험에 섞이지 않게 지우고 시작한다.
+# The sandboxes build their own main and executor environments through xgit, ygit and dispatch.sh.
+# Clear settings inherited from dispatch.sh before testing the main agent's behavior.
 unset GIT_CONFIG_PARAMETERS AUTOPILOT_GIT_COMMON_DIR AUTOPILOT_EXECUTOR AUTOPILOT_ROW XDG_CONFIG_HOME CLAUDE_PROJECT_DIR CODEX_HOME
 here=$(cd "$(dirname "$0")" && pwd)
 NAMES=(migrate-en report environment row-commit ap-config changeset rowstate status start brief brief-cautions brief-sources brief-check skill-text ap-run executor-hooks exec-tests dispatch dispatch-run dispatch-start claude-hook claude-quota review light verdict verdict-sink gh-review gh-review-pr gh-split gh-hosted plan-row pr-row merge merge-2 merge-record merge-record-2 merge-shrink doc-check row-check abort script-form script-live)
@@ -17,14 +17,14 @@ sandbox=""
 cleanup() { [ -n "$sandbox" ] && rm -rf "$sandbox"; }
 trap cleanup EXIT
 
-# expect <설명> <기대 exit> <기대 출력 조각> <명령...>: stdout+stderr를 합쳐 비교
+# expect <description> <expected exit> <expected output fragment> <command...> checks combined stdout and stderr.
 expect() {
   local desc="$1" want="$2" frag="$3" out got t0; shift 3
   [ -z "${SELFTEST_PROFILE:-}" ] || t0=$(perl -MTime::HiRes=time -e 'printf "%.2f", time')
   out=$("$@" 2>&1); got=$?
   [ -z "${SELFTEST_PROFILE:-}" ] || perl -MTime::HiRes=time -e 'printf STDERR "PROF %6.2f %s\n", time - $ARGV[0], $ARGV[1]' "$t0" "$desc"
-  if [ "$got" -ne "$want" ]; then echo "FAIL $desc: exit $got (기대 $want): $out"; fails=$((fails+1)); return; fi
-  case "$out" in *"$frag"*) echo "ok   $desc" ;; *) echo "FAIL $desc: 출력에 '$frag' 없음: $out"; fails=$((fails+1)) ;; esac
+  if [ "$got" -ne "$want" ]; then echo "FAIL $desc: exit $got (expected $want): $out"; fails=$((fails+1)); return; fi
+  case "$out" in *"$frag"*) echo "ok   $desc" ;; *) echo "FAIL $desc: output lacks '$frag': $out"; fails=$((fails+1)) ;; esac
 }
 
 good_md() {
@@ -211,18 +211,18 @@ t_row-commit() {
   touch "$w/객체 파일" "$w/log" "$w/needed"
   git -C "$w" add log
   echo 변경 >> "$w/P1.txt"
-  expect "미리보기 영역 밖 새 경로" 0 "객체 파일" commit_row --preview
-  expect "미리보기는 인덱스를 바꾸지 않는다" 0 "log" git -C "$w" diff --cached --name-only
-  expect "PR 모드 경고는 커밋을 막지 않는다" 0 "needed" commit_row --exclude log --exclude "객체 파일"
-  expect "이미 staged인 경로도 제외" 1 "" git -C "$w" ls-files --error-unmatch log
-  expect "제외한 파일은 남긴다" 0 "" test -f "$w/객체 파일"
-  expect "필요한 새 경로는 커밋" 0 "" git -C "$w" cat-file -e HEAD:needed
+  expect "Preview warns about a new out-of-scope path" 0 "객체 파일" commit_row --preview
+  expect "Preview preserves the index" 0 "log" git -C "$w" diff --cached --name-only
+  expect "PR mode still commits when there is a warning" 0 "needed" commit_row --exclude log --exclude "객체 파일"
+  expect "Exclude already staged paths" 1 "" git -C "$w" ls-files --error-unmatch log
+  expect "Keep excluded files on disk" 0 "" test -f "$w/객체 파일"
+  expect "Commit the required new path" 0 "" git -C "$w" cat-file -e HEAD:needed
   sed -i.bak -e '/review env/d' -e 's/area: P1.txt/area: P1.txt, src\/**/' "$d/CLAUDE.md" "$d/docs/plans/plan_p.md"
   mkdir "$w/src"; touch "$w/src/ok"
-  expect "영역 안 새 경로와 기존 파일은 경고 없음" 0 "" test -z "$(commit_row --preview --exclude log --exclude '객체 파일' 2>&1)"
-  expect "local 모드 커밋" 0 "local 작업" commit_row --exclude log --exclude '객체 파일' -m "local 작업"
+  expect "In-scope paths and existing files produce no warning" 0 "" test -z "$(commit_row --preview --exclude log --exclude '객체 파일' 2>&1)"
+  expect "Commit in local mode with a specified subject" 0 "local 작업" commit_row --exclude log --exclude '객체 파일' -m "local 작업"
   git -C "$w" checkout -q -b unexpected
-  expect "다른 브랜치에서는 거부" 2 "행 브랜치" commit_row
+  expect "Reject commits on another branch" 2 "row branch" commit_row
 }
 
 t_ap-config() {
@@ -1150,12 +1150,12 @@ t_executor-hooks() {
   local base; base=$(git -C "$d" rev-parse HEAD)
   expect "읽기 명령은 된다(status)" 0 "" xgit -C "$d" status --short
   echo b > "$d/b"; xgit -C "$d" add b
-  expect "실행자 환경의 commit은 거부" 1 "실행자는 커밋·푸시하지 않는다. 변경을 남기고 보고하라" xgit -C "$d" commit -qm x
-  expect "--no-verify도 거부(reference-transaction)" 128 "실행자는 커밋·푸시하지 않는다" xgit -C "$d" commit -q --no-verify -m x
+  expect "Reject a commit in the executor environment" 1 "Executors cannot commit or push. Leave the changes in the working tree and report them" xgit -C "$d" commit -qm x
+  expect "Reject --no-verify through reference-transaction" 128 "Executors cannot commit or push" xgit -C "$d" commit -q --no-verify -m x
   expect "commit-tree + update-ref도 거부" 128 "reference-transaction" sh -c 'cd "$1" && t=$(git write-tree) && c=$(git commit-tree "$t" -p HEAD -m y) && GIT_CONFIG_PARAMETERS="$2" git update-ref refs/heads/main "$c"' _ "$d" "'core.hooksPath=$(cd "$here/../executor-githooks" && pwd -P)'"
-  expect "fast-forward 병합도 거부" 128 "실행자는 커밋·푸시하지 않는다" xgit -C "$d" merge -q --ff-only other
+  expect "Reject a fast-forward merge" 128 "Executors cannot commit or push" xgit -C "$d" merge -q --ff-only other
   expect "브랜치 만들기도 거부" 128 "refs/heads/nb" xgit -C "$d" checkout -q -b nb
-  expect "push는 pre-push가 거부" 1 "실행자는 커밋·푸시하지 않는다" xgit -C "$d" push -q origin main
+  expect "Reject a push through pre-push" 1 "Executors cannot commit or push" xgit -C "$d" push -q origin main
   expect "stash는 된다" 0 "" xgit -C "$d" stash -q
   expect "브랜치 전환은 된다" 0 "" xgit -C "$d" checkout -q other
   expect "다른 hook은 프로젝트 hook으로 넘긴다(post-checkout)" 0 "post-checkout" cat "$d/marker"
@@ -1177,11 +1177,11 @@ t_executor-hooks() {
   expect "그 저장소의 hook은 그대로 돈다" 0 "other-pre-commit" cat "$o/marker"
   expect "그 저장소의 브랜치 만들기도 통과(reference-transaction)" 0 "" ygit -C "$o" branch nb2
   echo c > "$d/c"; git -C "$d" add c
-  expect "지키는 저장소의 커밋은 거부(경로는 심볼릭 링크로 줘도 같다)" 1 "실행자는 커밋·푸시하지 않는다" ygit -C "$d" commit -qm x
+  expect "Reject commits in the protected repository when reached through a symlink" 1 "Executors cannot commit or push" ygit -C "$d" commit -qm x
   expect "지키는 저장소의 --no-verify 커밋도 거부" 128 "reference-transaction" ygit -C "$d" commit -q --no-verify -m x
   git -C "$d" worktree add -q -b xwt "$w" HEAD
   echo w > "$w/w"; git -C "$w" add w
-  expect "지키는 저장소의 다른 worktree(같은 common dir)도 거부" 1 "실행자는 커밋·푸시하지 않는다" ygit -C "$w" commit -qm w
+  expect "Reject commits in another worktree of the protected repository" 1 "Executors cannot commit or push" ygit -C "$w" commit -qm w
   git -C "$d" worktree remove --force "$w"
 }
 
@@ -1482,7 +1482,7 @@ Row worktree: $(cd "$d" && pwd -P)" dp --dry-run R5 --skip agy --skip grok --ski
   # 실제 발송(가짜 agy): 상태 기록, 커밋 거부, 세션
   expect "가짜 agy 발송 exit 0" 0 '"conversation_id": "conv-agy-1"' dp R5 --quota-json "$(quota agy)"
   l=$(lastlog agy)
-  expect "실행자 환경에서 커밋 거부" 0 "실행자는 커밋·푸시하지 않는다. 변경을 남기고 보고하라" cat "$l"
+  expect "Reject commits in the dispatched executor environment" 0 "Executors cannot commit or push. Leave the changes in the working tree and report them" cat "$l"
   expect "--no-verify 커밋도 거부" 0 "commit-no-verify rc=128" cat "$l"
   [ "$(git -C "$d" rev-parse HEAD)" = "$base" ] && echo "ok   실행자가 HEAD를 움직이지 못했다" || { echo "FAIL 실행자 커밋이 들어감"; fails=$((fails+1)); }
   expect "실행자 환경에 AUTOPILOT_EXECUTOR" 0 "AUTOPILOT_EXECUTOR=agy" cat "$l"
@@ -1523,7 +1523,7 @@ Row worktree: $(cd "$d" && pwd -P)" dp --dry-run R5 --skip agy --skip grok --ski
   expect "인계 뒤 지난 시도의 check_fails는 없다" 1 "" "$here/rowstate.sh" --state-dir "$st" get R5 check_fails
   expect "인계 뒤 지난 시도의 red는 없다" 1 "" "$here/rowstate.sh" --state-dir "$st" get R5 red
   expect "인계 프롬프트에 이어받으라는 머리" 0 "Build on the changes above the base commit" cat "$(lastlog cursor-agent).prompt"
-  expect "grok 환경에서도 커밋 거부" 0 "실행자는 커밋·푸시하지 않는다" cat "$(lastlog cursor-agent)"
+  expect "Reject commits in the grok environment" 0 "Executors cannot commit or push" cat "$(lastlog cursor-agent)"
   expect "인계 프롬프트에 수정 지시" 0 "리뷰 지적" cat "$(lastlog cursor-agent).prompt"
   expect "인계 뒤 상태: 실행자 grok" 0 "grok" "$here/rowstate.sh" --state-dir "$st" get R5 executor
   expect "인계 뒤에도 기준 커밋은 그대로" 0 "$base" "$here/rowstate.sh" --state-dir "$st" get R5 base
@@ -1532,7 +1532,7 @@ Row worktree: $(cd "$d" && pwd -P)" dp --dry-run R5 --skip agy --skip grok --ski
   expect "codex 발송 기본값은 규칙 파일 없음" 0 "" test ! -e "$sandbox/home/.codex/rules"
   sed -i.bak 's/^- `parallel`:.*/- `codex rules`: `on`/' "$d/CLAUDE.md"
   expect "codex 결과 파일" 0 "가짜 codex 마지막 메시지" dp R5 --resume 0199-fake-codex --quota-json "$(quota codex)"
-  expect "codex 환경에서도 커밋 거부" 0 "실행자는 커밋·푸시하지 않는다" cat "$(lastlog codex)"
+  expect "Reject commits in the Codex environment" 0 "Executors cannot commit or push" cat "$(lastlog codex)"
   expect "codex 재개 명령" 0 "arg=resume" cat "$(lastlog codex)"
   expect "켜면 발송 시 검사 규칙 생성" 0 'pattern=["make", "verify"]' sh -c 'cat "$1"/.codex/rules/alice-dp-*.rules' _ "$sandbox/home"
   expect "codex 미리보기는 규칙 파일 내용만 보인다" 0 "codex 규칙(미리보기, 쓰지 않음)" dp --dry-run R5 --quota-json "$(quota codex)"
@@ -1701,24 +1701,24 @@ t_dispatch-start() {
   expect "모델 표가 없으면 claude만 고른다" 0 "실행자: claude  모델: opus" dp R5 --dry-run --quota-json "$(quota agy grok codex claude)"
   mv "$mt.off" "$mt"
   printf '{"min_5h": 75}\n' > "$sandbox/home/.config/alice/quota.json"
-  expect "~/.config/alice/quota.json의 min_5h가 잔량 기준 기본값" 0 "75.0" env HOME="$sandbox/home" python3 -I -B -c 'import importlib.util, sys; s = importlib.util.spec_from_file_location("q", sys.argv[1]); m = importlib.util.module_from_spec(s); s.loader.exec_module(m); print(m.user_min_5h())' "$here/agent-quota.py"
+  expect "~/.config/alice/quota.json min_5h overrides the default quota threshold" 0 "75.0" env HOME="$sandbox/home" python3 -I -B -c 'import importlib.util, sys; s = importlib.util.spec_from_file_location("q", sys.argv[1]); m = importlib.util.module_from_spec(s); s.loader.exec_module(m); print(m.user_min_5h())' "$here/agent-quota.py"
   rm -f "$sandbox/home/.config/alice/quota.json"
   # ask.sh: 모델 표의 자문 칸과 실행자 표의 자문 틀로 한 번 묻는다
   local ak="$sandbox/askroot"; rm -rf "$ak"; mkdir -p "$ak"; printf '질문\n' > "$sandbox/ask-q.md"
   askx() { env PATH="$sandbox/fakebin:$sandbox/toolbin:/usr/bin:/bin" HOME="$sandbox/home" FAKE_LOG="$sandbox/fakelog" "$here/ask.sh" "$@"; }
-  expect "ask: 패널은 자문 칸이 있는 도구와 부르는 법" 0 "codex	gpt-6.3-astra@low	셸" askx --panel
-  expect "ask: 자문 칸이 -인 도구는 거부" 2 "자문 칸이 -다" askx --root "$ak" grok "$sandbox/ask-q.md"
-  expect "ask: claude는 메인이 Agent로(exit 20과 model·effort)" 20 "effort: high" askx --root "$ak" claude "$sandbox/ask-q.md"
-  expect "ask: 셸 도구의 답(자문결과 칸)" 0 "가짜 codex 마지막 메시지" askx --root "$ak" codex "$sandbox/ask-q.md"
-  expect "ask: 자문 틀은 읽기 전용 모드" 0 "arg=read-only" cat "$(lastlog codex)"
-  expect "ask: json 자문결과" 0 "가짜 agy" askx --root "$ak" agy "$sandbox/ask-q.md"
-  FAKE_OUT=empty expect "ask: 답이 비면 exit 1" 1 "답 없음" askx --root "$ak" agy "$sandbox/ask-q.md"
-  # 잔량 조회: 켠 도구만 보고, 명령이 없는 도구는 그 도구만 불가, 상태줄 캐시가 없는 claude는 막지 않는다
+  expect "ask: show advisory tools and invocation methods" 0 "codex	gpt-6.3-astra@low	Shell" askx --panel
+  expect "ask: reject a disabled advisory role" 2 "Advisory role disabled" askx --root "$ak" grok "$sandbox/ask-q.md"
+  expect "ask: exit 20 and print model settings for Claude through Agent" 20 "effort: high" askx --root "$ak" claude "$sandbox/ask-q.md"
+  expect "ask: return the advisory result from a shell tool" 0 "가짜 codex 마지막 메시지" askx --root "$ak" codex "$sandbox/ask-q.md"
+  expect "ask: invoke the advisory command in read-only mode" 0 "arg=read-only" cat "$(lastlog codex)"
+  expect "ask: extract the advisory result from JSON" 0 "가짜 agy" askx --root "$ak" agy "$sandbox/ask-q.md"
+  FAKE_OUT=empty expect "ask: empty answer exits 1" 1 "answer missing" askx --root "$ak" agy "$sandbox/ask-q.md"
+  # Check enabled tools. A missing command disqualifies only that tool, and Claude may run without the status-line cache.
   env PATH="$sandbox/toolbin:/usr/bin:/bin" HOME="$sandbox/home" python3 -I "$here/agent-quota.py" > "$sandbox/aq.json" 2>&1
-  expect "잔량: 명령이 없는 도구는 그 도구만 불가" 0 "true" jq -e '.codex.eligible == false and (.codex.reason | test("PATH에 없다")) and .agy.eligible == false' "$sandbox/aq.json"
-  expect "잔량: 상태줄 캐시가 없는 claude는 조회 없이 가능" 0 "true" jq -e '.claude.eligible == true and .claude.unmetered == true' "$sandbox/aq.json"
-  expect "잔량: 모델 표에 있는 도구만 본다" 0 "true" jq -e '(keys - ["checked_at"] | sort) == (["agy","claude","codex","grok"])' "$sandbox/aq.json"
-  expect "잔량 기준 덮어쓰기가 없으면 90" 0 "90" env HOME="$sandbox/home" python3 -I -B -c 'import importlib.util, sys; s = importlib.util.spec_from_file_location("q", sys.argv[1]); m = importlib.util.module_from_spec(s); s.loader.exec_module(m); print(m.user_min_5h())' "$here/agent-quota.py"
+  expect "Quota: a missing command disqualifies only that tool" 0 "true" jq -e '.codex.eligible == false and (.codex.reason | test("missing from PATH")) and .agy.eligible == false' "$sandbox/aq.json"
+  expect "Quota: Claude without a status-line cache is eligible without a lookup" 0 "true" jq -e '.claude.eligible == true and .claude.unmetered == true' "$sandbox/aq.json"
+  expect "Quota: check only tools in the model table" 0 "true" jq -e '(keys - ["checked_at"] | sort) == (["agy","claude","codex","grok"])' "$sandbox/aq.json"
+  expect "Quota: without an override the threshold is 90" 0 "90" env HOME="$sandbox/home" python3 -I -B -c 'import importlib.util, sys; s = importlib.util.spec_from_file_location("q", sys.argv[1]); m = importlib.util.module_from_spec(s); s.loader.exec_module(m); print(m.user_min_5h())' "$here/agent-quota.py"
   # --start: 대상 브랜치 끝에서 행 브랜치·worktree를 만들고 거기서 위임한다
   dpreset; git -C "$d" checkout -q main
   expect "--start 미리보기는 만들지 않는다" 0 "--start(미리보기)" dp --dry-run R5b --grade mid --start "$sandbox/dp-R5b" --quota-json "$(quota agy)"
@@ -1817,11 +1817,11 @@ t_claude-quota() {
   )
   for data in '{}' '{"rate_limits":null}' '{"rate_limits":{}}'; do
     printf '%s\n' "$data" > "$input"
-    expect "Claude 잔량 정보 없음: $data 통과" 0 "true" check_claude_quota \
-      '.claude | .eligible and .unmetered and (has("recheck_at") | not) and (.reason | contains("잔량 정보 없음"))'
+    expect "Claude is eligible without quota information ($data)" 0 "true" check_claude_quota \
+      '.claude | .eligible and .unmetered and (has("recheck_at") | not) and (.reason | contains("No Claude quota information"))'
   done
   printf '%s\n' '{"rate_limits":{"five_hour":{}}}' > "$input"
-  expect "Claude 주간 창이 빠진 잔량 응답은 불가" 0 "true" check_claude_quota '.claude.eligible == false'
+  expect "Claude is ineligible when quota data lacks a weekly window" 0 "true" check_claude_quota '.claude.eligible == false'
   printf '{"rate_limits":{"seven_day":{"used_percentage":95,"resets_at":%s}}}\n' \
     "$(( $(date +%s) + 7 * 86400 ))" > "$input"
   expect "Claude 주간 허용량을 넘긴 측정값은 불가" 0 "true" check_claude_quota \
@@ -2300,30 +2300,30 @@ t_light() {
   printf '%s\n' '## autopilot' '- `check`: `echo private-sentinel; exit 8`' > "$d/CLAUDE.md"
   git -C "$d" add -A && git -C "$d" commit -qm topic
   tip=$(git -C "$d" rev-parse HEAD)
-  expect "행·설정 없이 현재 브랜치" 0 "검사 설정 없음 — 건너뜀" light
+  expect "Skip the check when the current branch has no target configuration" 0 "No check configured. Skipping." light
   git -C "$d" switch -q main
   printf '%s\n' '## autopilot' '- `check`: `grep -qx ok result && touch ran`' > "$d/CLAUDE.md"
   git -C "$d" add -A && git -C "$d" commit -qm check
   base=$(git -C "$d" rev-parse HEAD)
   git -C "$d" tag topic main
-  expect "동명 태그보다 브랜치를 우선하고 공통 조상부터 끝까지, 대상 검사 실행" 0 "git diff $start $tip --" light topic
+  expect "Prefer the branch over the same-named tag and check from the merge base to the head" 0 "git diff $start $tip --" light topic
   git -C "$d" tag -d topic >/dev/null
-  expect "두 점은 양 끝 직접 비교" 0 "git diff $base $tip --" light main..topic
-  expect "세 점은 대상 검사로 끝을 검사" 0 "검사 exit=0" light main...topic
+  expect "Two-dot range compares endpoints directly" 0 "git diff $base $tip --" light main..topic
+  expect "Three-dot range runs the base configuration against the head" 0 "Check exit=0" light main...topic
   local output
   output=$(light topic..main 2>&1)
-  expect "검사 실패 전달" 0 "" test "$?" = 1
-  expect "실패 종료 코드" 0 "검사 exit=8" echo "$output"
-  expect "검사 원문 비공개" 1 "" grep -q private-sentinel <<< "$output"
+  expect "Forward the check failure" 0 "" test "$?" = 1
+  expect "Show the failed check exit code" 0 "Check exit=8" echo "$output"
+  expect "Keep raw check output private" 1 "" grep -q private-sentinel <<< "$output"
   git -C "$d" switch -qc prereq
   printf '%s\n' '## autopilot' '- `check`: `echo alice: 전제 없음: private-sentinel`' > "$d/CLAUDE.md"
   git -C "$d" commit -qam prerequisite
   git -C "$d" switch -q main
   output=$(light prereq..topic 2>&1)
-  expect "전제 없음 전달" 0 "" test "$?" = 10
-  expect "전제 없음 사유 원문 비공개" 1 "" grep -q private-sentinel <<< "$output"
-  expect "없는 끝" 2 "" light main..missing
-  expect "빈 diff" 2 "" light main
+  expect "Forward the missing-prerequisite exit code" 0 "" test "$?" = 10
+  expect "Keep the raw prerequisite reason private" 1 "" grep -q private-sentinel <<< "$output"
+  expect "Reject a missing head commit" 2 "" light main..missing
+  expect "Reject an empty diff" 2 "" light main
   git -C "$d" remote add origin git@github.com:owner/project.git
   mkdir -p "$sandbox/bin"
   cat > "$sandbox/bin/gh" <<'SH'
@@ -2332,11 +2332,11 @@ t_light() {
 printf '{"baseRefOid":"%s","headRefOid":"%s"}\n' "$(git rev-parse main)" "$(git rev-parse refs/heads/topic)"
 SH
   chmod +x "$sandbox/bin/gh"
-  expect "PR 번호로 base와 head 조회" 0 "git diff $start $tip --" light 17
-  expect "PR 조회 실패" 2 "" light 18
-  expect "원래 브랜치 끝 유지" 0 "$base" git -C "$d" rev-parse HEAD
-  expect "행 상태 없음" 0 "" test ! -e "$d/.autopilot"
-  expect "검사 부산물 격리" 0 "" test ! -e "$d/ran"
+  expect "Look up the base and head by PR number" 0 "git diff $start $tip --" light 17
+  expect "Report a failed PR lookup" 2 "" light 18
+  expect "Preserve the original branch head" 0 "$base" git -C "$d" rev-parse HEAD
+  expect "Avoid writing row state" 0 "" test ! -e "$d/.autopilot"
+  expect "Isolate check artifacts" 0 "" test ! -e "$d/ran"
 }
 t_review() {
   local d="$sandbox/rv" sd="$sandbox/rvst/rows" rc="$here/review-check.sh" vf wts out before
@@ -2382,7 +2382,7 @@ t_review() {
   # 미리보기 준비가 실패하면 ERROR(exit 3): 작업 결함이 아니다
   mr_cfg "$d" -e '$a\
 - `preview setup`: `false`' || { echo "FAIL 준비 설정"; fails=$((fails+1)); return; }
-  expect "미리보기 준비 실패 exit 3" 3 "env setup 실패" "$rc" --root "$d" --state-dir "$sd" RW7
+  expect "Preview preparation failure exits 3" 3 "env setup failed" "$rc" --root "$d" --state-dir "$sd" RW7
   mr_cfg "$d" -e '/preview setup/d'
 }
 
@@ -2603,7 +2603,7 @@ t_merge() {
   # 리뷰 강도(기본 code=2 test=1 docs=0): 바뀐 파일 가운데 가장 높은 요구가 0보다 크면 행 상태 verdict가 확정 PASS여야 병합한다
   mr_row "$d" "$sd" RV1 --with=RV1.go || { echo "FAIL RV1 준비"; fails=$((fails+1)); return; }
   $rsh unset RV1 verdict; before=$(git -C "$d" rev-parse main)
-  expect "코드 행에 판정 없음 → 거부" 2 "검수 판정이 필요하다(바뀐 파일 코드" "$mr" --root "$d" --state-dir "$sd" RV1
+  expect "Code changes require a review verdict" 2 "A review verdict is required (changed files: code" "$mr" --root "$d" --state-dir "$sd" RV1
   expect "판정 거부는 고칠 명령을 말한다" 2 "review-check.sh RV1" "$mr" --root "$d" --state-dir "$sd" RV1
   expect "판정 거부 뒤 대상 그대로" 0 "$before" git -C "$d" rev-parse main
   vpass "$sd" RV1 "$d-RV1" && jq '.value = "FAIL"' "$($rsh get RV1 verdict)" > "$sandbox/rv1-fail.json" && $rsh set RV1 verdict="$sandbox/rv1-fail.json"
@@ -2620,7 +2620,7 @@ t_merge() {
   expect "문서만 바꾼 행은 판정 없이 병합(docs=0)" 0 "done" sh -c '"$1" --root "$2" --state-dir "$3" RV2 >/dev/null && $4 get RV2 status' _ "$mr" "$d" "$sd" "$rsh"
   mr_row "$d" "$sd" RV3 --test || { echo "FAIL RV3 준비"; fails=$((fails+1)); return; }
   $rsh unset RV3 verdict
-  expect "시험만 바꾼 행에 판정 없음 → 거부(test=1)" 2 "검수 판정이 필요하다(바뀐 파일 시험" "$mr" --root "$d" --state-dir "$sd" RV3
+  expect "Test-only changes require a review verdict at test=1" 2 "A review verdict is required (changed files: test" "$mr" --root "$d" --state-dir "$sd" RV3
   printf '%s\n' '- `review levels`: `code=2 test=0 docs=0`' >> "$d/CLAUDE.md"
   (cd "$d" && ./check.sh >/dev/null) && git -C "$d" commit -qam "리뷰 강도 설정"
   expect "설정 리뷰 강도(test=0)를 따른다" 0 "done" sh -c '"$1" --root "$2" --state-dir "$3" RV3 >/dev/null && $4 get RV3 status' _ "$mr" "$d" "$sd" "$rsh"
@@ -2640,7 +2640,7 @@ t_merge() {
   (cd "$d" && ./check.sh >/dev/null) && git -C "$d" add -A && git -C "$d" commit -qm "계획 RE1" || { echo "FAIL 계획 커밋"; fails=$((fails+1)); return; }
   git -C "$d" worktree add -q -b srd-RE1 "$d-RE1" main; eb=$(git -C "$d" rev-parse main)
   $rsh set RE1 status="merge-pending" branch=srd-RE1 worktree="$(cd "$d-RE1" && pwd -P)" base="$eb" head="$eb" executor=claude started_at=2026-12-08T00:00:00Z
-  expect "빈 행: 검수는 가장 높은 요구(code=2)" 2 "검수 판정이 필요하다(바뀐 파일 없음" "$mr" --root "$d" --state-dir "$sd" RE1
+  expect "A row with no changed files requires the highest review level" 2 "A review verdict is required (changed files: none" "$mr" --root "$d" --state-dir "$sd" RE1
   expect "빈 행 거부 뒤 대상 그대로" 0 "$eb" git -C "$d" rev-parse main
   expect "빈 행 거부 뒤 완료로 적지 않는다" 0 "merge-pending" $rsh get RE1 status
   expect "빈 행 관문 거부는 빈 커밋을 남기지 않는다(관문이 먼저, 2차 L-e)" 0 "$eb" git -C "$d" rev-parse srd-RE1
@@ -2657,7 +2657,7 @@ t_merge() {
     cr_path="${cr_row#* }"; cr_row="${cr_row%% *}"
     mr_row "$d" "$sd" "$cr_row" --only="$cr_path" || { echo "FAIL $cr_row 준비"; fails=$((fails+1)); return; }
     $rsh unset "$cr_row" verdict
-    expect "$cr_path 만 바꾼 행은 코드(검수 요구)" 2 "검수 판정이 필요하다(바뀐 파일 코드 $cr_path" "$mr" --root "$d" --state-dir "$sd" "$cr_row"
+    expect "$cr_path counts as code and requires review" 2 "A review verdict is required (changed files: code $cr_path" "$mr" --root "$d" --state-dir "$sd" "$cr_row"
     vpass "$sd" "$cr_row" "$d-$cr_row"
     "$mr" --root "$d" --state-dir "$sd" "$cr_row" >/dev/null 2>&1 || { echo "FAIL $cr_row 병합"; fails=$((fails+1)); return; }
   done
@@ -2674,12 +2674,12 @@ t_merge() {
   expect "rowstate는 reviewed_tree를 직접 받지 않는다" 2 "직접 쓰지 않는다" $rsh set RT1 reviewed_tree="$(git -C "$d-RT1" rev-parse HEAD^{tree})"
   vpass "$sd" RT1 "$d-RT1"
   expect "지금 끝을 다시 검수하면 병합" 0 "완료: RT1" "$mr" --root "$d" --state-dir "$sd" RT1
-  # 이름 바꾸기: 코드 파일을 .md로 옮긴 행은 옛 이름(코드)도 센다(2차 리뷰 L-f)
+  # Renaming a code file to .md still counts the original code path (review L-f).
   printf 'package x\n\nfunc A() {}\nfunc B() {}\nfunc C() {}\nfunc D() {}\n' > "$d/rn.go"
   (cd "$d" && ./check.sh >/dev/null) && git -C "$d" add -A && git -C "$d" commit -qm "main: rn.go" || { echo "FAIL rn.go"; fails=$((fails+1)); return; }
   git -C "$d" worktree add -q -b srd-RN1 "$d-RN1" main && git -C "$d-RN1" mv rn.go rn.md && (cd "$d-RN1" && ./check.sh >/dev/null) && git -C "$d-RN1" commit -qm "RN1 옮김"
   $rsh set RN1 status="merge-pending" branch=srd-RN1 worktree="$(cd "$d-RN1" && pwd -P)" base="$(git -C "$d" rev-parse main)" head="$(git -C "$d-RN1" rev-parse HEAD)" executor=claude started_at=2026-12-08T00:00:00Z
-  expect "코드 파일을 .md로 옮긴 행은 코드(검수 요구)" 2 "바뀐 파일 코드 rn.go" "$mr" --root "$d" --state-dir "$sd" RN1
+  expect "Renaming code to Markdown still requires review" 2 "changed files: code rn.go" "$mr" --root "$d" --state-dir "$sd" RN1
   vpass "$sd" RN1 "$d-RN1"
   "$mr" --root "$d" --state-dir "$sd" RN1 >/dev/null 2>&1 || { echo "FAIL RN1 병합"; fails=$((fails+1)); return; }
 
@@ -2732,11 +2732,11 @@ t_merge-2() {
   local lh lo mp2
   mr_row "$d" "$sd" RL1 || { echo "FAIL RL1 준비"; fails=$((fails+1)); return; }
   lo="$sandbox/mr-lock.out"
-  bash -c '. "$1/aplock.sh"; lock_take "$2" 0 "시험 검사" || exit 9; echo held; exec sleep 30' _ "$here" "$sandbox/mrst/check.lock" > "$lo.h" 2>&1 & lh=$!
+  bash -c '. "$1/aplock.sh"; lock_take "$2" 0 "test check" || exit 9; echo held; exec sleep 30' _ "$here" "$sandbox/mrst/check.lock" > "$lo.h" 2>&1 & lh=$!
   for i in 1 2 3 4 5 6 7 8 9 10; do grep -qx held "$lo.h" && break; sleep 0.3; done
   "$mr" --root "$d" --state-dir "$sd" RL1 > "$lo" 2>&1 & mp2=$!
   sleep 2
-  if kill -0 "$mp2" 2>/dev/null && grep -qF "다른 시험 검사" "$lo"; then echo "ok   merge-row는 검사 잠금을 기다린다"; else echo "FAIL merge-row가 잠금을 기다리지 않았다: $(cat "$lo")"; fails=$((fails+1)); fi
+  if kill -0 "$mp2" 2>/dev/null && grep -qF "is held by test check" "$lo"; then echo "ok   merge-row waits for the check lock"; else echo "FAIL merge-row did not wait for the lock: $(cat "$lo")"; fails=$((fails+1)); fi
   kill -TERM "$lh" 2>/dev/null; wait "$lh" 2>/dev/null
   wait "$mp2"; [ $? -eq 0 ] && echo "ok   잠금이 풀리면 merge-row가 이어 간다" || { echo "FAIL 잠금이 풀린 뒤 merge-row 실패: $(cat "$lo")"; fails=$((fails+1)); }
 
@@ -3358,13 +3358,13 @@ t_report() {
   expect "비밀값 없음" 1 "" git -C "$home/bare" grep -E 'short123|1234567890abcdef' HEAD
   printf '#!/bin/sh\nexit 1\n' > "$home/bare/hooks/pre-receive"
   chmod +x "$home/bare/hooks/pre-receive"
-  expect "push 거부는 경고만" 0 "경고" "${run[@]}" --summary queued
+  expect "A rejected push only warns" 0 "Warning" "${run[@]}" --summary queued
   expect "local 대기열" 0 queued grep -r queued "$home/.local/share/alice/reports-queue"
   rm "$home/bare/hooks/pre-receive"
   expect "다음 사건" 0 "" "${run[@]}" --summary next
   expect "세 사건 원격 반영" 0 3 sh -c 'git -C "$1" ls-tree -r HEAD events | wc -l' _ "$home/bare"
   expect "회고용 pull" 0 "/report/reports" env HOME="$home" "$here/ap-report.sh" --pull
-  expect "회고 집계 프로젝트 선택" 0 '"ops-mistake": 3' python3 -IB "$here/../../retro/scripts/events.py" "$home/reports" --project demo
+  expect "Retro counts incidents for the selected project" 0 '"ops-mistake": 3' python3 -IB "$here/../../retro/scripts/events.py" "$home/reports" --project demo
   expect "대기열 비움" 1 "" grep -r queued "$home/.local/share/alice/reports-queue"
   # dispatch의 가짜 실행자가 실제로 쓰는 HOME만 켠다.
   local sandbox="$home/executor"
@@ -3380,21 +3380,21 @@ t_report() {
 }
 
 # row-check: 행 worktree에서 설정 검사를 잠금 안에서 돌리고, 연속 실패를 세어 2회면 차단기(exit 12)
-# doc-check: 문서만 바뀐 변경의 검사 고르기(change-kind.sh 분류, plan-lint.sh, gate_pick 사다리를 row-check·review-check·merge-row가 쓴다)
+# doc-check covers path classification, plan linting and docs-only gate selection in row-check, review-check and merge-row.
 t_doc-check() {
   local d="$sandbox/dc" sd="$sandbox/dcst/rows" ck="$here/change-kind.sh" pl="$here/plan-lint.sh" rck="$here/row-check.sh" runs before vf
   rv_box "$d" "$sandbox/dcst" || { echo "FAIL 모래상자"; fails=$((fails+1)); return; }
   runs="$d/.git/check-runs"
   # 분류
   kinds() { printf '%s\n' "$@" | "$ck" --root "$d"; }
-  expect "문서" 0 "$(printf '문서\tdocs/a.md')" kinds docs/a.md
-  expect "계획 파일 glob은 계획" 0 "$(printf '계획\tdocs/plans/plan_rv.md')" kinds docs/plans/plan_rv.md
-  expect "CLAUDE.md는 코드" 0 "$(printf '코드\tCLAUDE.md')" kinds CLAUDE.md
-  expect "시험 디렉터리의 .md는 시험" 0 "$(printf '시험\ttests/x.md')" kinds tests/x.md
-  expect "그 밖은 코드" 0 "$(printf '코드\tmain.go')" kinds main.go
-  expect "코드 경로 없으면 SKILL.md는 문서" 0 "$(printf '문서\tskills/x/SKILL.md')" kinds skills/x/SKILL.md
+  expect "Markdown is documentation" 0 "$(printf 'docs\tdocs/a.md')" kinds docs/a.md
+  expect "Plan globs identify plans" 0 "$(printf 'plan\tdocs/plans/plan_rv.md')" kinds docs/plans/plan_rv.md
+  expect "CLAUDE.md is code" 0 "$(printf 'code\tCLAUDE.md')" kinds CLAUDE.md
+  expect "Markdown in a test directory is a test file" 0 "$(printf 'test\ttests/x.md')" kinds tests/x.md
+  expect "Unmatched paths are code" 0 "$(printf 'code\tmain.go')" kinds main.go
+  expect "SKILL.md defaults to documentation without a code-path override" 0 "$(printf 'docs\tskills/x/SKILL.md')" kinds skills/x/SKILL.md
   printf -- '- \140code paths\140: \140skills/**/SKILL.md\140\n' >> "$d/CLAUDE.md"
-  expect "코드 경로 glob(**)은 코드" 0 "$(printf '코드\tskills/x/SKILL.md')" kinds skills/x/SKILL.md
+  expect "A recursive code-path glob classifies matching Markdown as code" 0 "$(printf 'code\tskills/x/SKILL.md')" kinds skills/x/SKILL.md
   git -C "$d" checkout -q -- CLAUDE.md
   # 계획 lint
   local trial="$sandbox/trial/docs/plans/plan_test.md" cmd
@@ -3466,7 +3466,7 @@ t_doc-check() {
   expect "검수: 생략은 kind 생략·exit 0·게이트 통과" 0 "skip 0 true" jq -r '"\(.gates.check.kind) \(.gates.check.exit) \(.gates_ok)"' "$vf"
   "$here/review-check.sh" --root "$d" --state-dir "$sd" RW2 >/dev/null 2>&1
   vf=$(ls -t "$sandbox/dcst/verdicts/RW2/"*.json | head -1)
-  expect "검수: 계획 변경은 kind 문서(plan-lint)" 0 "문서 0" jq -r '"\(.gates.check.kind) \(.gates.check.exit)"' "$vf"
+  expect "Review uses the docs gate with plan-lint for a plan change" 0 "docs 0" jq -r '"\(.gates.check.kind) \(.gates.check.exit)"' "$vf"
   dc_cfg
   "$here/review-check.sh" --root "$d" --state-dir "$sd" RW1 >/dev/null 2>&1
   vf=$(ls -t "$sandbox/dcst/verdicts/RW1/"*.json | head -1)
@@ -3517,16 +3517,16 @@ t_row-check() {
   expect "sha256.sh: 표준 입력" 0 "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" sh -c 'printf abc | "$1"' _ "$here/sha256.sh"
   printf abc > "$fsd/abc"
   expect "sha256.sh: 파일" 0 "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" "$here/sha256.sh" "$fsd/abc"
-  # check-time.sh: 기준선(같은 종류 최근 통과 중앙값) 대비 크게 늘면, 목표 시간을 넘으면 경고
+  # Warn on a large increase over the same kind's recent passing median, or on exceeding the configured target.
   local ct="$here/check-time.sh" ctf="$fsd/times.tsv"
-  expect "check-time: 기록이 적으면 경고 없음" 0 "" "$ct" record "$ctf" 검사 500 X1
-  for c in 100 110 90; do "$ct" record "$ctf" 검사 "$c" X1 >/dev/null; done
-  expect "check-time: 1.5배·60초 이상 늘면 경고" 0 "경고: 검사 시간이 늘었다(검사): 이번 300초, 기준선(최근 통과 중앙값) 105초" "$ct" record "$ctf" 검사 300 X2
-  expect "check-time: 조금 늘면 경고 없음" 0 "" "$ct" record "$ctf" 검사 150 X3
-  expect "check-time: 다른 종류(전체 검사)는 따로 센다" 0 "" "$ct" record "$ctf" "full check" 900 X4
-  expect "check-time: 목표 시간을 넘으면 경고" 0 "검사 목표 시간을 넘었다" "$ct" record "$ctf" 검사 120 X5 --target 100
-  expect "check-time: 기록은 시각·종류·초·행" 0 "검사	120	X5" tail -1 "$ctf"
-  expect "check-time: 초가 숫자가 아니면 exit 2" 2 "정수" "$ct" record "$ctf" 검사 x X6
+  expect "check-time: fewer than three records produces no warning" 0 "" "$ct" record "$ctf" check 500 X1
+  for c in 100 110 90; do "$ct" record "$ctf" check "$c" X1 >/dev/null; done
+  expect "check-time: warn at 1.5 times the baseline with at least 60 seconds added" 0 "Warning: Check duration increased (check): 300s this run, 105s baseline" "$ct" record "$ctf" check 300 X2
+  expect "check-time: no warning for a small increase" 0 "" "$ct" record "$ctf" check 150 X3
+  expect "check-time: track full checks separately" 0 "" "$ct" record "$ctf" "full check" 900 X4
+  expect "check-time: warn when the run exceeds the target" 0 "Check exceeded its time target" "$ct" record "$ctf" check 120 X5 --target 100
+  expect "check-time: record timestamp, kind, duration, and row" 0 "check	120	X5" tail -1 "$ctf"
+  expect "check-time: invalid duration exits 2" 2 "integer" "$ct" record "$ctf" check x X6
   mr_box "$d" "$st" || { echo "FAIL 모래상자 저장소를 못 만듦"; fails=$((fails+1)); return; }
   mr_row "$d" "$sd" R1 || { echo "FAIL R1 준비"; fails=$((fails+1)); return; }
   expect "통과 → exit 0" 0 "검사 통과(./check.sh)" "$rck" --root "$d" --state-dir "$sd" R1
@@ -3534,7 +3534,7 @@ t_row-check() {
   expect "통과한 검사 시간을 기록한다" 0 "R1" cat "$st/check-times.tsv"
   printf -- '- \140check target\140: \1401\140\n' >> "$d/CLAUDE.md"
   sed -i.bak 's#`check`: `./check.sh`#`check`: `./check.sh \&\& sleep 2`#' "$d/CLAUDE.md" && rm -f "$d/CLAUDE.md.bak"
-  expect "검사 목표 시간을 넘으면 통과하며 경고" 0 "row-check: 경고: 검사 목표 시간을 넘었다" "$rck" --root "$d" --state-dir "$sd" R1
+  expect "A run exceeding the target passes with a warning" 0 "row-check: Warning: Check exceeded its time target" "$rck" --root "$d" --state-dir "$sd" R1
   git -C "$d" checkout -q -- CLAUDE.md
   expect "검사 기록(ap-run exit 파일)" 0 "통과" sh -c "cat '$st/runs/R1/'*-check-*/exit"
   echo x > "$d-R1/FAIL"
@@ -3584,12 +3584,12 @@ t_row-check() {
   # 잠금: 다른 검사·병합이 잡고 있으면 끝날 때까지 기다린다(aplock: 쥐개가 쥔 flock)
   local holder hout
   hout="$sandbox/rc-holder.out"
-  bash -c '. "$1/aplock.sh"; lock_take "$2" 0 "시험이 잡은 잠금" || exit 9; echo held; exec sleep 30' _ "$here" "$st/check.lock" > "$hout" 2>&1 & holder=$!
+  bash -c '. "$1/aplock.sh"; lock_take "$2" 0 "test holder" || exit 9; echo held; exec sleep 30' _ "$here" "$st/check.lock" > "$hout" 2>&1 & holder=$!
   for i in 1 2 3 4 5 6 7 8 9 10; do grep -qx held "$hout" && break; sleep 0.3; done
   out="$sandbox/rc-lock.out"
   "$rck" --root "$d" --state-dir "$sd" R1 > "$out" 2>&1 & pid=$!
   sleep 2
-  if kill -0 "$pid" 2>/dev/null && grep -qF "다른 시험이 잡은 잠금" "$out"; then echo "ok   잠금이 잡혀 있으면 주인을 알리고 기다린다"; else echo "FAIL 잠금을 기다리지 않았다: $(cat "$out")"; fails=$((fails+1)); fi
+  if kill -0 "$pid" 2>/dev/null && grep -qF "is held by test holder" "$out"; then echo "ok   Report the owner and wait when the lock is held"; else echo "FAIL Did not wait for the lock: $(cat "$out")"; fails=$((fails+1)); fi
   # 주인이 죽으면(SIGKILL: trap도 못 돈다) 커널이 잠금을 풀고 기다리던 쪽이 이어 간다
   kill -KILL "$holder" 2>/dev/null; wait "$holder" 2>/dev/null
   wait "$pid"; [ $? -eq 0 ] && echo "ok   주인이 죽으면 잠금이 풀려 이어 간다" || { echo "FAIL 주인이 죽은 뒤 실패: $(cat "$out")"; fails=$((fails+1)); }
@@ -3622,7 +3622,7 @@ t_row-check() {
   else echo "FAIL 그룹 TERM에 잠금이 정리보다 먼저 풀렸다: $(tr '\n' ' ' < "$gl")"; fails=$((fails+1)); fi
   # 옛 판의 디렉터리 잠금이 남았으면 기다리지 않고 사유를 말한다(2차 리뷰 L-d)
   mkdir -p "$sandbox/olddir.lock"
-  expect "옛 디렉터리 잠금은 사유와 함께 exit 2" 2 "옛 판의 디렉터리 잠금" bash -c '. "$1/aplock.sh"; lock_take "$2" 1 probe' _ "$here" "$sandbox/olddir.lock"
+  expect "Legacy directory lock exits 2 with a reason" 2 "legacy directory lock" bash -c '. "$1/aplock.sh"; lock_take "$2" 1 probe' _ "$here" "$sandbox/olddir.lock"
   rmdir "$sandbox/olddir.lock"
   # 설정은 본 worktree에서 읽는다: 행 worktree의 시간 한도 변조는 쓰지 않는다(리뷰 M1)
   sed -i.bak -e 's/^- `time limit`: .*/- `time limit`: `abc`/' "$d-R1/CLAUDE.md" && rm -f "$d-R1/CLAUDE.md.bak"
@@ -4562,8 +4562,8 @@ t_gh-review-pr() {
   expect "workflow 틀: ESCALATE는 notice로 알린다" 0 "::notice" env ALICE_PLUGIN_DIR="$wf/plugin" RUNNER_TEMP="$wf" FAKE_RC=10 bash -eo pipefail "$wf/step.sh"
 }
 
-# 여러 묶음은 묶음마다 따로 띄워(각자 모래상자) 동시에 돌린다(-j N 또는 SELFTEST_JOBS, 기본 6, 1이면 차례로).
-# 오래 걸리는 묶음부터 띄우고, 출력은 묶음 이름 순서대로 모아 낸다. 묶음은 서로의 상태에 기대지 않는다.
+# Run suites concurrently in separate sandboxes, with -j N or SELFTEST_JOBS (default 6). Use 1 for sequential runs.
+# Start long suites first and emit output in requested suite order. Suites do not share state.
 par_run() {
   local max="$1" n s rc c pid busy order=() out="$sandbox/par" bad=0; shift
   mkdir -p "$out"
@@ -4586,10 +4586,10 @@ par_run() {
   for n in "$@"; do
     while [ ! -e "$out/$n.rc" ]; do sleep 0.2; done
     rc=$(cat "$out/$n.rc")
-    grep -v '^selftest \(통과\|실패 [0-9]*건\)$' "$out/$n.log"
+    grep -v -E '^selftest (passed|failed \([0-9]+ failures\))$' "$out/$n.log"
     if [ "$rc" -ne 0 ]; then
-      c=$(sed -n 's/^selftest 실패 \([0-9]*\)건$/\1/p' "$out/$n.log")
-      [ -n "$c" ] || { echo "FAIL 묶음 $n: exit $rc"; c=1; }
+      c=$(sed -n 's/^selftest failed (\([0-9]*\) failures)$/\1/p' "$out/$n.log")
+      [ -n "$c" ] || { echo "FAIL suite $n: exit $rc"; c=1; }
       bad=$((bad + c))
     fi
   done
@@ -4598,24 +4598,24 @@ par_run() {
 }
 
 jobs_n=${SELFTEST_JOBS:-6}
-if [ "${1:-}" = -j ]; then jobs_n="${2:-}"; shift 2 || { echo "-j 뒤에 수가 없다" >&2; exit 2; }; fi
-case "$jobs_n" in ''|*[!0-9]*|0) echo "작업 수는 1 이상의 정수: $jobs_n" >&2; exit 2 ;; esac
+if [ "${1:-}" = -j ]; then jobs_n="${2:-}"; shift 2 || { echo "-j requires a job count" >&2; exit 2; }; fi
+case "$jobs_n" in ''|*[!0-9]*|0) echo "Job count must be a positive integer: $jobs_n" >&2; exit 2 ;; esac
 sandbox=$(mktemp -d "${TMPDIR:-/tmp}/ap-selftest.XXXXXX") || exit 1
-# 시험 저장소의 Git 신원과 전역 설정은 모래상자에서 정한다.
+# Keep Git identity and global configuration isolated in the sandbox.
 : > "$sandbox/gitconfig" || exit 1
 export GIT_CONFIG_GLOBAL="$sandbox/gitconfig"
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
 export XDG_CACHE_HOME="$sandbox/xdg-cache"
-# 시험이 부르는 스크립트의 임시 파일(ask.sh의 alice-ask.*, exec-tests.sh의 잠금 등)도 모래상자에 둔다. 끝나면 함께 지워진다
+# Keep temporary files made by the scripts under test inside the sandbox for cleanup.
 mkdir -p "$sandbox/tmp" && export TMPDIR="$sandbox/tmp"
-# macOS의 /usr/bin/git은 xcrun으로 진짜 git을 찾아 부르는 껍데기라 부를 때마다 몇 ms가 더 든다(여기서 8ms 대 3ms).
-#   시험은 git을 만 번 넘게 부르니 진짜 git을 PATH 앞에 둔다(PATH를 새로 정하는 시험은 toolbin에 같은 링크를 둔다)
+# macOS /usr/bin/git launches Git through xcrun, adding a few milliseconds per call (8 ms vs. 3 ms here).
+# These suites invoke Git more than 10,000 times. Put the executable itself first on PATH and link it in tests that replace PATH.
 if [ "$(command -v git)" = /usr/bin/git ] && xg=$(xcrun -f git 2>/dev/null) && [ -x "$xg" ]; then
   mkdir -p "$sandbox/gitbin" && ln -s "$xg" "$sandbox/gitbin/git" && export PATH="$sandbox/gitbin:$PATH"
 fi
 want=("$@"); [ $# -gt 0 ] || want=("${NAMES[@]}")
 for n in "${want[@]}"; do
-  if ! declare -F "t_$n" >/dev/null; then echo "시험 이름 $n 없음(있는 것: ${NAMES[*]})" >&2; exit 2; fi
+  if ! declare -F "t_$n" >/dev/null; then echo "Unknown suite $n (available: ${NAMES[*]})" >&2; exit 2; fi
 done
 if [ "${#want[@]}" -gt 1 ] && [ "$jobs_n" -gt 1 ]; then
   par_run "$jobs_n" "${want[@]}"
@@ -4625,8 +4625,8 @@ else
     "t_$n"
   done
 fi
-[ "$fails" -eq 0 ] && { echo "selftest 통과"; exit 0; }
-echo "selftest 실패 ${fails}건"; exit 1
+[ "$fails" -eq 0 ] && { echo "selftest passed"; exit 0; }
+echo "selftest failed (${fails} failures)"; exit 1
 }
 
 main "$@"; exit

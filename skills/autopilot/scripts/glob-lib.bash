@@ -1,5 +1,5 @@
-# changeset.sh·change-kind.sh가 source하는 경로 glob 도우미(glob 형식은 changeset.sh 머리 주석).
-# gfilter <match|nomatch> <glob 줄 목록>: stdin 경로 중 glob에 걸리는(안 걸리는) 것만
+# Path glob helper sourced by changeset.sh and change-kind.sh. See changeset.sh for the glob syntax.
+# gfilter <match|nomatch> <newline-separated globs> filters paths from stdin by whether they match any glob.
 gfilter() {
   GF_PATS="$2" awk -v mode="$1" '
   function conv(p,   i, c, n, r, depth, j) {

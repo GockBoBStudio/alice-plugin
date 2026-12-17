@@ -16,7 +16,7 @@
 #     게이트 결과로 쓴다. 변경 집합·T1·영역은 여기서 다시 계산한다(PR 검수 판정 job: 게이트 결과는 PR 코드가 돈 곳에서 오므로 실행 결과만 받는다).
 # 순서: 환경 준비 → 환경 진단 → 검사(통합 필요가 출력을 내면 전체 검사) → 인수 명령 → changeset.sh --head --base <병합 기준>(읽기 전용) → 초안.
 #   병합 기준..끝이 문서만 바꿨으면(gate-lib.bash gate_pick: 설정 "docs check"가 있고 "stamp check"이 없을 때) 준비·진단·검사 대신 문서 검사
-#   (계획이 바뀌었으면 plan-lint.sh 먼저), 돌릴 것이 없으면 생략. 초안 gates.check.kind = check·full check·문서·skip(생략은 exit 0, cmd null).
+#   (계획이 바뀌었으면 plan-lint.sh 먼저), 돌릴 것이 없으면 생략. 초안 gates.check.kind = check·full check·docs·skip(생략은 exit 0, cmd null).
 #   명령은 ap-run.sh "time limit"로 --dir에서 돈다. 출력은 마지막 줄에 초안 경로.
 # exit 0 게이트 통과·판단 항목 없음  1 게이트 실패  10 전제 없음(초안 prerequisite) 또는 판단 항목 있음  3 게이트를 돌리지 못함(초안 error)  2 쓰는 법 오류(초안 없음)
 main() {
@@ -85,12 +85,12 @@ if [ -n "$results" ]; then
   [ -n "$error" ] || error=$(jq -r '.error // ""' "$results")
 else
 # 문서만 바뀐 끝(병합 기준..끝): 설정 "docs check"가 있으면 준비·진단·검사 대신 그것(gate_pick)
-pick=검사; pick_cmd=""
+pick=check; pick_cmd=""
 [ "$no_check" -eq 0 ] || pick=CI
 if [ "$merge" != conflict ] && [ -z "$error" ] && [ "$no_check" -eq 0 ]; then
   gate_pick "$cfg_root" "$(git -C "$p" -c core.quotepath=off diff --no-renames --name-only "$mb" "$tip")" || exit 2
 fi
-if [ "$merge" != conflict ] && [ -z "$error" ] && [ "$no_prep" -eq 0 ] && { [ "$pick" = 검사 ] || { [ "$pick" = CI ] && [ -n "$acc_cmd" ] && [ "$no_accept" -eq 0 ]; }; }; then
+if [ "$merge" != conflict ] && [ -z "$error" ] && [ "$no_prep" -eq 0 ] && { [ "$pick" = check ] || { [ "$pick" = CI ] && [ -n "$acc_cmd" ] && [ "$no_accept" -eq 0 ]; }; }; then
   gate_environment "$cfg_root" "$p" "$prefix" || exit 2
 fi
 if [ "$merge" != conflict ] && [ -z "$error" ] && [ "$pick" = CI ]; then
@@ -99,8 +99,8 @@ if [ "$merge" != conflict ] && [ -z "$error" ] && [ "$pick" = CI ]; then
 elif [ "$merge" != conflict ] && [ -z "$error" ] && [ "$pick" = skip ]; then
   say "문서만 바뀌었다(docs check: skip): 검사를 건너뛴다"
   check=$(gate_skipped)
-elif [ "$merge" != conflict ] && [ -z "$error" ] && [ "$pick" = 문서 ]; then
-  check=$(run_gate "$cfg_root" "$p" "$prefix-check" "$pick_cmd" | jq '. + {kind: "문서"}')
+elif [ "$merge" != conflict ] && [ -z "$error" ] && [ "$pick" = docs ]; then
+  check=$(run_gate "$cfg_root" "$p" "$prefix-check" "$pick_cmd" | jq '. + {kind: "docs"}')
   [ "$(printf '%s' "$check" | jq '.exit')" != null ] || error="문서 검사를 띄우지 못했다($(printf '%s' "$check" | jq -r '.out'))"
   [ -n "$error" ] || marker=$(gate_marker "$prefix-check/output")
 elif [ "$merge" != conflict ] && [ -z "$error" ]; then

@@ -1,5 +1,5 @@
-"""events.py <clone> [--start YYYY-MM-DD] [--end YYYY-MM-DD] [--project 이름]...
-UTC 양끝 포함. stdout은 사건별 JSON Lines, stderr는 누락 파일과 빈도표. exit 2는 인자 오류.
+"""events.py <clone> [--start YYYY-MM-DD] [--end YYYY-MM-DD] [--project name]...
+Both dates are inclusive and in UTC. Stdout gets one JSON record per incident. Stderr gets skipped paths and counts. Argument errors exit 2.
 """
 import argparse
 from collections import Counter
@@ -17,13 +17,13 @@ def main():
     parser.add_argument("--project", action="append")
     args = parser.parse_args()
     if args.start > args.end or not (args.clone / "events").is_dir():
-        parser.error("기간과 events/ 경로를 확인한다")
+        parser.error("Check the date range and the events/ directory")
     counts = {key: Counter() for key in ("kind", "category", "stage", "executor", "project", "resolution")}
     for path in sorted(args.clone.glob("events/*/*/*.md")):
         if path.is_symlink():
             continue
         try:
-            # ap-report의 JSON 값 한 줄씩으로 구성된 YAML만 읽는다.
+            # Read only ap-report YAML headers with one JSON value per line.
             start, header, _ = path.read_text().split("---\n", 2)
             if start:
                 raise ValueError
@@ -37,10 +37,10 @@ def main():
             if args.project and row.get("project") not in args.project:
                 continue
         except (ValueError, TypeError, KeyError, OSError):
-            print("제외", path, file=sys.stderr)
+            print("Skipped", path, file=sys.stderr)
             continue
         for key, counter in counts.items():
-            counter[str(row.get(key) or "(미상)")] += 1
+            counter[str(row.get(key) or "(unknown)")] += 1
         row["file"] = str(path.relative_to(args.clone))
         print(json.dumps(row, ensure_ascii=False))
     print(json.dumps(counts, ensure_ascii=False, indent=2), file=sys.stderr)

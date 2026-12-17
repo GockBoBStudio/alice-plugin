@@ -41,7 +41,7 @@ An independent reviewer provides a [verdict](verdict.md) and evidence without ch
    - Spec checks each acceptance and completion condition against gate output or direct execution and flags scope creep and extra features.
    - Standards checks CLAUDE.md guardrails and cautions. Suggest a unified form for duplicate mechanisms. Record smells as `block: false`.
 3. **Adversarial review on the first full review only**. Append the absolute row worktree path, diff range base..head and original row to [adversarial.md](adversarial.md) verbatim in a question file.
-   Use another model family. Select the first shell tool (`셸`) from `../autopilot/scripts/ask.sh --panel` and run `ask.sh --root <row-worktree> <tool> <question-file>`.
+   Use another model family. Select the first shell tool (labeled `Shell`) from `../autopilot/scripts/ask.sh --panel` and run `ask.sh --root <row-worktree> <tool> <question-file>`.
    If unavailable or unsuccessful (1 or 2), give the same file to a fresh Claude subagent.
    Record accepted findings under axis `adversarial`. Only evidenced high or medium findings qualify for `block: true`. Mark others `block: false`.
    After rework revisit only earlier findings and gates.

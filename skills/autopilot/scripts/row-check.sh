@@ -125,7 +125,7 @@ diff_base() {
   printf '%s\n' "$b"
 }
 # 문서만 바뀐 행: 설정 "docs check"가 있으면 검사 대신 그것(gate_pick, 계획이 바뀌었으면 plan-lint.sh). --full이면 고르지 않는다
-pick=검사
+pick=check
 if [ "$full" -eq 0 ]; then
   pbase=$(diff_base || true)
   if [ -n "$pbase" ]; then
@@ -141,16 +141,16 @@ if [ "$pick" = skip ]; then
   echo "row-check: 행 $row 은 문서만 바꿨다(docs check: skip): 검사를 건너뛴다"
   exit 0
 fi
-[ "$pick" = 검사 ] || { cmd="$pick_cmd"; echo "row-check: 행 $row 은 문서만 바꿨다: 검사 대신 문서 검사($cmd)"; }
+[ "$pick" = check ] || { cmd="$pick_cmd"; echo "row-check: 행 $row 은 문서만 바꿨다: 검사 대신 문서 검사($cmd)"; }
 error=""
-[ "$pick" != 검사 ] || gate_environment "$main_wt" "$wt" "$out" || exit 2
+[ "$pick" != check ] || gate_environment "$main_wt" "$wt" "$out" || exit 2
 if [ -n "$error" ]; then
   reason=${error%%$'\n'*}
   case "$error" in "ERROR env setup"*) stage=setup; log="$out-prep/output" ;; *) stage=doctor; log="$out-doctor/output" ;; esac
   printf 'row-check: %s\n' "$error" >&2; exit 3
 fi
 # 통합 필요: --full 없이 불렸으면 검사 전에 묻는다(커밋 hook이 같은 판정으로 unit 도장을 거부하기 전에 전체 검사를 고른다)
-if [ "$full" -eq 0 ] && [ "$pick" = 검사 ]; then
+if [ "$full" -eq 0 ] && [ "$pick" = check ]; then
   need_cmd=$("$here/ap-config.sh" --root "$main_wt" "needs full" 2>/dev/null) || need_cmd=""
   if [ -n "$need_cmd" ]; then
     base=$(diff_base || true)
@@ -198,7 +198,7 @@ if [ "$rc" -eq 0 ]; then
   rs set "$row" check_fails=0 || exit 2
   echo "row-check: 행 $row 검사 통과($cmd) ${took}초"
   # 검사 시간: 과거 통과(기준선)보다 크게 늘었거나 설정 "check target"을 넘었으면 경고 한 줄(check-time.sh). 문서 검사는 세지 않는다
-  if [ "$pick" = 검사 ]; then
+  if [ "$pick" = check ]; then
     target=$("$here/ap-config.sh" --root "$main_wt" --optional "check target" 2>/dev/null) || target=""
     "$here/check-time.sh" record "$(dirname "$state_dir")/check-times.tsv" "$key" "$took" "$row" ${target:+--target "$target"} |
       sed 's/^/row-check: /' || true

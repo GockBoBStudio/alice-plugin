@@ -1,22 +1,22 @@
 #!/bin/bash
-# plan-row.sh: 계획 파일 글(표준 입력)에서 한 행의 블록과 의존을 다룬다. 행 줄을 읽는 규칙은 ap-status.sh와 같다:
-#   "## Rows" 절 안(없으면 파일 전체), 코드 펜스(```) 밖의 "- [ ] [hold-<종류>(<사유>) ]<ID> …" 줄. 블록 = 그 행 줄과 바로 아래 들여 쓴
-#   하위 줄들(왜:·decision:·approved: 등, brief.sh와 같은 규칙).
-#   plan-row.sh strip <행>     그 행의 블록을 뺀 글을 표준 출력에
-#   plan-row.sh dropdep <행>   모든 행의 의존 목록에서 그 ID를 뺀다(비면 없음)
-#   plan-row.sh record <행>    PR 완료 기록: 블록이 있으면 strip하고 모든 경우에 dropdep한다
-#   plan-row.sh approval <행>  그 행 블록의 "approved:" 하위 줄을 낸다(사람·비용 인수 행의 사용자 승인. 에이전트는 쓰지 않는다)
-# exit 0 됨  1 승인 줄 없음(approval)  3 그 행이 없다(strip·approval)  2 쓰는 법 오류
+# plan-row.sh operates on a plan row's block and dependency references from stdin, using the same row syntax as ap-status.sh.
+#   Look in the "## Rows" section (or the whole file if absent), outside fenced code, for "- [ ] [hold-<kind>(<reason>) ]<ID> …".
+#   The block includes the row and its indented metadata (why, decision, approved, etc.), as in brief.sh.
+#   plan-row.sh strip <row> prints the plan with that row block removed.
+#   plan-row.sh dropdep <row> removes that ID from every dependency list. Empty lists become "none".
+#   plan-row.sh record <row> records PR completion by stripping the block if present and always dropping dependencies.
+#   plan-row.sh approval <row> prints the "approved:" line for the human or cost acceptance. Only users write that line.
+# Exit 0 on success, 1 for no approval line, 3 for a missing row (strip or approval), or 2 for invalid usage.
 main() {
 set -u
-[ $# -eq 2 ] || { echo "사용: plan-row.sh strip|dropdep|record|approval <행> < 계획 파일" >&2; exit 2; }
+[ $# -eq 2 ] || { echo "Usage: plan-row.sh strip|dropdep|record|approval <row> < plan-file" >&2; exit 2; }
 cmd="$1"; row="$2"
-case "$cmd" in strip|dropdep|record|approval) ;; *) echo "plan-row: 알 수 없는 명령 $cmd" >&2; exit 2 ;; esac
-[ -n "$row" ] || { echo "plan-row: 행이 비었다" >&2; exit 2; }
+case "$cmd" in strip|dropdep|record|approval) ;; *) echo "plan-row: Unknown command $cmd" >&2; exit 2 ;; esac
+[ -n "$row" ] || { echo "plan-row: Row ID is empty" >&2; exit 2; }
 tmp=$(mktemp "${TMPDIR:-/tmp}/plan-row.XXXXXX") || exit 2
 trap 'rm -f "$tmp"' EXIT
 cat > "$tmp" || exit 2
-# 마지막 줄에 줄바꿈이 없으면 그대로 둔다.
+# Preserve an unterminated final line.
 newlines=$(wc -l < "$tmp") || exit 2
 awk -v newlines="$newlines" -v id="$row" -v cmd="$cmd" '
   function dropdep(line, self,    mark,i,j,rest,n,d,k,left,removed,seen) {
