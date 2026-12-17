@@ -4,9 +4,7 @@ Source: two /alice:consult reviews and a dependency audit (2026-12-17). Decision
 Order: m5 (red gate removal) first, because every command-accept row needs a red record until it lands. Then m1-m4, m6-m9, and the English conversion last (it touches every file).
 
 ## 행
-- [ ] m9 GitHub 호스팅 runner 틀: 호스팅 runner용 나눈 job 틀(job마다 새 VM, 게이트는 토큰 없음, judge만 토큰, 플러그인은 job이 받는다)을 기본으로, self-hosted 틀은 강화 옵션. init이 고르게 하고 init SKILL의 개인 CI 방침 문구를 뺀다 — 인수: bash skills/autopilot/scripts/selftest.sh — 의존: 없음 — 영역: skills/review/github/**, skills/init/**, skills/autopilot/scripts/selftest.sh — 등급: 중
-  결정: 호스팅 기본 + self-hosted 옵션 (2026-12-17 사용자)
-- [ ] m10 설정 키·행 칸을 영어로: 설정 키(plan files·check 등), 행 칸(accept·depends·area·grade high/mid/low·caps·verify), 보류 접두, "## 행" 절 이름을 영어로 바꾸고 모든 스크립트·시험을 맞춘다. 저장소의 설정·계획 파일을 옮기는 스크립트(migrate-en)를 두고 이 저장소에 적용한다 — 인수: bash skills/autopilot/scripts/selftest.sh — 의존: m9 — 영역: skills/**, CLAUDE.md, docs/autopilot/**, .github/** — 등급: 상
+- [ ] m10 설정 키·행 칸을 영어로: 설정 키(plan files·check 등), 행 칸(accept·depends·area·grade high/mid/low·caps·verify), 보류 접두, "## 행" 절 이름을 영어로 바꾸고 모든 스크립트·시험을 맞춘다. 저장소의 설정·계획 파일을 옮기는 스크립트(migrate-en)를 두고 이 저장소에 적용한다 — 인수: bash skills/autopilot/scripts/selftest.sh — 의존: 없음 — 영역: skills/**, CLAUDE.md, docs/autopilot/**, .github/** — 등급: 상
   결정: 영어로 통일, 한국어 이름은 받지 않는다(옮기는 스크립트로 바꾼다) (2026-12-17 사용자)
 - [ ] m11 스킬·지시문·문서를 영어로: SKILL.md·executor·reviewer·verdict 등 지시문, README·SETUP·review/github README를 영어로. 검수 보고·판정 코멘트·최종 보고는 사용자 언어로 쓰라고 지시 — 인수: bash skills/autopilot/scripts/selftest.sh — 의존: m10 — 영역: skills/**, README.md, docs/** — 등급: 상
   결정: 내부는 영어, 검수·보고 출력은 사용자 언어 (2026-12-17 사용자)

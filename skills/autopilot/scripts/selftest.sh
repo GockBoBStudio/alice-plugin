@@ -11,7 +11,7 @@ unset GITHUB_EVENT_PATH GITHUB_EVENT_NAME
 # (dispatch.sh가 넣는 것)이 "메인" 쪽 시험에 섞이지 않게 지우고 시작한다.
 unset GIT_CONFIG_PARAMETERS AUTOPILOT_GIT_COMMON_DIR AUTOPILOT_EXECUTOR AUTOPILOT_ROW XDG_CONFIG_HOME CLAUDE_PROJECT_DIR CODEX_HOME
 here=$(cd "$(dirname "$0")" && pwd)
-NAMES=(report environment row-commit ap-config changeset rowstate status start brief brief-cautions brief-sources brief-check skill-text ap-run executor-hooks exec-tests dispatch dispatch-run dispatch-start claude-hook claude-quota review light verdict verdict-sink gh-review gh-review-pr gh-split plan-row pr-row merge merge-2 merge-record merge-record-2 merge-shrink doc-check row-check abort script-form script-live)
+NAMES=(report environment row-commit ap-config changeset rowstate status start brief brief-cautions brief-sources brief-check skill-text ap-run executor-hooks exec-tests dispatch dispatch-run dispatch-start claude-hook claude-quota review light verdict verdict-sink gh-review gh-review-pr gh-split gh-hosted plan-row pr-row merge merge-2 merge-record merge-record-2 merge-shrink doc-check row-check abort script-form script-live)
 fails=0
 sandbox=""
 cleanup() { [ -n "$sandbox" ] && rm -rf "$sandbox"; }
@@ -4353,6 +4353,48 @@ EOF
   expect "새 틀: runs-on에 Linux 라벨을 쓰지 않는다(배포 runner)" 0 "" sh -c '! grep -q "runs-on: .*Linux" "$1"' _ "$yml"
   expect "새 틀: judge는 취소가 아니면 돈다" 0 "!cancelled()" grep -F "!cancelled()" "$yml"
   git -C "$d" worktree remove --force "$pv" >/dev/null 2>&1 || true
+}
+
+t_gh-hosted() {
+  local yml="$here/../../review/github/alice-review-hosted.yml" layout
+  layout=$(awk '
+    /^jobs:$/ { jobs = 1; next }
+    jobs && /^[^ #]/ { jobs = 0 }
+    jobs && /^  [a-z-]+:$/ { job = $1; sub(/:$/, "", job); print job }
+    jobs && /^    (needs|runs-on):/ { sub(/^    /, ""); print }
+  ' "$yml") || { fails=$((fails+1)); return; }
+  expect "호스팅 틀: route → Linux·조건부 macOS → judge" 0 "" test "$layout" = 'route
+runs-on: ubuntu-latest
+gate-linux
+needs: route
+runs-on: ubuntu-latest
+gate-macos
+needs: route
+runs-on: macos-latest
+judge
+needs: [route, gate-linux, gate-macos]
+runs-on: ubuntu-latest'
+  expect "호스팅 틀: macOS 능력 행에만 macOS 게이트" 0 "" grep -Fx "    if: needs.route.outputs.macos == 'true'" "$yml"
+  expect "호스팅 틀: judge만 쓰기 권한·토큰을 받는다" 0 "" awk '
+    /^  [a-z-]+:$/ { judge = ($1 == "judge:") }
+    /^[[:space:]]*#/ { next }
+    /^permissions: \{\}$/ { deny = 1 }
+    /:[[:space:]]*(write|write-all)([[:space:]#]|$)/ {
+      if (!judge) exit 1
+      if ($1 == "contents:") write_contents = 1
+    }
+    /secrets[.\[]|github[.\[][^}]*token|(^|[[:space:]])(GH_TOKEN|GITHUB_TOKEN|CLAUDE_CODE_OAUTH_TOKEN|ANTHROPIC_API_KEY):/ {
+      if (!judge) exit 1
+      if ($1 == "GH_TOKEN:") github_token = 1
+      if ($1 == "CLAUDE_CODE_OAUTH_TOKEN:") claude_token = 1
+    }
+    END { if (!deny || !write_contents || !github_token || !claude_token) exit 1 }
+  ' "$yml"
+  expect "호스팅 틀: 모든 checkout은 인증을 남기지 않는다" 0 "" awk '
+    /uses: actions\/checkout@/ { checkouts++ }
+    /^[[:space:]]+persist-credentials: false$/ { disabled++ }
+    END { exit !(checkouts && checkouts == disabled) }
+  ' "$yml"
 }
 
 # t_gh-review-pr: PR 모드에 필요한 gh-review.sh의 동작(완료 기록, 사람·비용 인수 승인, 대상이 움직이면 병합 보류)

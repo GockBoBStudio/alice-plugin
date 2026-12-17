@@ -1,0 +1,173 @@
+# GitHub 호스팅 검수 틀. 프로젝트의 .github/workflows/에 검수 틀 하나를 복사해 쓴다.
+# route → gate-linux · gate-macos(macOS 능력 행만) → judge. 각 job은 새 VM에서 돈다.
+# 게이트는 PR 코드를 실행한다. checkout에만 읽기 권한을 쓰고 자격 증명을 남기지 않는다.
+# 저장소 Secret CLAUDE_CODE_OAUTH_TOKEN(claude setup-token)은 judge의 검수 단계에서 읽는다.
+# vars.ALICE_PLUGIN_REF로 신뢰하는 플러그인 커밋·태그를 고를 수 있다.
+name: alice review
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions: {}
+
+concurrency:
+  group: alice-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  ALICE_PLUGIN_REF: ${{ vars.ALICE_PLUGIN_REF || '6815224d5b2de1c38ba12cd6ab53d459e96d7b5c' }}
+
+defaults:
+  run:
+    shell: bash
+    working-directory: project
+
+jobs:
+  route:
+    if: github.event.pull_request.draft == false && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      macos: ${{ steps.route.outputs.macos }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: project
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: GockBoBStudio/alice-plugin
+          ref: ${{ env.ALICE_PLUGIN_REF }}
+          path: alice-plugin
+          persist-credentials: false
+      - name: 능력 판별
+        id: route
+        run: |
+          "$GITHUB_WORKSPACE/alice-plugin/skills/review/github/gh-review.sh" route --dir .
+
+  gate-linux:
+    needs: route
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: project
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: GockBoBStudio/alice-plugin
+          ref: ${{ env.ALICE_PLUGIN_REF }}
+          path: alice-plugin
+          persist-credentials: false
+      # 프로젝트의 검사·인수에 필요한 도구 설치는 init이 diff로 제안한다.
+      - name: alice 게이트
+        run: |
+          "$GITHUB_WORKSPACE/alice-plugin/skills/review/github/gh-review.sh" gate --platform linux --dir . --out "$RUNNER_TEMP/alice-gate"
+      - name: 게이트 결과
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: alice-gate-linux
+          path: ${{ runner.temp }}/alice-gate/gate-linux
+          if-no-files-found: ignore
+          retention-days: 30
+          overwrite: true
+
+  gate-macos:
+    needs: route
+    if: needs.route.outputs.macos == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: project
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: GockBoBStudio/alice-plugin
+          ref: ${{ env.ALICE_PLUGIN_REF }}
+          path: alice-plugin
+          persist-credentials: false
+      - name: alice 게이트
+        run: |
+          "$GITHUB_WORKSPACE/alice-plugin/skills/review/github/gh-review.sh" gate --platform macos --dir . --out "$RUNNER_TEMP/alice-gate"
+      - name: 게이트 결과
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: alice-gate-macos
+          path: ${{ runner.temp }}/alice-gate/gate-macos
+          if-no-files-found: ignore
+          retention-days: 30
+          overwrite: true
+
+  judge:
+    needs: [route, gate-linux, gate-macos]
+    # 게이트 실패·건너뜀도 판정한다. 새 push로 취소된 실행은 건너뛴다.
+    if: "!cancelled() && github.event.pull_request.draft == false && github.event.pull_request.head.repo.full_name == github.repository"
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: write   # 사람이 병합하려면 read로 바꾸고 아래 --merge-on-pass를 뺀다.
+      pull-requests: write
+      checks: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: project
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: GockBoBStudio/alice-plugin
+          ref: ${{ env.ALICE_PLUGIN_REF }}
+          path: alice-plugin
+          persist-credentials: false
+      - name: Claude Code 설치
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL https://claude.ai/install.sh | bash
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Linux 게이트 결과 받기
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: alice-gate-linux
+          path: ${{ runner.temp }}/alice-gates/linux
+      - name: macOS 게이트 결과 받기
+        if: needs.route.outputs.macos == 'true'
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: alice-gate-macos
+          path: ${{ runner.temp }}/alice-gates/macos
+      - name: alice 검수
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/alice-gates"
+          rc=0
+          "$GITHUB_WORKSPACE/alice-plugin/skills/review/github/gh-review.sh" judge --gates "$RUNNER_TEMP/alice-gates" --dir . --out "$RUNNER_TEMP/alice-review" --merge-on-pass || rc=$?
+          if [ "$rc" -eq 10 ]; then echo "::notice title=alice 검수::ESCALATE: 사람 결정이 필요하다(라벨 alice:결정-필요, PR 코멘트). 병합은 사람이 한다"; exit 0; fi
+          exit "$rc"
+      - name: 검수 기록
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: alice-review-${{ github.event.pull_request.number }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/alice-review
+          if-no-files-found: ignore
+          retention-days: 30
