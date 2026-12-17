@@ -86,14 +86,14 @@ t_environment() {
   expect "검수 진단 ERROR" 3 "SDK없음" env_review
   vf=$(ls -t "$sandbox/envst/verdicts/RW1/"*.json | head -1)
   expect "진단 기록·오류 끝줄 보존" 0 true jq -e '.gates.doctor.exit == 2 and .gates.check == null and (.error | contains("SDK없음"))' "$vf"
-  expect "환경 오류를 FAIL로 확정하지 못한다" 2 "ERROR" "$here/verdict.sh" finalize "$vf" FAIL --sink none
+  expect "환경 오류를 FAIL로 확정하지 못한다" 2 "ERROR" "$here/verdict.sh" --root "$d" finalize "$vf" FAIL --sink none
   env_cfg 'echo alice: 전제 없음: GUI >&2; exit 2'
   expect "make가 바꾼 exit 2도 표지로 판정" 10 "alice: 전제 없음: GUI" env_row
   expect "ERROR·ESCALATE는 누적 FAIL 유지" 0 1 "$here/rowstate.sh" --state-dir "$sd" get RW1 check_fails
   expect "검사 표지는 검수도 ESCALATE" 10 "alice: 전제 없음: GUI" env_review
   vf=$(ls -t "$sandbox/envst/verdicts/RW1/"*.json | head -1)
-  expect "표지를 FAIL로 확정하지 못한다" 2 "ESCALATE" "$here/verdict.sh" finalize "$vf" FAIL --sink none
-  expect "표지로 확정" 10 "final.json" "$here/verdict.sh" finalize "$vf" ESCALATE --sink none
+  expect "표지를 FAIL로 확정하지 못한다" 2 "ESCALATE" "$here/verdict.sh" --root "$d" finalize "$vf" FAIL --sink none
+  expect "표지로 확정" 10 "final.json" "$here/verdict.sh" --root "$d" finalize "$vf" ESCALATE --sink none
   expect "표지 줄 그대로" 0 true jq -e '.note == "alice: 전제 없음: GUI"' "${vf%.json}.final.json"
   echo .prepared >> "$d/.gitignore"
   env_cfg true '환경 준비=touch .prepared' '환경 진단=test -f .prepared && echo 도구없음; exit 1'
