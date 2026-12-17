@@ -299,13 +299,13 @@ printf '\n## Guardrails (CLAUDE.md `## %s`)\n%s\n' "$guard_title" "$guard"
 printf '\n## Tests\n'
 if [ "$prmode" = github-pr ]; then
   scope=""; [ -z "$exec_tests" ] || scope=$(printf ' (`executor tests`: %s)' "$(cmd_list "$exec_tests")")
-  printf -- '- PR mode: the PR runs `check` and the full tests. Run locally only the tests you wrote or changed and related tests the test tool scopes from changed paths%s. Never search for related tests. Skip row acceptance identical to `check`; run other acceptance and report results.\n' "$scope"
+  printf -- '- PR mode: the PR runs `check` and the full tests. Locally run only the tests that exercise your diff: test files in the diff and tests the test tool selects from the diff'\''s paths%s. Never search for other tests. Skip row acceptance identical to `check`; run other acceptance and report results.\n' "$scope"
 elif [ -n "$exec_tests" ]; then
-  printf -- '- Allowed test commands (`executor tests`): %s. Run these only for changed packages or files. Run row acceptance and report results.\n' "$(cmd_list "$exec_tests")"
+  printf -- '- Allowed test commands (`executor tests`): %s. Point them only at the diff'\''s paths. Run row acceptance and report results.\n' "$(cmd_list "$exec_tests")"
 else
-  printf -- '- Run only tests for changed packages or files and the row acceptance command.\n'
+  printf -- '- Run only the tests that exercise your diff and the row acceptance command.\n'
 fi
-[ -z "$base_tests" ] || printf -- '- Always run before finishing regardless of changed packages (`baseline tests`): %s.\n' "$(cmd_list "$base_tests")"
+[ -z "$base_tests" ] || printf -- '- Always run before finishing regardless of the diff (`baseline tests`): %s.\n' "$(cmd_list "$base_tests")"
 [ -z "$exec_tests$base_tests" ] || printf -- '- Run the listed tests exactly as written, without leading `cd` or `&&`, pipes or redirections. Executor permissions allow only these forms. Sandboxed executors can run only these commands outside the sandbox for port and browser tests.\n'
 printf -- '- Do not run full checks. The main agent runs them one at a time.\n'
 printf '\n## Working rules\n'

@@ -570,16 +570,16 @@ t_brief() {
   expect "Omit the project section describing full checks" 1 "" grep -qF "Require a check stamp before committing." "$out"
   expect "Omit the full check command" 1 "" grep -qF "make verify" "$out"
   expect "Include executor test commands" 0 "" grep -qF '`go test`, `dart format`' "$out"
-  expect "Preserve instructions to test changed packages and files" 0 "" grep -qF 'Run these only for changed packages or files. Run row acceptance and report results.' "$out"
-  expect "Always include a configured baseline test command" 0 "" grep -qxF -- "- Always run before finishing regardless of changed packages (\`baseline tests\`): \`go test ./x -count=1 -run '^TestR$|^TestS$'\`, \`go -C server test ./y -count=1\`." "$out"
+  expect "Point executor tests only at the diff's paths" 0 "" grep -qF 'Point them only at the diff'"'"'s paths. Run row acceptance and report results.' "$out"
+  expect "Always include a configured baseline test command" 0 "" grep -qxF -- "- Always run before finishing regardless of the diff (\`baseline tests\`): \`go test ./x -count=1 -run '^TestR$|^TestS$'\`, \`go -C server test ./y -count=1\`." "$out"
   expect "Assign the full check to the main agent" 0 "" grep -qF "Do not run full checks" "$out"
   cp "$sandbox/CLAUDE.md" "$sandbox/CLAUDE.md.local"
   sed -i.bak '/^- `guardrails`/a\
 - `review env`: `github-pr`
 ' "$sandbox/CLAUDE.md" && rm -f "$sandbox/CLAUDE.md.bak"
   brief R5 > "$out" 2>&1
-  expect "PR mode limits local tests to written, changed and tool-scoped related tests" 0 "" grep -qF 'Run locally only the tests you wrote or changed and related tests the test tool scopes from changed paths (`executor tests`: `go test`, `dart format`). Never search for related tests.' "$out"
-  expect "PR mode drops the instruction to run acceptance blindly" 1 "" grep -qF 'Run these only for changed packages or files. Run row acceptance and report results.' "$out"
+  expect "PR mode limits local tests to those exercising the diff" 0 "" grep -qF 'Locally run only the tests that exercise your diff: test files in the diff and tests the test tool selects from the diff'"'"'s paths (`executor tests`: `go test`, `dart format`). Never search for other tests.' "$out"
+  expect "PR mode omits the local-mode test instruction" 1 "" grep -qF 'Point them only at the diff'"'"'s paths. Run row acceptance and report results.' "$out"
   mv "$sandbox/CLAUDE.md.local" "$sandbox/CLAUDE.md"
   expect "Include working rules" 0 "" grep -qxF "## Working rules" "$out"
   expect "Include instructions for failed intent checks" 0 "" grep -qF "Never change checks or exception markers" "$out"

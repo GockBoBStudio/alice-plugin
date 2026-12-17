@@ -76,7 +76,7 @@ Never implement directly or review rows in batches. `brief.sh` includes the [wor
 
 ## 3b. PR mode (`review env` set to `github-pr`)
 
-Keep §3 steps 1–2 (delegate, confirm changes, commit). Run no `check` or `full check` locally. Executors test only their own and tool-scoped related tests. The [PR review job](../review/github/README.md) handles review and merging in place of steps 3–5. Skip duplicate local review.
+Keep §3 steps 1–2 (delegate, confirm changes, commit). Run no `check` or `full check` locally. Executors run only the tests that exercise their diff. The [PR review job](../review/github/README.md) handles review and merging in place of steps 3–5. Skip duplicate local review.
 
 1. Save the submission report (changes, acceptance results, remaining work and T2 decision lines) in a fresh `mktemp -d` directory. Run `pr-row.sh submit <row> --report <file>`. On 31 (`serial prs`, another row pr-pending) leave this row committed. Submit one at a time after the earlier wait finishes. If it merged, run `pr-row.sh update <row>`, then `row-check.sh <row>` before submit. Serialize submission only. Implementation and checks remain parallel. Resubmit to the same PR after rework.
 2. Immediately after submit in the same turn, launch `pr-row.sh wait <row>` in the background and end the turn. This is mandatory. Follow the exit code.
