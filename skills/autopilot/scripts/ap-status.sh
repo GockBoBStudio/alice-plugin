@@ -288,7 +288,7 @@ EOF
 summary=$(printf '%s\n' "$plan" | awk -F'\t' 'NF { k = ($2 == "-") ? "열림" : "보류"; n[k]++ } END { for (k in n) printf "%s %d  ", k, n[k] }')
 echo "대상 브랜치: $target / 상태 디렉터리: $state_dir"
 echo "계획 행: ${summary:-없음}(표에는 기록·브랜치가 있는 행만. 실행 가능한 행은 --next)"
-{ printf '행\t계획\t기록\t브랜치\t끝\tworktree\tpid\t판정\n'; printf '%s' "$rows_out"; } | column -t -s $'\t'
+{ printf '행\t계획\t기록\t브랜치\t끝\tworktree\tpid\t판정\n'; printf '%s' "$rows_out"; } | sed $'s/\t/  /g'
 if [ "$nprob" -gt 0 ]; then
   echo "어긋남 $nprob 건:"
   printf '%s' "$problems" | sed 's/^/  /'

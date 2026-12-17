@@ -1,7 +1,7 @@
 # autopilot 도입
 
 - [ ] 설치는 [README](../../README.md)를 따른다. 설치·갱신 뒤 새 세션에서 `/alice:init`을 실행하면 실제 플러그인 루트와 허용 목록 제안이 나온다. 플러그인 루트에는 `.claude-plugin/plugin.json`이 있다.
-- [ ] 상태줄(선택)은 `/alice:init`의 제안에서 실제 경로가 든 `statusLine`을 `~/.claude/settings.json`에 넣는다. 쓰던 상태줄 명령이 있으면 `command` 앞에 `ALICE_STATUSLINE_BASE='<그 명령>' `을 붙인다. 상태줄을 설정하지 않으면 Claude 잔량을 보지 않고 쓴다.
+- [ ] 상태줄(선택)은 `/alice:init`의 제안에서 실제 경로가 든 `statusLine`을 `~/.claude/settings.json`에 넣는다. 쓰던 상태줄 명령이 있으면 `command` 앞에 `ALICE_STATUSLINE_BASE='<그 명령>' `을 붙인다. 상태줄 캐시가 없거나 API 키 사용 등으로 `rate_limits` 정보가 비어 있으면 Claude를 잔량 확인 없이 쓴다.
 - [ ] 계획 파일: 행 형식은 `scripts/ap-config.sh --table`의 `계획 파일` 줄이고, 줄 끝에 `— 영역: <glob> — 등급: 상|중|하`를 더한다. 등급이 없으면 `dispatch.sh`가 거부한다(계획 형식 검사가 없는 프로젝트만 `--grade`). 공통 형식은 `scripts/plan-lint.sh`가, 프로젝트 고유 규칙은 프로젝트 `검사`·`문서 검사`가 검사한다.
 - [ ] 모델 표: `~/.config/alice/models.tsv`에 쓸 도구와 모델을 적는다(`/alice:init`이 제안한다). 탭으로 나눈 `도구 상 중 자문` 칸(끝에 `하`를 더할 수 있다)이고 쓰지 않을 역할은 `-`. 실행자는 주간 잔량이 가장 많은 도구부터 쓴다. 예:
 
@@ -21,7 +21,9 @@
   프로젝트 CI는 플러그인이 정하지 않는다. `검사 check`에 적을 check job은 모든 PR에서 시작해야 한다(`paths-ignore` 대신 단계 안에서 건너뛴다): [PR CI 만들기](../review/github/README.md#pr-ci-만들기-검사-check의-정본).
 - [ ] 준비·진단 실패와 기계 전제 부족의 판정은 [verdict.md](../review/verdict.md#환경-error와-전제-없음)를 따른다.
 - [ ] CLAUDE.md 보호 원칙 절: `보호 원칙` 키에 적은 제목으로 `## <제목>` 절을 만들고 실행자 브리프에 항상 넣을 규칙을 적는다. 없거나 비면 `ap-start.sh`가 막는다(exit 2).
-- [ ] `scripts/ap-start.sh`가 exit 0인지 본다(설정·hook·무시 목록 등을 확인하고 고칠 줄을 낸다).
+- [ ] `git`, `jq`, `perl`, `python3`를 설치하고 PATH에 둔다. `scripts/ap-start.sh`는 누락된 도구를 알리고 exit 2로 멈춘다. 설치 뒤 Claude Code의 Bash 도구로 실행해 exit 0인지 본다. 설정, hook 등록, 최근 60초 이내 판정 완료 표지, 무시 목록 등을 확인한다. 표지는 사용자 캐시에 공유되므로 세션별 동작을 보증하는 데에는 쓸 수 없다.
+- [ ] Claude Code의 `PreToolUse` hook은 본 worktree의 CLAUDE.md에 `## autopilot` 절이 있는 프로젝트에서 동작하는 보조 장치다. Bash 명령에서 인식한 Git hook 건너뛰기와 `git branch -D`를 거부한다. Claude 서브에이전트의 커밋·푸시·병합, 설정된 전체 검사(해당 실행자의 행 인수 명령은 허용), 보호 경로를 지우거나 옮기는 명령도 거부한다. 행 상태가 있는 저장소의 본 worktree, 기록된 행 worktree와 그 Git 항목, `.autopilot/`이 보호 대상이다. Agent·SendMessage에서는 행 위임 프롬프트가 발송 대기 기록과 어긋날 때 경고만 한다.
+  REPL이나 외부 셸 실행은 이 hook을 거치지 않는다. Bash 호출에서도 별도 스크립트 안의 동작과 분석 시점에 알 수 없는 명령·경로는 그대로 진행한다. 입력 해석 오류나 시간 초과로 판정을 마치지 못하면 호출을 통과시키고 완료 표지를 갱신하지 않는다. Bash의 행 기록 조회가 불완전하면 확인할 수 있는 범위에서 판정하되 표지는 갱신하지 않는다. Git hook을 설치한 프로젝트의 검사 도장 강제는 Git hook이 맡는다.
 - [ ] codex 실행자: `dispatch.sh`가 설정 `실행자 시험`·`기준선 시험`으로 `${CODEX_HOME:-~/.codex}/rules/alice-*.rules`를 다시 써서 그 명령만 샌드박스 밖에서 돌게 한다. codex는 rules 디렉터리의 파일을 모두 읽으므로 이 기계의 다른 codex 세션에서도 그 명령이 샌드박스 밖으로 돈다: 시험 명령은 좁게 적는다. 파일은 다음 codex 실행 때 다시 생긴다. 시험 명령을 없애면 지워지고, 저장소를 옮기거나 지우면 옛 파일을 직접 지운다.
 - [ ] 사용자 값: 도구를 부르는 법을 바꾸거나 새 도구를 더하려면 `~/.config/alice/executors.tsv`에 그 줄만 적는다(같은 이름 줄을 통째로 덮는다, 형식은 `executors.tsv` 머리 주석). 새 도구는 모델 표에도 켜야 쓰인다. agy의 5시간 잔량 기준은 `~/.config/alice/quota.json`(`{"min_5h": 90}`).
 

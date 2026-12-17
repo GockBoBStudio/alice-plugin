@@ -11,7 +11,7 @@ unset GITHUB_EVENT_PATH GITHUB_EVENT_NAME
 # (dispatch.sh가 넣는 것)이 "메인" 쪽 시험에 섞이지 않게 지우고 시작한다.
 unset GIT_CONFIG_PARAMETERS AUTOPILOT_GIT_COMMON_DIR AUTOPILOT_EXECUTOR AUTOPILOT_ROW XDG_CONFIG_HOME CLAUDE_PROJECT_DIR CODEX_HOME
 here=$(cd "$(dirname "$0")" && pwd)
-NAMES=(report environment row-commit ap-config changeset rowstate status start brief brief-cautions brief-sources brief-check skill-text ap-run executor-hooks exec-tests dispatch dispatch-run dispatch-start claude-hook review verdict verdict-sink gh-review gh-review-pr gh-split plan-row pr-row merge merge-2 merge-record merge-record-2 merge-shrink doc-check row-check abort script-form script-live)
+NAMES=(report environment row-commit ap-config changeset rowstate status start brief brief-cautions brief-sources brief-check skill-text ap-run executor-hooks exec-tests dispatch dispatch-run dispatch-start claude-hook claude-quota review verdict verdict-sink gh-review gh-review-pr gh-split plan-row pr-row merge merge-2 merge-record merge-record-2 merge-shrink doc-check row-check abort script-form script-live)
 fails=0
 sandbox=""
 cleanup() { [ -n "$sandbox" ] && rm -rf "$sandbox"; }
@@ -851,12 +851,27 @@ t_start() {
   models_fixture > "$XDG_CONFIG_HOME/alice/models.tsv"
   for i in agy cursor-agent codex; do ln -sf "$(type -P true)" "$sandbox/startbin/$i"; done
   local oldpath="$PATH"; PATH="$sandbox/startbin:$PATH"
+  local minimal="$sandbox/minimal-path"
+  mkdir -p "$minimal"
+  for i in awk basename cat cut date dirname git grep head jq perl python3 sed sort tr; do
+    ln -s "$(type -P "$i")" "$minimal/$i"
+  done
+  for i in git jq perl python3; do
+    mv "$minimal/$i" "$minimal/$i.off"
+    expect "필수 도구 $i 없음 → 설치 안내와 exit 2" 2 "필수 도구 없음: $i." env PATH="$minimal" "$as" --no-sleep-guard
+    mv "$minimal/$i.off" "$minimal/$i"
+  done
   cat > "$q" <<'JSON'
 {"codex":{"eligible":false,"reason":"주간 사용 89% > 허용 85.7%","five_hour_used_pct":0,"weekly_used_pct":89,"weekly_allowed_used_pct":85.7},
  "agy":{"eligible":true,"reason":"통과","five_hour_remaining_pct":98,"weekly_used_pct":10,"weekly_allowed_used_pct":42.9},
  "claude":{"eligible":true,"reason":"통과","five_hour_used_pct":5,"weekly_used_pct":47,"weekly_allowed_used_pct":57.1}}
 JSON
-  out=$("$as" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd" 2>&1)
+  out=$(PATH="$sandbox/startbin:$minimal" "$as" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd" 2>&1)
+  if [ "$?" = 0 ] && [[ "$out" == *"gpt-6.3-astra@medium"*"행  계획  기록"* ]]; then
+    echo "ok   column 없이 모델·잔량·행 상태 표를 출력한다"
+  else
+    echo "FAIL column 없는 시작 점검: $out"; fails=$((fails+1))
+  fi
   [ "$(printf '%s\n' "$out" | awk '/^== 실행자 잔량/ { on = 1; next } /^==/ { on = 0 } on' | grep -cE '^(agy|grok|codex|claude) ')" = 4 ] && echo "ok   잔량 표는 실행자 4행" || { echo "FAIL 잔량 표 행 수: $out"; fails=$((fails+1)); }
   case "$out" in *"grok"*"조회 실패"*) echo "ok   응답에 없는 실행자는 조회 실패 행" ;; *) echo "FAIL grok 조회 실패 행 없음: $out"; fails=$((fails+1)) ;; esac
   expect "잔량 판정 불가" 0 "불가" "$as" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd"
@@ -898,7 +913,7 @@ JSON
   expect "hook 표지가 낡으면 → exit 10(새 세션)" 10 "hook이 이 세션에 로드되지 않았다: 새 세션을 열어라" env HOME="$sandbox/nohome" "$as" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd"
   rm -f "$XDG_CACHE_HOME/alice/hook-seen"
   expect "hook 표지가 없으면 → exit 10(새 세션)" 10 "hook이 이 세션에 로드되지 않았다: 새 세션을 열어라" env HOME="$sandbox/nohome" "$as" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd"
-  printf '{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"x"}]}]}}\n' | env XDG_CACHE_HOME="$XDG_CACHE_HOME" "$here/claude-hook.sh" >/dev/null
+  jq -cn --arg cwd "$d" '{tool_name:"Bash",cwd:$cwd,tool_input:{command:"git status"}}' | "$here/claude-hook.sh" >/dev/null
   expect "claude-hook.sh가 남긴 표지로 등록됨" 0 "등록됨(Bash·Agent·SendMessage)" env HOME="$sandbox/nohome" "$as" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd"
   cp -R "$here/../../../.claude-plugin" "$here/../../../hooks" "$pc/"
   expect "플러그인 사본의 hooks.json도 등록으로 센다" 0 "등록됨(Bash·Agent·SendMessage)" env HOME="$sandbox/nohome" "$pas" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd"
@@ -1671,6 +1686,27 @@ t_dispatch-start() {
   rm -f "$st/R12.json"
 }
 
+t_claude-quota() {
+  local home="$sandbox/quota-home" input data
+  input="$home/.claude/cache/statusline-input.json"
+  mkdir -p "$(dirname "$input")"
+  check_claude_quota() (
+    set -o pipefail
+    HOME="$home" XDG_CONFIG_HOME="$home/.config" python3 -I "$here/agent-quota.py" --only claude | jq -e "$1"
+  )
+  for data in '{}' '{"rate_limits":null}' '{"rate_limits":{}}'; do
+    printf '%s\n' "$data" > "$input"
+    expect "Claude 잔량 정보 없음: $data 통과" 0 "true" check_claude_quota \
+      '.claude | .eligible and .unmetered and (has("recheck_at") | not) and (.reason | contains("잔량 정보 없음"))'
+  done
+  printf '%s\n' '{"rate_limits":{"five_hour":{}}}' > "$input"
+  expect "Claude 주간 창이 빠진 잔량 응답은 불가" 0 "true" check_claude_quota '.claude.eligible == false'
+  printf '{"rate_limits":{"seven_day":{"used_percentage":95,"resets_at":%s}}}\n' \
+    "$(( $(date +%s) + 7 * 86400 ))" > "$input"
+  expect "Claude 주간 허용량을 넘긴 측정값은 불가" 0 "true" check_claude_quota \
+    '.claude | .eligible == false and .weekly_remaining_pct == 5 and .recheck_at > 0'
+}
+
 t_claude-hook() {
   local h="$here/claude-hook.sh" d="$sandbox/hook-proj"
   # hk <tool> <agent_id|-> <명령 또는 프롬프트>: PreToolUse JSON을 stdin으로 넣고 hook의 stdout과 exit를 "exit=N <출력>"으로 낸다
@@ -1717,7 +1753,16 @@ t_claude-hook() {
   rm -rf "$other" "$plain"
 
   chk "git commit --no-verify 거부" '"permissionDecision": "deny"' "$(hk Bash - 'git commit --no-verify -m x')"
+  local failed_cache="$sandbox/failed-hook-cache" real_perl
+  real_perl=$(command -v perl)
+  mkdir -p "$sandbox/badscan"
+  printf '#!/bin/bash\n[ "$1" = -e ] || exit 1\nexec "$REAL_PERL" "$@"\n' > "$sandbox/badscan/perl"
+  chmod +x "$sandbox/badscan/perl"
+  chk "Perl 명령 판정 실패는 통과" '' "$(XDG_CACHE_HOME="$failed_cache" REAL_PERL="$real_perl" PATH="$sandbox/badscan:$PATH" hk Bash - 'git commit --no-verify -m x')"
+  expect "Perl 명령 판정 실패는 hook-seen을 남기지 않는다" 0 "" test ! -e "$failed_cache/alice/hook-seen"
+  rm -f "$XDG_CACHE_HOME/alice/hook-seen"
   chk "거부 메시지가 고칠 방법을 말한다" 'make verify로 도장을' "$(hk Bash - 'git commit -m x --no-verify')"
+  expect "거부 판정도 hook-seen을 남긴다" 0 "" test -s "$XDG_CACHE_HOME/alice/hook-seen"
   chk "git commit -n 거부" '--no-verify 금지' "$(hk Bash - 'git commit -n -m x')"
   chk "git push --no-verify 거부" '--no-verify 금지' "$(hk Bash - 'git -C /x push --no-verify origin main')"
   chk "git -c core.hooksPath 거부" 'core.hooksPath 금지' "$(hk Bash - 'git -c core.hooksPath=/dev/null commit -m x')"
@@ -1752,7 +1797,13 @@ git push origin x')"
   chk "REPL: git branch -D 통과" '' "$(hk REPL - 'git branch -D x')"
   chk "모르는 도구 이름은 통과" '' "$(hk Edit - 'git commit --no-verify')"
   # fail open
-  chk "깨진 JSON은 통과" '' "exit=0 $(printf 'not json{' | "$h" 2>&1)"
+  local malformed
+  malformed=$(printf 'not json{' | XDG_CACHE_HOME="$failed_cache" "$h" 2>&1)
+  chk "깨진 JSON은 통과" '' "exit=$? $malformed"
+  expect "깨진 JSON은 hook-seen을 남기지 않는다" 0 "" test ! -e "$failed_cache/alice/hook-seen"
+  malformed=$(printf '{}' | XDG_CACHE_HOME="$failed_cache" "$h" 2>&1)
+  chk "도구 이름이 없는 JSON은 통과" '' "exit=$? $malformed"
+  expect "도구 이름이 없는 JSON은 hook-seen을 남기지 않는다" 0 "" test ! -e "$failed_cache/alice/hook-seen"
   chk "빈 입력은 통과" '' "exit=0 $(printf '' | "$h" 2>&1)"
   # D4: Agent·SendMessage를 dispatch.sh의 Claude 발송 대기(pending_sha)와 대조한다(경고만, 거부 아님)
   local brief_p='<!-- brief.sh 행=R2 계획=x.md -->
@@ -1838,6 +1889,11 @@ MD
   mkdir -p "$d-wt/server/tmp" "$sandbox/hk-other" "$sandbox/hk-ghost"
   printf '{"row":"R8","status":"진행","worktree":"%s"}\n' "$sandbox/hk-ghost" > "$d/.autopilot/rows/R8.json"
   printf '{"row":"R9","status":"진행","worktree":"%s"}\n' "$d-wt" > "$d/.autopilot/rows/R9.json"
+  printf '{invalid\n' > "$d/.autopilot/rows/Zbad.json"
+  chk "깨진 행 기록이 있어도 알려진 보호 경로는 거부" "$W" "$(XDG_CACHE_HOME="$failed_cache" hk Bash sub1 "rm -rf $d-wt")"
+  chk "깨진 행 기록이 있어도 확인하지 못한 인수는 거부" '전체 검사(make verify)' "$(XDG_CACHE_HOME="$failed_cache" hk Bash sub1 'make verify')"
+  expect "깨진 행 기록을 읽은 hook은 hook-seen을 남기지 않는다" 0 "" test ! -e "$failed_cache/alice/hook-seen"
+  rm -f "$d/.autopilot/rows/Zbad.json"
   chk "사고 꼴: 저장소 밖 cwd에서 행 worktree들의 조상을 rm -rf 거부" "$W" "$(HKCWD=/ CLAUDE_PROJECT_DIR="$d" hk Bash sub1 "rm -rf $sandbox")"
   chk "프로젝트 디렉터리 없이도 대상이 든 저장소에서 보호 경로를 모은다" "$W" "$(HKCWD=/ hk Bash sub1 "rm -rf $d-wt")"
   chk "본 worktree에서 다른 행 worktree를 rm -rf 거부" "$W" "$(hk Bash sub1 "rm -rf $d-wt")"
@@ -1958,9 +2014,11 @@ EOF')"
   mkdir -p "$sandbox/slowjq" && printf '#!/bin/sh\nsleep 4\n' > "$sandbox/slowjq/jq" && chmod +x "$sandbox/slowjq/jq"
   local t0 t1 so
   t0=$(date +%s)
+  rm -f "$XDG_CACHE_HOME/alice/hook-seen"
   so=$(printf '{"tool_name":"Bash","agent_id":"a","tool_input":{"command":"make verify"}}' | PATH="$sandbox/slowjq:$PATH" AP_HOOK_TIMEOUT=1 perl -e 'alarm 5; exec @ARGV' "$h" 2>&1); rc=$?
   t1=$(date +%s)
   if [ "$rc" = 0 ] && [ -z "$so" ] && [ $((t1 - t0)) -le 3 ]; then echo "ok   시간 한도를 넘긴 판정은 통과(fail open)"; else echo "FAIL 시간 한도 fail open: rc=$rc 출력='$so' $((t1 - t0))초"; fails=$((fails+1)); fi
+  expect "시간 한도를 넘긴 판정은 hook-seen을 남기지 않는다" 0 "" test ! -e "$XDG_CACHE_HOME/alice/hook-seen"
   git -C "$d" worktree remove --force "$d-wt"
   rm -rf "$d" "$d-wt"
   # 보조임을 고정: 1차 층(git hook·brief.sh 시험)은 이 스크립트를 부르지 않는다(ap-start.sh는 등록을 확인할 뿐 부르지 않는다)

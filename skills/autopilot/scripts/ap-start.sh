@@ -1,13 +1,14 @@
 #!/bin/bash
 # ap-start.sh [--root <dir>] [--session-pid <pid>] [--no-sleep-guard] [--quota-json <파일>] [--state-dir <dir>]
-# autopilot 시작 점검 한 번: 설정 검사 → 실행자 잔량 표 → 절전 방지(B3) → 도장 hook 설치 확인 → claude-hook 등록·상태 무시 확인
+# autopilot 시작 점검 한 번: 필수 도구 → 설정 검사 → 실행자 잔량 표 → 절전 방지(B3) → 도장 hook 설치 확인 → claude-hook 등록·상태 무시 확인
 #   → 검수 환경(PR 모드면 gh·origin·검수 workflow·대상 브랜치가 origin에 앞서지 않음) → ap-status.sh.
 #   exit 0  전부 통과
 #   exit 10 사람이 볼 것이 있다(도장 hook 미설치, claude-hook 미등록, .autopilot/이 git에 무시되지 않음, PR 모드 준비 부족, 행 상태 어긋남)
 # claude-hook 등록: 프로젝트 .claude/settings.json·settings.local.json, ~/.claude/settings.json·켜진 플러그인 hooks/hooks.json의 hooks.PreToolUse 가운데
 #   명령이 claude-hook.sh인 항목의 matcher가 Bash·Agent·SendMessage를 모두 받아야 하고(정규식 전체 일치, 빈 값·*는 모두), 이 세션에서
-#   hook이 돌았어야 한다: claude-hook.sh가 남긴 ${XDG_CACHE_HOME:-~/.cache}/alice/hook-seen이 60초 안(Bash로 부른 ap-start 직전에 돈다).#   exit 3  절전 방지를 걸 Claude 세션을 못 찾음(--session-pid <pid> 또는 --no-sleep-guard)
-#   exit 2  설정·쓰는 법 오류(모델 표 포함)
+#   판정 완료 표지 ${XDG_CACHE_HOME:-~/.cache}/alice/hook-seen이 60초 안이어야 한다(Bash로 부른 ap-start 직전에 hook이 돈다).
+#   exit 3  절전 방지를 걸 Claude 세션을 못 찾음(--session-pid <pid> 또는 --no-sleep-guard)
+#   exit 2  필수 도구 누락 또는 설정·쓰는 법 오류(모델 표 포함)
 # 절전 방지(B3): caffeinate -ims -w <Claude 세션 pid>. 세션이 끝나면 같이 끝나고 만료가 없다. 시간(-t)·-d는 쓰지 않는다.
 #   설정 "절전 방지"의 명령이 있으면 그 명령에 -w <세션 pid>를 덧붙여 건다(-t·-d·-w가 든 설정은 무시하고 기본 명령).
 #   같은 세션에 이미 걸려 있으면 다시 걸지 않는다.
@@ -15,7 +16,6 @@
 # 잔량: python3 -I scripts/agent-quota.py 의 JSON을 모델 표의 실행자(상·중) 행 표로. --quota-json은 그 JSON 대신 읽을 파일(시험용).
 main() {
 set -u
-here=$(cd "$(dirname "$0")" && pwd)
 die() { echo "ap-start: $*" >&2; exit 2; }
 
 root=""; session=""; guard=1; quota_json=""; state_dir=""
@@ -29,12 +29,17 @@ while [ $# -gt 0 ]; do
     *) die "알 수 없는 인자 $1" ;;
   esac
 done
+missing=""
+for tool in git jq perl python3; do
+  command -v "$tool" >/dev/null 2>&1 || missing="$missing $tool"
+done
+[ -z "$missing" ] || die "필수 도구 없음:$missing. 해당 패키지를 설치하고 PATH에서 실행할 수 있게 한다"
+here=$(cd "$(dirname "$0")" && pwd)
 if [ -z "$root" ]; then
   root=$(git rev-parse --show-toplevel 2>/dev/null) || die "git 저장소 밖이다: --root <dir>"
 fi
 cd "$root" || die "$root 로 갈 수 없다"
 root=$(pwd -P)
-command -v jq >/dev/null || die "jq가 필요하다"
 rc=0
 
 echo "== 설정"
@@ -74,7 +79,7 @@ if [ -n "$quota_json" ]; then q=$(cat "$quota_json" 2>&1); qrc=$?; else q=$(pyth
         end | @tsv' 2>/dev/null \
       || printf '%s\t조회 실패\t-\t잔량 응답을 읽을 수 없다(exit %s)\n' "$name" "$qrc"
   done
-} | column -t -s $'\t'
+} | sed $'s/\t/  /g'
 
 echo "== 절전 방지"
 cmd="caffeinate -ims"
@@ -170,6 +175,7 @@ elif [[ "$seen" =~ ^[0-9]+$ ]] && [ $(( $(date +%s) - seen )) -le 60 ]; then
   echo "등록됨(Bash·Agent·SendMessage)"
 else
   echo "hook이 이 세션에 로드되지 않았다: 새 세션을 열어라(claude-hook.sh 표지 ${XDG_CACHE_HOME:-~/.cache}/alice/hook-seen이 없거나 60초보다 낡았다)"
+  echo "이미 로드했다면 hook 판정 오류·시간 초과와 표지 경로의 쓰기 권한을 확인한다"
   rc=10
 fi
 if [ -n "$miss" ]; then
