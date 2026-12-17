@@ -7,14 +7,13 @@
 #        ① 행 상태가 진행(또는 같은 끝을 낸 PR 대기)이고, 행 worktree가 깨끗하고 행 브랜치("브랜치" 규칙, 대상 아님)에 서 있다.
 #           update가 스테이징해 둔 대상 반영 병합(MERGE_HEAD가 origin/<대상>의 조상, 스테이징 밖 변경 없음)은 깨끗한 것으로 보고
 #           ②보다 먼저 반영 커밋으로 끝낸다(커밋 hook이 거부하면 병합을 그대로 두고 exit 2: row-check.sh로 그 트리를 검사했는지 본다).
-#           인수가 명령인 행은 행 상태 red가 끝의 조상이어야 한다(merge-row.sh와 같은 요구).
 #        ② 완료 기록: 행 브랜치의 계획 파일에 그 행 블록(행 줄과 하위 줄)이 남아 있으면 블록을 지우고 모든 계획의 의존 목록에서 그 ID를 뺀다.
 #           커밋 "완료 기록: <행>"(트레일러 Row: <행>)을 행 worktree에 더한다. 실행자는 계획 파일을 고치지 않는다(이 커밋은 메인만 만든다).
 #           PR이 병합되면 이 커밋이 대상에서 행 줄을 지우고 Row: 트레일러가 ap-status.sh의 완료 판정이 된다. 검수(changeset.sh)는
 #           계획 파일 변경이 꼭 이 블록과 의존 삭제뿐일 때만 영역 밖으로 세지 않는다.
 #        ③ git push origin refs/heads/<브랜치>:refs/heads/<브랜치>(force 없음, 대상 브랜치에는 push하지 않는다).
 #        ④ 열린 PR이 없으면 gh pr create --base <대상> --head <브랜치>, 있으면 gh pr edit로 본문을 새로 쓴다.
-#           본문: "Row: <행>", (red가 있으면) "Accept-Red: <커밋>", 빈 줄, 제출 보고 파일(바꾼 것·인수 결과·남긴 것).
+#           본문: "Row: <행>", 빈 줄, 제출 보고 파일(바꾼 것·인수 결과·남긴 것).
 #        ⑤ 행 상태 status="PR 대기" pr=<번호> pr_head=<끝> head=<끝>.
 #     wait <행> [--timeout <초>] [--interval <초>]   PR 대기 행의 검수 판정·병합을 기다린다(기본: 설정 "시간 한도", 30초 간격).
 #        메인은 submit 직후 이것을 백그라운드로 띄우고 턴을 끝낸다: 이 명령의 종료가 곧 PR 결과 알림이다(아래 exit).
@@ -243,11 +242,7 @@ case "$cmd" in
     esac
     [ "$tip" != "$(git -C "$wt" rev-parse "$base")" ] || die "행 브랜치에 기준 뒤 커밋이 없다: 검사를 통과한 트리를 커밋한 뒤 낸다"
     kind=$("$here/ap-status.sh" --root "$main_wt" ${state_dir:+--state-dir "$state_dir"} --accept-kind "$row") || die "행 $row 이 대상 계획에 열린 행으로 없다"
-    red=$(rs get "$row" red 2>/dev/null || true)
-    case "$kind" in
-      명령) [ -n "$red" ] && git -C "$wt" merge-base --is-ancestor "$red" "$tip" || die "인수가 명령인 행은 rowstate.sh set $row red=<커밋>(끝의 조상)이 있어야 낸다" ;;
-      없음) die "행 $row 에 인수 칸이 없다" ;;
-    esac
+    [ "$kind" != 없음 ] || die "행 $row 에 인수 칸이 없다"
     # 제출 줄 세우기(설정 "PR 직렬", 없으면 켬): 다른 행이 PR 대기면 검수 job이 한 번에 하나만 돌도록 미룬다.
     #   앞 PR이 병합되면 그 사이 대상이 움직였으니 update → row-check → submit. 아무것도 바꾸지 않고 끝낸다(완료 기록·push 전)
     #   판정부터 PR 대기 기록까지 제출 잠금을 쥔다: 두 submit이 함께 "PR 대기 없음"을 읽고 둘 다 내지 않게
@@ -284,7 +279,7 @@ case "$cmd" in
     # ④ PR
     tmp=$(mktemp -d "${TMPDIR:-/tmp}/pr-row.XXXXXX") || die "임시 디렉터리를 만들 수 없다"
     trap 'rm -rf "$tmp"; lock_release' EXIT
-    { printf 'Row: %s\n' "$row"; [ -z "$red" ] || printf 'Accept-Red: %s\n' "$red"; printf '\n'; cat "$report"; } > "$tmp/body.md"
+    { printf 'Row: %s\n\n' "$row"; cat "$report"; } > "$tmp/body.md"
     pr=$(rs get "$row" pr 2>/dev/null || true)
     [ -n "$pr" ] || pr=$(gh_ pr list --head "$branch" --state open --json number --jq '.[0].number // empty' 2>/dev/null || true)
     if [ -z "$pr" ]; then
