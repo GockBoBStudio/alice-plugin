@@ -98,7 +98,7 @@ Keep §3 steps 1–2 (delegate, check, commit). The [PR review job](../review/gi
 - Trip the breaker after two failures for the same issue (`fail-sig.sh`) or five consecutive failures across issues. On exit 12 from `row-check.sh`, `verdict.sh` or `pr-row.sh wait`, set `hold-blocked(<cause>)`, run `abort-row.sh <row> --park` and proceed with an independent row.
 - If no rows can run, go to §6. On insufficient quota (dispatch exit 30) wait per [executor guidance](executors.md) and resume.
 - A busy executor (dispatch exit 31) also means wait. Preserve row and fix instructions. Retry the same dispatch on another completion notification. Rows under check or review, awaiting FAIL fixes or pr-pending release their executor. A fix dispatch (`--fix`) claims it again.
-- If dispatch dies during execution, `ap-status.sh` and `ap-start.sh` show the interrupted status `끊김`. Background `dispatch.sh <row> --fix <file>` with instructions to inspect git status and diff and finish the interrupted work.
+- If dispatch dies during execution, `ap-status.sh` and `ap-start.sh` show the interrupted status `interrupted`. Background `dispatch.sh <row> --fix <file>` with instructions to inspect git status and diff and finish the interrupted work.
 - Never stop to reduce scope or cancel rows unilaterally.
 
 ## 5. Executor briefs

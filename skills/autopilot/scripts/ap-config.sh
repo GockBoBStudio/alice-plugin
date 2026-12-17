@@ -1,18 +1,18 @@
 #!/bin/bash
-# ap-config.sh: 프로젝트 CLAUDE.md "## autopilot" 절의 설정 키를 기계 값으로 읽는다.
-#   ap-config.sh [--root <dir>] <키>     값(첫 백틱 안)을 stdout에 낸다. 없거나 형식이 틀리면 exit 2
-#   ap-config.sh [--root <dir>] --optional <키>
-#                                       선택 키 읽기: 키 줄이 없으면 빈 출력으로 exit 0, 줄이 있는데 형식이 틀리거나
-#                                       CLAUDE.md·절을 읽지 못하면 exit 2(없는 것과 잘못 적은 것을 가른다)
-#   ap-config.sh [--root <dir>] --check  모든 키를 검사한다. 틀린 키마다 한 줄, 하나라도 있으면 exit 2
-#   ap-config.sh --table                 키 표(키·필수·값 형식·예)를 markdown으로 낸다(프로젝트 밖에서도 된다)
-# 줄 형식: - `키`: `값` (값 뒤의 글은 자유). 한 줄에 키 하나, 절 밖의 줄은 읽지 않는다.
-# 프로젝트 루트 기본값은 git rev-parse --show-toplevel. 선택 키가 없을 때의 기본값은 읽는 스크립트가 정한다.
-# 키 목록·형식의 정본은 이 파일의 spec_rows 하나다(--table이 사람에게 보인다).
+# Read configuration values from the "## autopilot" section of the project's CLAUDE.md.
+#   ap-config.sh [--root <dir>] <key>   Print the first backticked value. Exit 2 if missing or invalid.
+#   ap-config.sh [--root <dir>] --optional <key>
+#                                       Print nothing and exit 0 if the key is absent. An invalid value,
+#                                       unreadable configuration file or missing section exits 2.
+#   ap-config.sh [--root <dir>] --check  Validate all keys. Print one line per issue and exit 2 if any exist.
+#   ap-config.sh --table                Print the Markdown key table, even outside a repository.
+# Use one "- `key`: `value`" entry per line. Text after the value is free-form. Read only this section.
+# The default project root is git rev-parse --show-toplevel. Callers choose defaults for absent optional keys.
+# spec_rows defines the keys and formats and supplies the user-facing --table.
 main() {
 set -u
 
-# spec_rows: "키<TAB>필수|선택<TAB>값 형식<TAB>예" 줄들. 키 목록과 형식의 유일한 정본
+# spec_rows prints key, requirement, value format and example as TSV.
 spec_rows() {
   cat <<'EOF'
 plan files	required	Root-relative glob. Under ## Rows use `- [ ] [hold-decision(reason) or hold-blocked(reason) ]ID goal — accept: command|human: …|cost: … — depends: IDs|none`. Reserve none for an empty dependency list. Remove finished rows.	docs/plans/plan_*.md
@@ -55,10 +55,10 @@ sleep guard	optional	Keep-awake command with options only (default caffeinate -i
 EOF
 }
 
-# spec <키>: "필수|선택<TAB>형식<TAB>예"를 낸다. 모르는 키면 실패
+# spec <key> prints requirement, format and example as TSV. It fails for an unknown key.
 spec() { spec_rows | awk -F'\t' -v k="$1" '$1 == k { print $2 "\t" $3 "\t" $4; found = 1 } END { exit found ? 0 : 1 }'; }
 
-# valid <키> <값>: 형식에 맞으면 0
+# valid <key> <value> returns 0 for a value matching the format.
 valid() {
   local k="$1" v="$2" t seen=" "
   [ -n "$v" ] || return 1
@@ -71,7 +71,7 @@ valid() {
     "caps") "$(dirname "$0")/caps.sh" norm "$v" >/dev/null 2>&1 ;;
     "branch")    case "$v" in *"{row}"*) return 0 ;; *) return 1 ;; esac ;;
     "record status") case "$v" in *"<row>"*) return 0 ;; *) return 1 ;; esac ;;
-    "shrink baselines") # <경로 glob …>: <명령>. 경로에는 :가 없으므로 첫 ": "가 나눈다
+    "shrink baselines") # Split <path globs>: <command> at the first ": " because paths do not contain colons.
       case "$v" in *": "*) ;; *) return 1 ;; esac
       t="${v#*: }"; [ -n "${t//[[:space:]]/}" ] || return 1
       local -a gs; read -r -a gs <<< "${v%%: *}"
@@ -79,8 +79,8 @@ valid() {
       for t in "${gs[@]}"; do
         case "$t" in /*|*:*|..|../*|*/..|*/../*) return 1 ;; esac
       done ;;
-    "executor tests"|"baseline tests") # ;로 나눈 명령 목록: 앞뒤 공백을 뺀 명령이 하나도 비지 않는다.
-      # 끝 구분자 하나(뒤 공백 포함)는 빈 명령이 아니다: 끝 공백과 ; 하나를 떼고 나서 모든 명령을 ;로 닫아 본다
+    "executor tests"|"baseline tests") # Semicolon-separated commands must all be nonempty after trimming.
+      # Trim trailing spaces and allow one trailing semicolon before checking every command.
       t="${v%"${v##*[![:space:]]}"}"; t="${t%;}"
       printf '%s;' "$t" | awk 'BEGIN { RS = ";" } { gsub(/^[ \t\n]+|[ \t\n]+$/, "") } $0 == "" { bad = 1 } END { exit bad || NR == 0 }' ;;
     "review levels")
@@ -96,17 +96,17 @@ valid() {
   esac
 }
 
-# fail_key <키>: 형식 안내 한 줄을 stderr에
+# fail_key <key> prints the format hint to stderr.
 fail_key() {
   local k="$1" s kind desc ex
-  s=$(spec "$k") || { echo "키 $k: 모르는 키(ap-config.sh --table)" >&2; return 0; }
+  s=$(spec "$k") || { echo "Key $k: unknown key (ap-config.sh --table)" >&2; return 0; }
   IFS=$'\t' read -r kind desc ex <<EOF
 $s
 EOF
-  printf '키 %s: 설정 형식(%s, 예 `%s`; %s 키)\n' "$k" "$desc" "$ex" "$kind" >&2
+  printf 'Key %s: invalid setting (%s, example `%s`, %s key)\n' "$k" "$desc" "$ex" "$kind" >&2
 }
 
-# table: spec_rows를 markdown 표로(칸 안의 |는 \|)
+# table renders spec_rows as Markdown and escapes pipe characters in cells.
 table() {
   printf '| Key | Requirement | Format | Example |\n|---|---|---|---|\n'
   spec_rows | awk -F'\t' '{ for (i = 1; i <= 4; i++) gsub(/\|/, "\\|", $i); printf "| `%s` | %s | %s | `%s` |\n", $1, $2, $3, $4 }'
@@ -117,27 +117,27 @@ mode=""
 optional=0
 while [ $# -gt 0 ]; do
   case "$1" in
-    --root) [ $# -ge 2 ] || { echo "--root에 디렉터리가 필요하다" >&2; exit 2; }; root="$2"; shift 2 ;;
+    --root) [ $# -ge 2 ] || { echo "--root requires a directory" >&2; exit 2; }; root="$2"; shift 2 ;;
     --check|--table)
-      [ -z "$mode" ] || { echo "$1 은 키와 함께 줄 수 없다" >&2; exit 2; }
+      [ -z "$mode" ] || { echo "$1 cannot be combined with a key" >&2; exit 2; }
       mode="$1"; shift ;;
     --optional) optional=1; shift ;;
-    -*) echo "알 수 없는 옵션 $1" >&2; exit 2 ;;
-    *) # 따옴표 없이 준 "time limit"처럼 낱말이 나뉜 키는 공백으로 다시 잇는다
-       case "$mode" in --check|--table) echo "$mode 와 키를 함께 줄 수 없다" >&2; exit 2 ;; esac
+    -*) echo "Unknown option $1" >&2; exit 2 ;;
+    *) # Rejoin unquoted multiword keys such as "time limit".
+       case "$mode" in --check|--table) echo "$mode cannot be combined with a key" >&2; exit 2 ;; esac
        mode="${mode:+$mode }$1"; shift ;;
   esac
 done
-[ -n "$mode" ] || { echo "사용: ap-config.sh [--root <dir>] [--optional] <키>|--check|--table" >&2; exit 2; }
-case "$optional$mode" in 1--check|1--table) echo "--optional은 키 하나를 읽을 때만 준다" >&2; exit 2 ;; esac
+[ -n "$mode" ] || { echo "Usage: ap-config.sh [--root <dir>] [--optional] <key>|--check|--table" >&2; exit 2; }
+case "$optional$mode" in 1--check|1--table) echo "Use --optional only when reading one key" >&2; exit 2 ;; esac
 if [ "$mode" = "--table" ]; then table; exit 0; fi
 if [ -z "$root" ]; then
-  root=$(git rev-parse --show-toplevel 2>/dev/null) || { echo "git 저장소 밖이다: --root <dir>로 프로젝트 루트를 준다" >&2; exit 2; }
+  root=$(git rev-parse --show-toplevel 2>/dev/null) || { echo "Outside a Git repository. Specify the project root with --root <dir>." >&2; exit 2; }
 fi
 md="$root/CLAUDE.md"
-[ -f "$md" ] || { echo "$md 가 없다" >&2; exit 2; }
+[ -f "$md" ] || { echo "$md is missing" >&2; exit 2; }
 
-# 절 안의 "- `키`: `값`" 줄을 "키<TAB>값"으로 낸다. 값 자리에 백틱 값이 없으면 "키<TAB>"(빈 값)로 낸다.
+# Emit section entries as key<TAB>value. The value is empty when it lacks backticks.
 entries() {
   awk '
     BEGIN { bt = sprintf("%c", 96) }
@@ -154,7 +154,7 @@ entries() {
 }
 ent=$(entries)
 
-# lookup <키>: 첫 항목의 값을 낸다. 항목이 없으면 1
+# lookup <key> prints the first matching value or returns 1.
 lookup() {
   local k v
   while IFS=$'\t' read -r k v; do
@@ -167,7 +167,7 @@ EOF
 
 if [ "$mode" = "--check" ]; then
   bad=0
-  grep -Eq $'^## autopilot\r?$' "$md" || { echo "$md 에 '## autopilot' 절이 없다" >&2; exit 2; }
+  grep -Eq $'^## autopilot\r?$' "$md" || { echo "$md has no '## autopilot' section" >&2; exit 2; }
   while IFS=$'\t' read -r k kind _; do
     if v=$(lookup "$k"); then
       valid "$k" "$v" || { fail_key "$k"; bad=1; }
@@ -180,21 +180,21 @@ EOF
   seen="|"
   while IFS=$'\t' read -r k v; do
     [ -n "$k" ] || continue
-    if ! spec "$k" >/dev/null; then echo "키 $k: 모르는 키(오타인가, ap-config.sh --table)" >&2; bad=1; continue; fi
-    case "$seen" in *"|$k|"*) echo "키 $k: 두 번 적혀 있다" >&2; bad=1 ;; esac
+    if ! spec "$k" >/dev/null; then echo "Key $k: unknown key. See ap-config.sh --table." >&2; bad=1; continue; fi
+    case "$seen" in *"|$k|"*) echo "Key $k: duplicate entry" >&2; bad=1 ;; esac
     seen="$seen$k|"
   done <<EOF
 $ent
 EOF
-  # 통합 필요가 통합 시험을 요구하면 row-check.sh가 "full check"를 돈다: 키가 없으면 그때 exit 2라 미리 알린다(형식 오류는 아니다)
+  # Warn when an integration row could require an absent "full check". row-check.sh exits 2 in that case.
   if lookup "needs full" >/dev/null && ! lookup "full check" >/dev/null; then
-    echo "경고: \"needs full\"가 있는데 \"full check\"가 없다: 통합 시험이 필요한 행에서 row-check.sh가 멈춘다(검사가 통합까지 돌면 같은 명령을 적는다)" >&2
+    echo "Warning: \"needs full\" is set without \"full check\". row-check.sh stops when integration tests are required. If check already includes them, use the same command for \"full check\"." >&2
   fi
   [ "$bad" -eq 0 ] && exit 0
   exit 2
 fi
 
-spec "$mode" >/dev/null || { echo "키 $mode: 모르는 키(ap-config.sh --table)" >&2; exit 2; }
+spec "$mode" >/dev/null || { echo "Key $mode: unknown key (ap-config.sh --table)" >&2; exit 2; }
 case "$mode" in
   "env setup"|"preview setup")
     if lookup "env setup" >/dev/null; then mode="env setup"
@@ -203,7 +203,7 @@ esac
 if v=$(lookup "$mode"); then
   if valid "$mode" "$v"; then printf '%s\n' "$v"; exit 0; fi
 elif [ "$optional" -eq 1 ]; then
-  grep -Eq $'^## autopilot\r?$' "$md" || { echo "$md 에 '## autopilot' 절이 없다" >&2; exit 2; }
+  grep -Eq $'^## autopilot\r?$' "$md" || { echo "$md has no '## autopilot' section" >&2; exit 2; }
   exit 0
 fi
 fail_key "$mode"
