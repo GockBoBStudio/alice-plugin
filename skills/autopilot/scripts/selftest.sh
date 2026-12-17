@@ -4198,7 +4198,7 @@ GHEOF
   # CI is authoritative. The gate leaves the check to CI and judge reads the head's check run.
   printf '%s\n' '- `check runs`: `verify; lint`' >> "$d/CLAUDE.md"
   printf '%s\n' '- [ ] C1 CI row — accept: test -f C1.txt — depends: none — area: C1.txt' '- [ ] W1 workflow row — accept: true — depends: none — area: W1.txt, .github/' \
-    '- [ ] I1 intent row — accept: true — depends: none — area: I1.txt, intent-diff.sh' >> "$d/docs/plans/plan_s.md"
+    '- [ ] I1 intent row — accept: true — depends: none — area: I1.txt, intent-diff.sh' '- [ ] D1 CI-equal row — accept: ./check.sh — depends: none — area: D1.txt' >> "$d/docs/plans/plan_s.md"
   (cd "$d" && ./check.sh >/dev/null) && git -C "$d" commit -qam "check runs" || { echo "FAIL Could not configure authoritative CI"; fails=$((fails+1)); return; }
   expect "Read the configured check command" 0 "verify; lint" "$here/ap-config.sh" --root "$d" "check runs"
   mkpr C1 || { echo "FAIL C1 PR"; fails=$((fails+1)); return; }
@@ -4240,6 +4240,20 @@ GHEOF
   run judge --gates "$gs" >/dev/null 2>&1
   expect "A PASS comment from another account cannot bypass review" 0 "called" cat "$sandbox/ghs-rev-calls"
   unset FAKE_REPLY
+  # Acceptance equal to `check` is not run again. The judge takes CI's result for it.
+  mkpr D1 || { echo "FAIL D1 PR"; fails=$((fails+1)); return; }
+  n0=$(wc -l < "$d/.git/check-runs")
+  run gate --platform linux >/dev/null 2>&1; gates linux
+  expect "The gate leaves acceptance equal to check to CI" 0 "true null" jq -r '"\(.gates.accept.elsewhere) \(.gates.accept.exit)"' "$o/gate-linux/draft.json"
+  expect "Neither check nor acceptance ran locally" 0 "" test "$(wc -l < "$d/.git/check-runs")" -eq "$n0"
+  expect "CI success passes acceptance equal to check" 0 "Verdict PASS" run judge --gates "$gs"
+  expect "The comment shows CI's acceptance exit" 0 "acceptance command exit 0" cat "$o/comment.md"
+  printf '%s\n' '{"name":"verify","status":"completed","conclusion":"failure","url":"u1","started_at":"2026-01-01T00:00:00Z"}' \
+    '{"name":"lint","status":"completed","conclusion":"success","url":"u2","started_at":"2026-01-01T00:00:00Z"}' > "$sandbox/ghs-ci"
+  expect "CI failure fails acceptance equal to check" 1 "Verdict FAIL" run judge --gates "$gs"
+  expect "The comment shows CI's acceptance failure" 0 "acceptance command exit 1" cat "$o/comment.md"
+  printf '%s\n' '{"name":"verify","status":"completed","conclusion":"success","url":"u1","started_at":"2026-01-01T00:00:00Z"}' \
+    '{"name":"lint","status":"completed","conclusion":"success","url":"u2","started_at":"2026-01-01T00:00:00Z"}' > "$sandbox/ghs-ci"
   # If CI is authoritative, changing workflows requires human review.
   echo '[]' > "$sandbox/ghs-comments.json"
   mkpr W1 'mkdir -p .github/workflows && printf "name: x\n" > .github/workflows/x.yml' || { echo "FAIL W1 PR"; fails=$((fails+1)); return; }

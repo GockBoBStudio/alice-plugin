@@ -23,7 +23,7 @@ Run gates executing PR code separately from the judge holding credentials. The l
 
 ### Authoritative CI checks
 
-Set `check runs` to authoritative CI check run names separated by `;`. Gates skip checks and run setup and diagnostics only when acceptance needs to run. The judge needs `checks: read` and waits for that head's check runs for `GH_REVIEW_CI_WAIT` seconds (default 2700).
+Set `check runs` to authoritative CI check run names separated by `;`. Gates skip checks and run setup and diagnostics only when acceptance needs to run. A row whose acceptance command equals `check` is not run again: the judge takes the `check runs` result as its acceptance result. The judge needs `checks: read` and waits for that head's check runs for `GH_REVIEW_CI_WAIT` seconds (default 2700).
 
 - For duplicate names use the latest start time. `success`, `skipped` and `neutral` pass. `failure` supports FAIL. Other conclusions, unfinished runs and missing runs produce ERROR.
 - Every listed check must run on every PR. Missing checks produce ERROR after timeout.
