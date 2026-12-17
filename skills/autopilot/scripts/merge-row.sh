@@ -10,7 +10,7 @@
 #   잠금: 검사·병합 잠금(<상태 디렉터리 옆>/check.lock, row-check.sh와 같은 잠금)을 잡고 끝까지 쥔다. 다른 검사·병합이 돌면 기다린다.
 #   ① 행 상태가 "병합 대기"인지, 기록(branch·worktree·head)이 git과 맞는지, 행 worktree와 본 worktree가 깨끗한지 본다.
 #      끝이 이미 대상에 들어 있으면: 이 행의 Row: 트레일러를 단 병합 커밋이 끝을 부모로 두면 지난 실행이 ④ 뒤 멈춘 것이라 ⑤부터.
-#      끝이 기준 커밋 그대로면(저장소 밖 작업처럼 행 브랜치에 커밋이 없다) 관문(리뷰·red)을 먼저 본 뒤 행 worktree에서 빈 커밋 하나를 얹어 같은 병합 길(관문·
+#      끝이 기준 커밋 그대로면(저장소 밖 작업처럼 행 브랜치에 커밋이 없다) 검수 판정을 먼저 본 뒤 행 worktree에서 빈 커밋 하나를 얹어 같은 병합 길(관문·
 #      ②~④, 병합 커밋이 상태 기록을 담는다)로 들인다. 그 밖(merge-row 병합 없이 들어간 끝: hook 없는 fast-forward 등)은 거부한다.
 #      검수: 대상과 끝의 병합 기준에서 끝까지 바뀐 파일을 코드·시험·문서로 나눠 설정 "리뷰 강도"(없으면 코드=2 시험=1 문서=0)의 가장
 #      높은 요구가 0보다 크면 행 상태 verdict가 이 행의 확정 PASS 판정(verdict.sh, 형식은 skills/review/verdict.md)이어야 한다. 0이면
@@ -18,8 +18,6 @@
 #      (--no-renames: 옮긴 파일은 옛 이름과 새 이름 둘 다). 판정의 tree(검수한 끝의 트리)가 끝(대상 반영 커밋이면 그 첫 부모 쪽 행 끝)의
 #      트리와 같아야 한다: 판정 뒤 바뀐 끝, 재위임 전 시도의 판정(begin이 지운다)은 세지 않는다. 종류는 change-kind.sh(분류 정본)가
 #      정하고 계획은 문서 강도로 센다.
-#      red: 행의 인수가 명령(사람:·비용:이 아님, 대상 계획 파일의 열린 행 줄을 ap-status.sh --accept-kind로 읽음)이면 행 상태 red가 있어야 한다.
-#      인수 칸이 없는 행은 거부한다(인수 종류를 모른다).
 #      "보류-*" 등 다른 상태는 거부하고 브랜치를 건드리지 않는다. "완료"인데 브랜치가 남았으면 ⑤·⑦만 한다.
 #      지난 실행이 ② 도중 멈췄으면(행 worktree에 대상 쪽 MERGE_HEAD가 남음, 기록된 head가 브랜치에 오르지 못한 반영 커밋)
 #      그것을 되돌리고 다시 시작한다. 지난 실행이 ④ 도중 멈춰 본 worktree에 이 행 브랜치 쪽 MERGE_HEAD가 남았으면 그 병합만
@@ -48,11 +46,11 @@
 #      돌린다: 계획 파일에 행 완료를 쓰고(NatCrit은 행 줄 삭제와 인수 판정) <트레일러> 파일에 "키: 값" 줄을 남긴다. 계획 파일
 #      (설정 "계획 파일" glob)만 stage하고, HEAD·MERGE_HEAD가 그대로인지, 스냅숏과 다른 경로가 계획 파일 안뿐인지, 새 untracked가
 #      없는지, 그 트리가 여전히 "도장 확인"을 통과하는지 본다. 메시지는 "Merge: <행> (<브랜치>)"와 트레일러 Row: <행>,
-#      Accept-Red: <행 상태 red>(있을 때), 기록 명령의 트레일러. 그래서 기록 커밋이 따로 생기지 않는다.
+#      기록 명령의 트레일러를 담는다.
 #      설정 "기준선 축소"(<경로 glob …>: <명령>)가 있으면 기록 뒤 병합 트리에서 그 명령을 ap-run.sh "시간 한도"로 돌린다(병합마다,
 #      줄어든 것이 없어도). 선언한 경로만 stage해 같은 병합 커밋에 넣고, 명령 실패·기록 뒤 트리와 선언 밖 경로가 다름·새 untracked면
 #      병합하지 않는다. 도장 확인은 기록·축소를 마친 트리로 한 번 한다(축소한 트리의 도장은 명령이 맞춘다).
-#      설정이 없으면 기록 없이 같은 병합 커밋(Row·Accept-Red 트레일러)을 만들고 계획 파일은 메인이 쓴다.
+#      설정이 없으면 Row 트레일러를 담은 병합 커밋을 만들고 계획 파일은 메인이 쓴다.
 #      어느 쪽이든 커밋 직전에 git hook run --ignore-missing pre-merge-commit을 부르고(git commit은 병합을 끝낼 때 그 hook을
 #      부르지 않는다. git hook run이 없는 git이면 시작할 때 exit 2), git commit이 pre-commit·commit-msg hook을 부른다.
 #      되돌림은 이 실행이 만든 병합 상태만(git merge --abort, 기록한 계획 파일 포함): 계획 파일 밖의 변경은 누구의 것인지 가를 수
@@ -68,7 +66,7 @@
 # 끝에 병합 해시를 낸다(상태 기록이 없으면 계획 파일에 적을 해시). 검사가 길 수 있으므로 메인은 백그라운드로 띄우고 종료 코드로 판정한다.
 # exit 0  병합·정리 끝
 #      1  반영 단계 검사 실패(병합을 되돌림, ap-run 출력 경로를 냄)
-#      2  거부(설정 "검수 환경"이 github-pr(PR 모드는 pr-row.sh), 상태·기록·깨끗함·검수 판정 없음·PASS 아님·판정한 트리와 다름·red 없음·행 브랜치 커밋의 Row 트레일러), 도장 없음, 쓰는 법·설정 오류, git hook run 없음,
+#      2  거부(설정 "검수 환경"이 github-pr(PR 모드는 pr-row.sh), 상태·기록·깨끗함·검수 판정 없음·PASS 아님·판정한 트리와 다름·행 브랜치 커밋의 Row 트레일러), 도장 없음, 쓰는 법·설정 오류, git hook run 없음,
 #         "병합 안 됨: 원인 확인"(⑤·⑦), 대상 병합 실패, ④를 되돌릴 수 없음(HEAD·MERGE_HEAD가 이 실행의 것이 아님: 수동 확인)
 #      3  반영 단계 충돌(병합을 되돌림): 한 번 풀어 볼지 보류-막힘으로 둘지는 메인이 정한다
 #      4  ④ 상태 기록·기준선 축소 실패(기록·축소 명령 실패·선언 밖 변경·트레일러 형식·계획 파일 밖 변경·새 untracked·병합 상태 바뀜·기록 뒤 도장 불일치·
@@ -191,7 +189,7 @@ if ! tip=$(mg rev-parse -q --verify "refs/heads/$branch"); then
   die "행 브랜치 $branch 가 없다"
 fi
 
-# gates <끝>: 병합 전 관문(검수 판정·red). 거부면 die. 끝의 변경을 만들기 전에(빈 행의 빈 커밋 포함) 부른다.
+# gates <끝>: 병합 전 검수 판정 확인. 거부면 die. 끝의 변경을 만들기 전에(빈 행의 빈 커밋 포함) 부른다.
 #   요구가 있으면 verdict_f에 판정 파일을 남긴다(② 반영이 검수 미리보기 트리와 대조한다)
 verdict_f=""
 gates() {
@@ -230,16 +228,6 @@ gates() {
       die "판정한 트리(${rt:-기록 없음})가 병합할 끝 ${1:0:12} 의 트리와 다르다: 판정 뒤 바뀐 끝을 다시 검수한다(review-check.sh $row → verdict.sh finalize)"
     done
   fi
-
-  # ① red: 명령 인수 행은 인수가 먼저 실패함을 보인 red 커밋이 있어야 한다(사람·비용 인수는 red가 없다). 인수 종류는 대상 계획 파일의 열린 행 줄에서 읽는다
-  if [ -z "$(st red)" ]; then
-    acc=$("$here/ap-status.sh" --root "$main_wt" --accept-kind "$row") || die "행 $row 이 대상 브랜치 계획 파일에 열린 행 줄로 없다: 인수 종류(명령·사람·비용)를 알 수 없어 red 요구를 판정하지 못한다"
-    case "$acc" in
-      사람|비용) ;;
-      없음) die "행 $row 줄에 인수 칸이 없다('— 인수: <명령|사람: …|비용: …>'): 인수 종류를 몰라 red 요구를 판정하지 못한다" ;;
-      *) die "red 커밋이 없다: 행 $row 의 인수($acc)가 먼저 실패함을 보인 커밋을 확인해 rowstate.sh set $row red=<커밋>으로 적는다(인수 --expect-red)" ;;
-    esac
-  fi
 }
 
 # 끝이 이미 대상에 들어 있는 병합 대기 행: 지난 실행의 ④ 병합 커밋이 있으면 ⑤부터, 끝이 기준 그대로(빈 행)면 빈 커밋을 얹어
@@ -253,7 +241,7 @@ if [ "$status" = "병합 대기" ] && mg merge-base --is-ancestor "$tip" "$targe
   done
   if [ "$resume" -eq 0 ]; then
     base_c=$(mg rev-parse -q --verify "$(st base)^{commit}") || base_c=""
-    [ -n "$base_c" ] && [ "$tip" = "$base_c" ] || die "브랜치 끝 ${tip:0:12} 이 merge-row.sh의 병합 커밋(Row: $row) 없이 이미 $target 에 들어 있다(hook 없는 fast-forward 등): 리뷰·red 관문과 상태 기록을 거치지 않은 병합이다. 대상 브랜치를 확인한다"
+    [ -n "$base_c" ] && [ "$tip" = "$base_c" ] || die "브랜치 끝 ${tip:0:12} 이 merge-row.sh의 병합 커밋(Row: $row) 없이 이미 $target 에 들어 있다(hook 없는 fast-forward 등): 검수 관문과 상태 기록을 거치지 않은 병합이다. 대상 브랜치를 확인한다"
     [ -n "$wt" ] || die "행 $row 에 worktree 기록이 없다"
     wt_c=$(canon "$wt") || die "기록된 worktree $wt 가 없다"
     [ "$wt_c" != "$main_wt" ] || die "기록된 worktree가 본 worktree다: 행은 자기 worktree에서 일한다"
@@ -463,10 +451,6 @@ if [ "$status" = "병합 대기" ] && ! mg merge-base --is-ancestor "$tip" "$tar
   [ "$(mg rev-parse HEAD)" = "$target_sha" ] || die "대상 브랜치가 그사이 움직였다: 다시 부른다"
   # ① 뒤 ②·③이 길게 도는 동안 본 worktree가 바뀌었을 수 있다: 병합 직전에 다시 본다(그 변경이 병합 커밋에 섞이지 않게)
   [ -z "$(mg status --porcelain --untracked-files=no)" ] || die "본 worktree $main_wt 에 ① 뒤 커밋하지 않은 변경이 생겼다: 병합하지 않았다(대상 그대로). 대상 브랜치를 깨끗하게 둔 뒤 다시 부른다"
-  red=$(st red)
-  if [ -n "$red" ] && ! mg merge-base --is-ancestor "$red" "$tip" 2>/dev/null; then
-    die "행 상태의 red 커밋 $red 이 브랜치 끝 ${tip:0:12} 의 조상이 아니다: red를 다시 확인해 적는다(rowstate.sh set $row red=<커밋>)"
-  fi
   untracked0=$(mg ls-files --others --exclude-standard)
   rec_pid=""; shr_pid=""; hook_pid=""; work=""
   # same_merge: 본 worktree가 이 실행이 만든 병합 상태 그대로다(HEAD = 대상, MERGE_HEAD = 판정한 끝)
@@ -556,7 +540,7 @@ $left" >&2
       bad=$(grep -v '^[[:space:]]*$' "$work/trailers" | grep -Ev '^[A-Za-z][A-Za-z0-9-]*: .*[^[:space:]]' || true)
       [ -z "$bad" ] || fail4 "④ 상태 기록이 남긴 트레일러 줄이 '키: 값' 형식이 아니다: $bad"
       if grep -Eiq '^(Row|Accept-Red):' "$work/trailers"; then
-        fail4 "④ 상태 기록이 Row·Accept-Red 트레일러를 남겼다(merge-row.sh가 쓴다)"
+        fail4 "④ 상태 기록이 허용되지 않는 트레일러(Row, Accept-Red)를 남겼다"
       fi
     fi
     if [ -n "$shrink_cmd" ]; then
@@ -587,7 +571,6 @@ $left" >&2
     fi
     {
       printf 'Merge: %s (%s)\n\nRow: %s\n' "$row" "$branch" "$row"
-      [ -z "$red" ] || printf 'Accept-Red: %s\n' "$red"
       grep -v '^[[:space:]]*$' "$work/trailers" || true
     } > "$work/msg"
     # 커밋 직전: 병합 상태 그대로, 커밋할 트리는 병합 트리와 계획 파일·축소 경로에서만 다르다(둘 다 없으면 같다)

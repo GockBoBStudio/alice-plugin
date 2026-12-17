@@ -11,7 +11,7 @@
 #                                 reviews를 쓰면 기록된 worktree의 지금 트리(커밋 안 한 변경·untracked 포함, ignore 제외)를
 #                                 reviewed_tree로 함께 적는다: 리뷰 패스 수는 그 트리에 묶인다(merge-row.sh가 끝의 트리와 대조)
 #     begin <행> <필드=값>...     새 시도(dispatch.sh의 새 위임·인계·--start): row·folded만 남기고 기록을 주어진 필드로 새로 쓴다.
-#                                 지난 시도의 head·red·reviews·check_fails·session·pending 등이 새 시도로 넘어가지 않는다
+#                                 지난 시도의 head·reviews·check_fails·session·pending 등이 새 시도로 넘어가지 않는다
 #     unset <행> <필드>...         필드를 지운다(끝난 실행의 pid, 다른 실행자의 옛 session). row·folded는 못 지운다
 #     fold <행> <from> <to>       stdin 줄들을 접힌 커밋 목록으로 .folded 끝에 더한다(changeset.sh)
 #     check <행>                  스키마·상태별 필수 필드를 검사해 문제를 줄마다 낸다. 있으면 exit 10
@@ -30,7 +30,7 @@ spec() {
     worktree path   "dispatch.sh"              "행 worktree 절대 경로" \
     base     sha    "dispatch.sh"              "행을 시작한 기준 커밋" \
     head     sha    "메인(병합 대기로 올릴 때)" "그때 브랜치 끝 커밋" \
-    red      sha    "메인(인수 --expect-red 확인 뒤)" "인수가 실패함을 보인 red 커밋(브랜치 끝의 조상). 명령 인수 행은 없으면 merge-row.sh가 병합하지 않는다(상태 기록 설정과 무관). 병합 커밋의 Accept-Red 트레일러" \
+    red      sha    "이전 버전" "기존 행 상태 파일과의 호환을 위한 필드" \
     grade    str    "dispatch.sh"              "계획 행 등급" \
     model    str    "dispatch.sh"              "실행 모델" \
     reviewer_model str "메인"                  "알려진 검수 모델" \
