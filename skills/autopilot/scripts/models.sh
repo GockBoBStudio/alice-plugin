@@ -95,7 +95,7 @@ case "$1" in
         f=$(cli_of "$n" 2>/dev/null) || f="(정의 없음)"
         if [ -z "$f" ]; then f="(Agent 도구)"; elif ! command -v "$f" >/dev/null 2>&1; then f="$f(없음)"; fi
         printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$n" "$hi" "$mid" "$low" "$adv" "$f"
-      done < <(model_rows); } | column -t -s $'\t' ;;
+      done < <(model_rows); } | sed $'s/\t/  /g' ;;
   detect)
     # 실행자 표에 정의된 도구 가운데 명령이 이 기계에 있는 것. 모델 칸은 사람이 채울 자리(<...>)로 둔다. claude는 늘 있다
     printf '도구\t상\t중\t자문\n'

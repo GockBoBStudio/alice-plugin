@@ -33,7 +33,7 @@
 #       prompt.md 전문을 보낸다)면 경고한다. 대기가 없을 때 표지 없는 프롬프트(리뷰·조사 서브에이전트)는 그대로 둔다.
 # 등록: 플러그인 alice의 hooks/hooks.json이 PreToolUse에 matcher "Bash|Agent|SendMessage"로 건다(REPL 호출 자체는 절대 걸지
 #       않는다: REPL을 막으면 code mode 전체가 막힌다). CLAUDE_PROJECT_DIR·hook cwd의 본 worktree CLAUDE.md에 "## autopilot" 절이
-#       있을 때만 판정하고, 판정 전에 ${XDG_CACHE_HOME:-~/.cache}/alice/hook-seen에 시각을 남긴다(ap-start.sh가 이 세션에서 hook이 도는지 본다).
+#       있을 때만 판정한다. 판정 과정이 오류 없이 끝난 뒤 ${XDG_CACHE_HOME:-~/.cache}/alice/hook-seen에 시각을 남긴다.
 main() {
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -49,14 +49,18 @@ ap_on() {
   return 1
 }
 
-# 바깥: 판정을 시간 한도 안에서 돌린다. 넘기거나 실패하면 아무것도 내지 않는다(통과)
+# 바깥: 판정을 시간 한도 안에서 돌린다. 행 기록을 일부 못 읽은 경우(2) 이미 낸 판정은 전달하고 표지는 쓰지 않는다.
 if [ "${1:-}" != --inner ]; then
   in=$(cat) || exit 0
-  { mkdir -p "${XDG_CACHE_HOME:-$HOME/.cache}/alice" && date +%s > "${XDG_CACHE_HOME:-$HOME/.cache}/alice/hook-seen"; } 2>/dev/null
-  out=$(printf '%s' "$in" | perl -e 'alarm shift; exec @ARGV or exit 0' "${AP_HOOK_TIMEOUT:-8}" /bin/bash "$0" --inner 2>/dev/null) || out=""
-  [ -z "$out" ] || printf '%s\n' "$out"
+  out=$(printf '%s' "$in" | perl -e 'alarm shift; exec @ARGV or exit 1' "${AP_HOOK_TIMEOUT:-8}" /bin/bash "$0" --inner 2>/dev/null)
+  rc=$?
+  if [ "$rc" = 0 ]; then
+    { mkdir -p "${XDG_CACHE_HOME:-$HOME/.cache}/alice" && date +%s > "${XDG_CACHE_HOME:-$HOME/.cache}/alice/hook-seen"; } 2>/dev/null
+  fi
+  case "$rc" in 0|2) [ -z "$out" ] || printf '%s\n' "$out" ;; esac
   exit 0
 fi
+incomplete=0
 
 emit_deny() {
   jq -n --arg r "$1" '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"deny",permissionDecisionReason:$r}}'
@@ -106,19 +110,22 @@ chk_load() {
 # allow_set <agent id>: 그 agent id가 session인 "진행" 행의 인수 명령을 행 worktree에서 본 사실의 "종류RS디렉터리RS전체 낱말" 줄
 ALLOW=""; ALLOW_DONE=0
 allow_set() {
-  local f st sess r wt cmd
+  local f st sess r wt cmd fs
   [ "$ALLOW_DONE" = 0 ] || return 0
   ALLOW_DONE=1
   [ -n "$1" ] && [ -n "$CHK_MAIN" ] || return 0
   for f in "$CHK_MAIN/.autopilot/rows"/*.json; do
     [ -f "$f" ] || continue
-    st=$(jq -r '.status // empty' "$f" 2>/dev/null); [ "$st" = 진행 ] || continue
-    sess=$(jq -r '.session // empty' "$f" 2>/dev/null); [ -n "$sess" ] && [ "$sess" = "$1" ] || continue
-    r=$(jq -r '.row // empty' "$f" 2>/dev/null)
-    wt=$(jq -r '.worktree // empty' "$f" 2>/dev/null)
+    st=$(jq -r '.status // empty' "$f" 2>/dev/null) || { incomplete=1; continue; }
+    [ "$st" = 진행 ] || continue
+    sess=$(jq -r '.session // empty' "$f" 2>/dev/null) || { incomplete=1; continue; }
+    [ "$sess" = "$1" ] || continue
+    r=$(jq -r '.row // empty' "$f" 2>/dev/null) || { incomplete=1; continue; }
+    wt=$(jq -r '.worktree // empty' "$f" 2>/dev/null) || { incomplete=1; continue; }
     wt=$(cd "$wt" 2>/dev/null && pwd -P) || continue
     cmd=$("$HERE/ap-status.sh" --root "$CHK_MAIN" --accept-cmd "$r" 2>/dev/null) || continue
-    ALLOW="$ALLOW$(printf '%s\n' "$cmd" | facts "$wt" | cut -d "$RS" -f 1-3)"$'\n'
+    fs=$(set -o pipefail; printf '%s\n' "$cmd" | facts "$wt" | cut -d "$RS" -f 1-3) || { incomplete=1; continue; }
+    ALLOW="$ALLOW$fs"$'\n'
   done
 }
 
@@ -165,7 +172,8 @@ check_verdict() {
 PROT_MAINS=""; PROT_WT=""; PROT_GIT=""; PROT_AP=""
 lc() { printf '%s\n' "$1" | tr '[:upper:]' '[:lower:]'; }
 protect_add() {
-  local d="$1" main w raw=""
+  local d="$1" main w f rows="" raw=""
+  local -a files=()
   while [ -n "$d" ] && [ ! -d "$d" ]; do d=$(dirname -- "$d"); done
   [ -n "$d" ] || return 1
   main=$(git -C "$d" worktree list --porcelain 2>/dev/null | awk '/^worktree /{ print substr($0, 10); exit }')
@@ -174,10 +182,16 @@ protect_add() {
   case $'\n'"$PROT_MAINS" in *$'\n'"$main"$'\n'*) return 0 ;; esac
   PROT_MAINS="$PROT_MAINS$main"$'\n'
   [ -d "$main/.autopilot/rows" ] || return 0
+  for f in "$main/.autopilot/rows"/*.json; do
+    [ ! -f "$f" ] || files+=("$f")
+  done
+  if [ "${#files[@]}" -gt 0 ]; then
+    rows=$(jq -r '.worktree // empty' "${files[@]}" 2>/dev/null) || incomplete=1
+  fi
   while IFS= read -r w; do
     [ -n "$w" ] || continue
     w=$(cd "$w" 2>/dev/null && pwd -P) && raw="$raw$w"$'\n'
-  done <<< "$(printf '%s\n' "$main"; jq -r '.worktree // empty' "$main/.autopilot/rows"/*.json 2>/dev/null)"
+  done <<< "$main"$'\n'"$rows"
   raw=$(lc "$raw")
   PROT_WT="$PROT_WT$raw"$'\n'
   PROT_GIT="$PROT_GIT$(printf '%s\n' "$raw" | sed '/^$/d; s|$|/.git|')"$'\n'
@@ -265,31 +279,32 @@ pending_prompts() {
   [ -n "$main" ] && [ -d "$main/.autopilot/rows" ] || return 0
   for f in "$main/.autopilot/rows"/*.json; do
     [ -f "$f" ] || continue
-    jq -r 'select(.pending_sha != null) | [.row, .pending_sha, (.pending // "")] | @tsv' "$f" 2>/dev/null
+    jq -r 'select(.pending_sha != null) | [.row, .pending_sha, (.pending // "")] | @tsv' "$f" 2>/dev/null || return 1
   done
 }
 
 hook_main() {
-  command -v jq >/dev/null 2>&1 || return 0
+  command -v jq >/dev/null 2>&1 && command -v git >/dev/null 2>&1 || return 1
   local in tool aid cmd why sub=0 cwd prompt pend sha kind dir full core extra fs; local -a g
-  in=$(cat) || return 0
-  tool=$(printf '%s' "$in" | jq -r '.tool_name // empty') || return 0
-  cwd=$(printf '%s' "$in" | jq -r '.cwd // empty')
+  in=$(cat) && [ -n "$in" ] || return 1
+  tool=$(printf '%s' "$in" | jq -er '.tool_name | strings | select(length > 0)') || return 1
+  cwd=$(printf '%s' "$in" | jq -r '.cwd // empty') || return 1
   ap_on "${CLAUDE_PROJECT_DIR:-}" "$cwd" || return 0
   [ -n "$cwd" ] && [ -d "$cwd" ] || cwd="${CLAUDE_PROJECT_DIR:-$PWD}"
   case "$tool" in
     Bash)
-      aid=$(printf '%s' "$in" | jq -r '.agent_id // empty') || return 0
+      aid=$(printf '%s' "$in" | jq -r '.agent_id // empty') || return 1
       [ -n "$aid" ] && sub=1
-      cmd=$(printf '%s' "$in" | jq -r '.tool_input.command // empty') || return 0
+      cmd=$(printf '%s' "$in" | jq -r '.tool_input.command // empty') || return 1
       [ -n "$cmd" ] || return 0
-      fs=$(printf '%s\n' "$cmd" | facts "$(cd "$cwd" && pwd -P)") || return 0
+      dir=$(cd "$cwd" && pwd -P) || return 1
+      fs=$(printf '%s\n' "$cmd" | facts "$dir") || return 1
       while IFS="$RS" read -r kind dir full core extra; do
         [ -n "$kind" ] || continue
         if [ "$kind" = git ]; then
           IFS="$US" read -r -a g <<< "$extra"
           why=$(git_verdict "${g[0]:-}" "${g[1]:-0}" "${g[2]:-0}" "${g[3]:-0}" "$sub")
-          [ -z "$why" ] || { emit_deny "$why"; return 0; }
+          [ -z "$why" ] || { emit_deny "$why"; return $?; }
           continue
         fi
         [ "$sub" = 1 ] || continue
@@ -297,20 +312,20 @@ hook_main() {
           [ -n "$PROT_MAINS" ] || { protect_add "${CLAUDE_PROJECT_DIR:-}"; protect_add "$cwd"; }
           protect_add "$dir"
           remove_verdict "$extra"
-          [ -z "$VERDICT" ] || { emit_deny "$VERDICT"; return 0; }
+          [ -z "$VERDICT" ] || { emit_deny "$VERDICT"; return $?; }
           continue
         fi
         check_verdict "$kind" "$dir" "$core" "$extra"
         [ -n "$VERDICT" ] || continue
         allow_set "$aid"
         if [ -n "$ALLOW" ] && printf '%s' "$ALLOW" | grep -Fxq -- "$kind$RS$dir$RS$full"; then continue; fi
-        emit_deny "$VERDICT"; return 0
+        emit_deny "$VERDICT"; return $?
       done <<< "$fs"
       ;;
     Agent|SendMessage)
-      pend=$(pending_prompts "$cwd")
-      prompt=$(printf '%s' "$in" | jq -r '[.tool_input.prompt, .tool_input.message] | map(select(type == "string")) | join("\n")')
-      sha=$(printf '%s' "$prompt" | "$HERE/sha256.sh")
+      pend=$(pending_prompts "$cwd") || return 1
+      prompt=$(printf '%s' "$in" | jq -r '[.tool_input.prompt, .tool_input.message] | map(select(type == "string")) | join("\n")') || return 1
+      sha=$(printf '%s' "$prompt" | "$HERE/sha256.sh") || return 1
       if [ -n "$pend" ]; then
         printf '%s\n' "$pend" | cut -f2 | grep -Fxq -- "$sha" && return 0
         case "$prompt" in
@@ -322,12 +337,14 @@ hook_main() {
           *"<!-- brief.sh 행="*) emit_warn "dispatch.sh 발송 대기가 없는데 brief.sh 브리프를 보낸다: 실행자는 dispatch.sh <행>으로만 부른다(exit 20이면 그 prompt.md를 보내고 --sent)" ;;
         esac
       fi
+      return $?
       ;;
   esac
   return 0
 }
 
-hook_main 2>/dev/null
+hook_main 2>/dev/null || exit 1
+[ "$incomplete" = 0 ] || exit 2
 exit 0
 }
 

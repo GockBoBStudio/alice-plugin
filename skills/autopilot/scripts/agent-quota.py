@@ -9,6 +9,7 @@
 grok(Cursor)은 5시간 창이 없고 결제 주기(약 한 달) 하나뿐이라, 그 창을 같은 방식(일 단위 올림)으로 본다.
 Claude(Max 요금제)는 5시간 창도 주간처럼 '창 시작 뒤 지난 시간(시간 단위 올림)/5시간'까지만 허용한다.
   미달이면 recheck_at(epoch)에 다시 확인할 시각을 준다(다음 5시간 창 리셋).
+  상태줄 캐시나 rate_limits 정보가 없으면 잔량 확인 없이 통과한다(unmetered).
 Codex는 주간 창만 판정한다(5시간 창 값은 표시용으로만 남긴다).
 
 출력: JSON 한 덩어리(stdout). 종료코드는 항상 0.
@@ -69,13 +70,15 @@ def claude_quota(now):
     try:
         st = os.stat(CLAUDE_CACHE)
         with open(CLAUDE_CACHE) as f:
-            rl = json.load(f).get("rate_limits") or {}
+            rl = json.load(f).get("rate_limits")
     except FileNotFoundError:
         # 상태줄 래퍼를 두지 않은 사용자: 잔량을 알 길이 없으니 막지 않는다(막으면 claude만 쓰는 사용자가 영원히 기다린다)
         return {"eligible": True, "unmetered": True,
                 "reason": "상태줄 잔량 캐시 없음: 잔량을 보지 않고 쓴다(SETUP.md 상태줄을 두면 잔량을 본다)"}
     except Exception as e:  # noqa: BLE001
         return {"eligible": False, "reason": f"Claude 잔량 캐시 읽기 실패: {e}"}
+    if rl is None or rl == {}:
+        return {"eligible": True, "unmetered": True, "reason": "Claude 잔량 정보 없음: 통과"}
     fh, sd = rl.get("five_hour") or {}, rl.get("seven_day")
     if not sd or sd.get("resets_at") is None:
         return {"eligible": False, "reason": "Claude 주간 창 정보 없음"}
