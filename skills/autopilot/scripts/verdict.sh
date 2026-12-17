@@ -1,14 +1,15 @@
 #!/bin/bash
 # verdict.sh: 검수 판정을 확정하고 행 상태에 묶는다. 판정 형식은 skills/review/verdict.md가 정본이다.
-#   verdict.sh [--root <dir>] [--state-dir <dir>] finalize <초안> <PASS|FAIL|ESCALATE|ERROR> [--findings <JSON 파일>] [--note <글>] [--t1-approved]
-#                [--reversible true|false] [--reversible-why <글>] [--sink local|none]
+#   verdict.sh [--root <dir>] [--state-dir <dir>] finalize <초안> <PASS|FAIL|ESCALATE|ERROR> [--review <검수자 JSON>] [--findings <추가 지적>] [--note <글>] [--t1-approved]
+#                [--sink local|none] (none만 [--reversible true|false] [--reversible-why <글>])
+#   verdict.sh [--root <dir>] approval <행> <대상 커밋>  대상 계획의 승인 줄 확인(없으면 exit 1)
 #   verdict.sh [--root <dir>] [--state-dir <dir>] show <행>
 # finalize: review-check.sh가 쓴 초안에 판정값·지적·메모를 더해 <초안 이름>.final.json으로 쓰고 행 상태 verdict에 적는다.
 #   스크립트가 막는 것(검수자가 쓴 값을 그대로 믿지 않는다):
 #   - 초안을 쓴 뒤 행 브랜치 끝이 움직였으면 거부(review-check.sh를 다시)
 #   - PASS: 게이트 실패(gates_ok false)·게이트 오류(error)·차단 지적(block true)이 있으면 거부. T1(초안 t1)이면 --t1-approved가 있어야 하고,
 #     그 밖의 판단 항목(needs_judgment: 영역 밖·겹침)이 있으면 판단 근거 --note가 있어야 한다.
-#     검수자가 비가역(--reversible false: 병합 뒤 되돌릴 수 없는 일이 생긴다)으로 봤으면 T1과 같이 --t1-approved가 있어야 한다
+#     로컬 PASS는 검수자 JSON의 가역성·근거(evidence)가 필수다. 검수자가 비가역(reversible false: 병합 뒤 되돌릴 수 없는 일이 생긴다)으로 봤으면 T1과 같이 --t1-approved가 있어야 한다
 #     (사람이 병합을 정한다. 승인이 없으면 ESCALATE). 확정 파일 irreversible = T1 또는 검수자 비가역
 #   - FAIL: 게이트 실패나 차단 지적이 하나는 있어야 한다(막으려면 근거가 있어야 한다)
 #   - 초안 error가 있으면 ERROR, prerequisite가 있으면 ESCALATE만 허용하고 초안 사유를 note에 그대로 쓴다.
@@ -38,29 +39,46 @@ while [ $# -gt 0 ]; do
     *) break ;;
   esac
 done
-[ $# -ge 1 ] || die "사용: verdict.sh [--root <dir>] [--state-dir <dir>] finalize <초안> <값> [--findings <파일>] [--note <글>] [--t1-approved] | show <행>"
+[ $# -ge 1 ] || die "사용: verdict.sh [--root <dir>] [--state-dir <dir>] finalize <초안> <값> [--review <파일>] [--findings <파일>] [--note <글>] [--t1-approved] | show <행>"
 cmd="$1"; shift
 main_wt=$(git -C "$root" worktree list --porcelain 2>/dev/null | awk '/^worktree /{ print substr($0, 10); exit }')
 [ -n "$main_wt" ] || die "git 저장소 밖이다: --root <dir>"
 rs() { "$here/rowstate.sh" --root "$main_wt" ${state_dir:+--state-dir "$state_dir"} "$@"; }
 
+approved() {
+  local glob globs g files spec paths=()
+  git -C "$main_wt" diff --quiet "$2" -- CLAUDE.md || return 1
+  glob=$("$here/ap-config.sh" --root "$main_wt" "계획 파일") || return 1
+  read -r -a globs <<< "$glob"
+  for g in "${globs[@]}"; do paths+=(":(glob)$g"); done
+  files=$(git -C "$main_wt" -c core.quotepath=off grep -lF '승인:' "$2" -- "${paths[@]}") || return 1
+  while IFS= read -r spec; do
+    git -C "$main_wt" show "$spec" | "$here/plan-row.sh" approval "$1" >/dev/null && return 0
+  done <<< "$files"
+  return 1
+}
+
 case "$cmd" in
+  approval)
+    [ $# -eq 2 ] || die "사용: approval <행> <대상 커밋>"
+    approved "$1" "$2" ;;
   show)
     [ $# -eq 1 ] || die "사용: show <행>"
     vf=$(rs get "$1" verdict 2>/dev/null) || { echo "verdict: 행 $1 에 확정한 판정이 없다" >&2; exit 1; }
     [ -f "$vf" ] || die "판정 파일 $vf 가 없다"
-    jq '{row, value, head, base, tree, gates_ok, t1, t1_approved, reversible, reversible_why, irreversible, note, error, findings, finalized_at, file: input_filename}' "$vf" ;;
+    jq '{row, value, head, base, tree, gates_ok, t1, t1_approved, reversible, reversible_why, irreversible, evidence, note, error, findings, finalized_at, file: input_filename}' "$vf" ;;
   finalize)
-    [ $# -ge 2 ] || die "사용: finalize <초안> <PASS|FAIL|ESCALATE|ERROR> [--findings <파일>] [--note <글>] [--t1-approved]"
+    [ $# -ge 2 ] || die "사용: finalize <초안> <PASS|FAIL|ESCALATE|ERROR> [--review <파일>] [--findings <파일>] [--note <글>] [--t1-approved]"
     draft="$1"; value="$2"; shift 2
-    findings_f=""; note=""; t1_ok=false; sink=local; rev=""; rev_why=""
+    findings_f=""; note=""; t1_ok=false; sink=local; rev=""; rev_why=""; review_f=""; review=null; rev_arg=""
     while [ $# -gt 0 ]; do
       case "$1" in
+        --review) [ $# -ge 2 ] || die "--review에 파일이 필요하다"; review_f="$2"; shift 2 ;;
         --findings) [ $# -ge 2 ] || die "--findings에 파일이 필요하다"; findings_f="$2"; shift 2 ;;
         --note) [ $# -ge 2 ] || die "--note에 글이 필요하다"; note="$2"; shift 2 ;;
         --t1-approved) t1_ok=true; shift ;;
-        --reversible) [ $# -ge 2 ] || die "--reversible에 true|false가 필요하다"; rev="$2"; shift 2 ;;
-        --reversible-why) [ $# -ge 2 ] || die "--reversible-why에 글이 필요하다"; rev_why="$2"; shift 2 ;;
+        --reversible) rev_arg=1; [ $# -ge 2 ] || die "--reversible에 true|false가 필요하다"; rev="$2"; shift 2 ;;
+        --reversible-why) rev_arg=1; [ $# -ge 2 ] || die "--reversible-why에 글이 필요하다"; rev_why="$2"; shift 2 ;;
         --sink) [ $# -ge 2 ] || die "--sink에 local|none이 필요하다"; sink="$2"; shift 2 ;;
         *) die "알 수 없는 인자 $1" ;;
       esac
@@ -72,6 +90,14 @@ case "$cmd" in
     case "$rev" in ""|true|false) ;; *) die "--reversible은 true·false" ;; esac
     row=$(jq -r '.row' "$draft")
     if [ "$sink" = local ]; then
+    [ -z "$rev_arg" ] || die "로컬 가역성은 --review에서만 읽는다"
+    if [ -n "$review_f" ]; then
+      review=$(jq -cse 'if length == 1 then .[0] | select(type == "object" and (.findings | type == "array")
+        and (.reversible | type == "boolean") and (.reversible_why == null or (.reversible_why | type == "string"))) else empty end' "$review_f") ||
+        die "검수자 JSON에 reversible(boolean)과 findings(배열)가 필요하다"
+      rev=$(jq -r '.reversible' <<< "$review")
+      rev_why=$(jq -r '.reversible_why // ""' <<< "$review")
+    fi
     rs exists "$row" || die "행 $row 의 상태 파일이 없다"
     branch=$(rs get "$row" branch 2>/dev/null) || die "행 $row 에 branch 기록이 없다"
     tip=$(git -C "$main_wt" rev-parse -q --verify "refs/heads/$branch") || die "행 브랜치 $branch 가 없다"
@@ -80,7 +106,12 @@ case "$cmd" in
     findings='[]'
     if [ -n "$findings_f" ]; then
       [ -f "$findings_f" ] || die "지적 파일 $findings_f 가 없다"
-      findings=$(jq -c '.' "$findings_f" 2>/dev/null) || die "지적 파일이 JSON이 아니다"
+      findings=$(jq -cse 'select(length == 1) | .[0] | select(type == "array")' "$findings_f" 2>/dev/null) || die "지적 파일이 JSON 배열이 아니다"
+    fi
+    if [ "$review" != null ]; then
+      findings=$(jq -c --argjson extra "$findings" '.findings + $extra' <<< "$review") || die "지적을 합치지 못했다"
+    fi
+    if [ "$findings" != '[]' ]; then
       bad=$(printf '%s' "$findings" | jq -r 'if type != "array" then "배열이 아니다" else
         (to_entries[] | .key as $i | .value |
           if type != "object" then "\($i): 객체가 아니다"
@@ -108,17 +139,27 @@ case "$cmd" in
       PASS)
         [ "$gates_ok" = true ] || die "PASS 거부: 기계 게이트가 실패했다(초안 gates). FAIL로 확정한다"
         [ "$blocks" -eq 0 ] || die "PASS 거부: 차단 지적이 $blocks 건 있다"
-        [ "$t1" != true ] || [ "$t1_ok" = true ] || die "PASS 거부: T1 후보·의도 diff가 있다. 계획 행이 그 변경을 명시했거나 사용자가 승인했으면 --t1-approved, 아니면 ESCALATE"
+        if [ "$sink" = local ]; then
+          jq -e '.value == "PASS" and (.evidence | type == "string" and test("\\S"))' <<< "$review" >/dev/null ||
+            die "PASS 거부: --review에 검수자 PASS와 근거(evidence)가 필요하다"
+        fi
+        [ "$t1" != true ] || [ "$t1_ok" = true ] || die "PASS 거부: T1 후보·의도 diff가 있다. 사용자가 대상 계획에 승인 줄을 커밋했으면 --t1-approved, 아니면 ESCALATE"
         [ "$rev" != false ] || [ "$t1_ok" = true ] || die "PASS 거부: 검수자가 비가역 변경으로 봤다(${rev_why:-사유 없음}). 사람이 병합을 정한다: 승인했으면 --t1-approved, 아니면 ESCALATE"
+        if [ "$sink" = local ] && [ "$t1_ok" = true ]; then
+          target=$(git -C "$main_wt" symbolic-ref --short -q HEAD) || die "대상 브랜치가 없다"
+          [ "$target" = "$(jq -r '.target' "$draft")" ] && approved "$row" "$(git -C "$main_wt" rev-parse HEAD)" ||
+            die "PASS 거부: 대상 브랜치의 행 $row 아래에 사용자 승인: 줄이 필요하다"
+        fi
         [ -z "$others" ] || [ -n "$note" ] || die "PASS 거부: 판단 항목($others)이 있다. 받아들인 근거를 --note로 적는다(위임 범위 밖 변경이면 FAIL)" ;;
       FAIL) [ "$gates_ok" != true ] || [ "$blocks" -gt 0 ] || die "FAIL 거부: 게이트가 통과했고 차단 지적(block true)이 없다. 막으려면 재현 근거가 있는 차단 지적을 낸다" ;;
       ESCALATE|ERROR) [ -n "$note" ] || die "$value 에는 --note(질문·사유)가 있어야 한다" ;;
     esac
     final="${draft%.json}.final.json"
     [ ! -e "$final" ] || die "$final 이 이미 있다(확정한 초안)"
-    jq --arg v "$value" --argjson f "$findings" --arg note "$note" --argjson t1a "$t1_ok" --arg rev "$rev" --arg rw "$rev_why" --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    jq --argjson review "$review" --arg v "$value" --argjson f "$findings" --arg note "$note" --argjson t1a "$t1_ok" --arg rev "$rev" --arg rw "$rev_why" --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
       '.final = true | .value = $v | .findings = $f | .note = (if $note == "" then null else $note end) | .t1_approved = $t1a
        | .reversible = (if $rev == "" then null else ($rev == "true") end) | .reversible_why = (if $rw == "" then null else $rw end)
+       | if $review == null then . else .evidence = $review.evidence end
        | .irreversible = (.t1 == true or .reversible == false) | .finalized_at = $at' \
       "$draft" > "$final.tmp" && mv "$final.tmp" "$final" || die "$final 을 쓰지 못했다"
     if [ "$sink" = none ]; then

@@ -4,8 +4,7 @@
 #     --root         저장소 안 아무 디렉터리(기본: 지금 디렉터리). 대상 브랜치는 본 worktree(첫 worktree)가 서 있는 브랜치이고,
 #                    설정(ap-config.sh)도 본 worktree의 CLAUDE.md에서 읽는다
 #     --state-dir    행 상태 디렉터리(기본: rowstate.sh dir). 반영 단계 검사 기록은 그 옆 runs/<행>/<시각>-merge-check/
-#     --t1-approved  의도 diff가 비어 있어도 아니어도 진행한다. SKILL §1 인계철선으로 판정해 T1이 아닐 때(계획 행이 그 검사의
-#                    변경을 명시함), 또는 사용자가 그 변경을 승인했을 때만 준다
+#     --t1-approved  대상 커밋의 계획 행 아래에 사용자 승인 줄이 있어야 의도 diff를 통과한다.
 # 단계(다시 부르면 끝난 단계는 건너뛴다):
 #   잠금: 검사·병합 잠금(<상태 디렉터리 옆>/check.lock, row-check.sh와 같은 잠금)을 잡고 끝까지 쥔다. 다른 검사·병합이 돌면 기다린다.
 #   ① 행 상태가 "병합 대기"인지, 기록(branch·worktree·head)이 git과 맞는지, 행 worktree와 본 worktree가 깨끗한지 본다.
@@ -24,7 +23,7 @@
 #      git merge --abort로 되돌리고(기록한 계획 파일은 stage해 함께), 그 밖에 남은 변경은 지우지 않아 깨끗함 확인에서 멈춘다.
 #   T1 설정 "의도 diff"(<기준 커밋> 자리에 대상, 끝에 브랜치 끝)를 본 worktree에서, 곧 대상 쪽 스크립트로 돌린다. 출력이 있으면
 #      exit 10: 행이 의도 검사나 검증 장치(검사 스크립트·도장·hook)를 바꿨다. 도장은 행 브랜치의 검사가 쓰므로 그 장치를 바꾼 행은
-#      ②·③을 스스로 통과시킬 수 있다. 그래서 반영 검사를 돌리기 전에 멈춘다. 메인이 §1로 판정해 --t1-approved로 다시 부른다.
+#      ②·③을 스스로 통과시킬 수 있다. 그래서 반영 검사를 돌리기 전에 멈춘다. 사용자가 대상에 승인 줄을 커밋하면 --t1-approved로 다시 부른다.
 #      설정이 없으면 건너뛴다고 출력한다.
 #   ② 대상 반영: 대상이 브랜치 끝의 조상이 아니면 행 worktree에서 git merge --no-ff --no-commit <대상> →
 #      환경 준비 → 환경 진단(각각 있으면) → 설정 "검사"를 ap-run.sh "시간 한도"로 → 검사한 트리 그대로 반영 커밋. 병합 트리가 검수 판정의 preview_tree와 같으면(판정 뒤
@@ -74,8 +73,7 @@
 #         행은 병합 대기. 출력이 "④ 사용자 승인 필요"면 행을 보류-결정으로 두고 사용자에게 묻는다(승인 줄은 사용자가 쓴다).
 #         그 밖에 인수가 통과하지 않으면 행 worktree로 돌려 고친다. 설정·기록 명령 탓이면 고친 뒤 다시 부른다
 #      5  ERROR 반영 뒤 환경 준비·진단 실패(병합을 되돌림)
-#     10  의도 diff가 비어 있지 않다(행은 병합 대기 그대로). SKILL §1로 판정: 계획 행이 명시한 변경이면 --t1-approved,
-#         아니면 T1(보류-결정), 사용자가 승인하면 --t1-approved
+#     10  의도 diff에 --t1-approved가 없거나 T1·비가역 변경에 대상 계획의 사용자 승인 줄이 없다(행은 병합 대기 그대로)
 #     11  ESCALATE 반영 검사·인수에 전제 없음 표지(병합을 되돌림)
 #   128+n 신호로 멈춤(② 도중이면 병합을 되돌린 뒤)
 main() {
@@ -218,10 +216,12 @@ gates() {
   if [ "$need" -gt 0 ]; then
     local rt c="$1" vv
     verdict_f=$(st verdict)
-    [ -n "$verdict_f" ] || die "검수 판정이 필요하다(바뀐 파일 $need_why, 리뷰 강도 '$levels'): review-check.sh $row 뒤 verdict.sh finalize <초안> PASS로 확정한다"
+    [ -n "$verdict_f" ] || die "검수 판정이 필요하다(바뀐 파일 $need_why, 리뷰 강도 '$levels'): review-check.sh $row 뒤 verdict.sh finalize <초안> PASS --review <검수자 JSON>으로 확정한다"
     [ -f "$verdict_f" ] || die "행 $row 의 판정 파일 $verdict_f 가 없다: 다시 검수한다(review-check.sh → verdict.sh)"
     vv=$(jq -r --arg r "$row" 'if .final == true and .row == $r then (.value // "없음") else "확정 판정 아님" end' "$verdict_f" 2>/dev/null) || vv="읽을 수 없음"
     [ "$vv" = PASS ] || die "행 $row 의 검수 판정이 PASS가 아니다($vv, $verdict_f): 판정값대로 처리한다(FAIL은 재작업, ESCALATE는 보류-결정, ERROR는 검수 다시)"
+    jq -e '(.reversible | type == "boolean") and (.evidence | type == "string" and test("\\S"))' "$verdict_f" >/dev/null ||
+      die "행 $row 의 PASS에 검수자 가역성·근거가 없다: 다시 검수한다"
     rt=$(jq -r '.tree // ""' "$verdict_f")
     while [ -z "$rt" ] || [ "$rt" != "$(mg rev-parse "$c^{tree}")" ]; do
       if [ -n "$rt" ] && p2=$(mg rev-parse -q --verify "$c^2") && mg merge-base --is-ancestor "$p2" "$target_sha"; then c=$(mg rev-parse "$c^1"); continue; fi
@@ -286,6 +286,10 @@ if [ "$status" = "병합 대기" ] && ! mg merge-base --is-ancestor "$tip" "$tar
 
   gates "$tip"
 
+  need_approval=0
+  # 검수 요구가 0인 행도 이미 받은 T1·비가역 판정은 따른다.
+  decision=${verdict_f:-$(st verdict)}
+  if [ -n "$decision" ] && jq -e '.t1 == true or .reversible == false' "$decision" >/dev/null; then need_approval=1; fi
   # T1: 대상 쪽 의도 diff. 행 브랜치의 검사·hook이 도장을 쓰므로 그것을 바꾼 행은 반영 검사를 돌리기 전에 멈춘다
   if [ -n "$intent_cmd" ]; then
     c="${intent_cmd//<기준 커밋>/$target_sha}"
@@ -296,13 +300,18 @@ if [ "$status" = "병합 대기" ] && ! mg merge-base --is-ancestor "$tip" "$tar
     if [ -n "$iout" ]; then
       echo "$iout"
       if [ "$t1_ok" -ne 1 ]; then
-        echo "merge-row: 의도 diff: 행 $row 가 의도 검사·검증 장치를 바꿨다(위 출력, 대상 쪽 스크립트로 봄). 반영 검사·병합을 하지 않았다(행은 병합 대기 그대로). SKILL §1로 판정해 계획 행이 명시한 변경이거나 사용자가 승인했으면 --t1-approved로 다시 부른다" >&2
+        echo "merge-row: 의도 diff: 행 $row 가 의도 검사·검증 장치를 바꿨다(위 출력, 대상 쪽 스크립트로 봄). 반영 검사·병합을 하지 않았다(행은 병합 대기 그대로). 사용자가 대상 계획에 승인 줄을 커밋한 뒤 --t1-approved로 다시 부른다" >&2
         exit 10
       fi
-      say "--t1-approved: 위 의도 diff를 판정을 마친 변경으로 두고 진행한다"
+      need_approval=1
     fi
   else
     say "설정 \"의도 diff\"가 없다: T1(의도 검사·검증 장치 변경) 확인을 건너뛴다"
+  fi
+
+  if [ "$need_approval" -eq 1 ] && ! "$here/verdict.sh" --root "$main_wt" approval "$row" "$target_sha"; then
+    echo "merge-row: 대상 브랜치의 행 $row 아래에 사용자 승인: 줄이 필요하다" >&2
+    exit 10
   fi
 
   # ② 대상 반영

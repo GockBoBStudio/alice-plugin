@@ -19,10 +19,14 @@
 | `prerequisite` | 검사·인수 출력의 첫 `alice: 전제 없음: <이유>` 줄. 있으면 이 줄을 note로 ESCALATE만 허용한다 |
 | `needs_judgment`, `t1` | changeset의 판단 항목(T1 후보·의도 diff·영역 밖·겹침)과 그 가운데 T1이 있나 |
 | `findings` | 지적 목록: `{id, axis, block, claim, where?, evidence?}`. axis는 `spec`·`standards`·`gate`·`adversarial` |
+| `evidence` | 로컬 PASS 필수. 검수자가 확인한 인수·검사 결과와 지적별 확인 내용(없으면 지적 없음)을 담은 문자열. 공백만 있으면 거부한다 |
 | `note` | 판단 근거·질문·사유 |
 | `t1_approved` | T1(또는 비가역)을 사용자가 승인해 PASS로 확정했나 |
 | `reversible`, `reversible_why` | 검수자가 본 가역성(병합 뒤 revert로 원상복구되나)과 근거. 답이 없으면 `null` |
-| `irreversible` | `t1` 또는 `reversible: false`. 참이면 PASS여도 자동 병합하지 않고 사람이 정한다 |
+| `irreversible` | `t1` 또는 `reversible: false`. 로컬은 대상 계획의 사용자 승인 줄을 병합 전에 다시 확인한다. PR은 사람이 병합한다 |
+
+로컬 `finalize --review <파일>`은 [검수자 응답](reviewer.md)의 JSON 객체에 최상위 `evidence`를 더한 파일을 읽는다. 가역성은 이 객체의 `reversible`(boolean)과 `reversible_why`에서만 가져온다. 응답의 지적과 `--findings`의 추가 지적을 합쳐 검사한다.
+로컬 PASS는 응답의 `value`도 PASS여야 한다. T1·비가역은 `--t1-approved`와 대상 커밋의 해당 계획 행 아래 사용자 `승인:` 줄이 모두 필요하다. PR job은 기존 `--sink none`으로 가역성을 전달한다.
 
 ## 판정값
 

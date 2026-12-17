@@ -2123,7 +2123,7 @@ vpass() {
   local vd; vd="$(dirname "$1")/verdicts/$2"; mkdir -p "$vd" || return 1
   local f; f="$vd/t-$(date +%s)-$RANDOM.final.json"
   jq -n --arg r "$2" --arg h "$(git -C "$3" rev-parse HEAD)" --arg t "$(git -C "$3" rev-parse 'HEAD^{tree}')" --arg p "${4:-}" \
-    '{row: $r, final: true, value: "PASS", head: $h, tree: $t, preview_tree: (if $p == "" then null else $p end), gates: {check: {exit: 0}}, gates_ok: true, findings: []}' > "$f" &&
+    '{row: $r, final: true, value: "PASS", reversible: true, evidence: "검사 exit 0, 지적 없음", head: $h, tree: $t, preview_tree: (if $p == "" then null else $p end), gates: {check: {exit: 0}}, gates_ok: true, findings: []}' > "$f" &&
     "$here/rowstate.sh" --state-dir "$1" set "$2" verdict="$f"
 }
 # mr_row <본> <상태 디렉터리> <행> [--no-verify|--fail|--full|--full-unit|--with=<파일>|--tamper]: 본 저장소의 main에서 행 브랜치·worktree(<본>-<행>)를 만들고
@@ -2308,6 +2308,9 @@ t_verdict-sink() {
   expect "모르는 sink 거부" 2 "--sink는 local·none" "$here/verdict.sh" --root "$d" finalize "$d/d4.json" PASS --sink pr
 }
 
+review_pass() {
+  echo '{"value":"PASS","reversible":true,"reversible_why":"revert 가능","evidence":"검사·인수 exit 0, 차단 지적 없음","findings":[]}'
+}
 t_verdict() {
   local d="$sandbox/vd" sd="$sandbox/vdst/rows" rc="$here/review-check.sh" vs="$here/verdict.sh" vf ff
   rv_box "$d" "$sandbox/vdst" || { echo "FAIL 판정 모래상자"; fails=$((fails+1)); return; }
@@ -2325,10 +2328,23 @@ t_verdict() {
   echo '[{"id":"S1","axis":"spec","block":true,"claim":"완료 조건 2가 빠졌다"}]' > "$ff"
   expect "차단 지적이 있으면 PASS 거부" 2 "차단 지적" "$vs" --root "$d" --state-dir "$sd" finalize "$vf" PASS --findings "$ff"
   expect "ESCALATE는 질문이 있어야 한다" 2 "--note" "$vs" --root "$d" --state-dir "$sd" finalize "$vf" ESCALATE
-  expect "PASS 확정 exit 0" 0 "PASS 확정" "$vs" --root "$d" --state-dir "$sd" finalize "$vf"  PASS
+  local reply="$sandbox/reply.json" bad="$sandbox/bad.json"
+  review_pass > "$reply"
+  pass_review() { "$vs" --root "$d" --state-dir "$sd" finalize "$vf" PASS --review "$@"; }
+  expect "검수자 없이 PASS 거부" 2 "" "$vs" --root "$d" --state-dir "$sd" finalize "$vf" PASS
+  for filter in 'del(.reversible)' '.reversible="true"' 'del(.evidence)' '.evidence="  "' '.evidence=[]' '.value="FAIL"' '.findings=[{id:"B",axis:"spec",claim:"누락",block:true}]'; do
+    jq "$filter" "$reply" > "$bad"
+    expect "검수자 PASS 요건 미달 $filter" 2 "" pass_review "$bad"
+  done
+  jq '.reversible=false' "$reply" > "$bad"
+  expect "검수자 비가역 거부" 2 "" pass_review "$bad"
+  expect "비가역에 플래그만으로 승인 거부" 2 "" pass_review "$bad" --t1-approved
+  expect "가역성 덮어쓰기 거부" 2 "" pass_review "$bad" --reversible true
+  expect "PASS 확정 exit 0" 0 "PASS 확정" "$vs" --root "$d" --state-dir "$sd" finalize "$vf" PASS --review "$reply"
+  expect "검수자 근거와 가역성 보존" 0 "" jq -e '.reversible == true and .reversible_why == "revert 가능" and .evidence == "검사·인수 exit 0, 차단 지적 없음"' "${vf%.json}.final.json"
   expect "행 상태 verdict에 확정 파일" 0 ".final.json" $rsh get RW1 verdict
   expect "PASS면 review_fails 0" 0 "0" $rsh get RW1 review_fails
-  expect "같은 초안을 두 번 확정하지 못한다" 2 "이미 있다" "$vs" --root "$d" --state-dir "$sd" finalize "$vf" PASS
+  expect "같은 초안을 두 번 확정하지 못한다" 2 "이미 있다" "$vs" --root "$d" --state-dir "$sd" finalize "$vf" PASS --review "$reply"
   expect "show는 확정 판정을 보인다" 0 '"value": "PASS"' "$vs" --root "$d" --state-dir "$sd" show RW1
   # 통합 필요가 통합 시험을 요구했는데 전체 검사 키가 없으면 게이트 오류(일반 검사로 대신하지 않는다)
   sed -i.bak '/^- `전체 검사`/d' "$d/CLAUDE.md" && rm -f "$d/CLAUDE.md.bak"
@@ -2367,10 +2383,17 @@ t_verdict() {
   mr_row "$d" "$sd" RW6 || { echo "FAIL RW6 준비"; fails=$((fails+1)); return; }
   mkdir -p "$d-RW6/hooks" && echo n > "$d-RW6/hooks/n" && (cd "$d-RW6" && ./check.sh >/dev/null) && git -C "$d-RW6" add -A && git -C "$d-RW6" commit -qm "hook"
   vf=$(draft RW6)
-  expect "T1이면 승인 없이 PASS 거부" 2 "--t1-approved" "$vs" --root "$d" --state-dir "$sd" finalize "$vf" PASS
+  expect "T1이면 승인 없이 PASS 거부" 2 "--t1-approved" "$vs" --root "$d" --state-dir "$sd" finalize "$vf" PASS --review "$reply"
   expect "ESCALATE 확정 exit 10" 10 "보류-결정" "$vs" --root "$d" --state-dir "$sd" finalize "$vf" ESCALATE --note "hook을 바꿔도 되나"
   vf=$(draft RW6)
-  expect "승인한 T1은 PASS" 0 "PASS 확정" "$vs" --root "$d" --state-dir "$sd" finalize "$vf" PASS --t1-approved
+  expect "T1 플래그만으로 PASS 거부" 2 "" pass_review "$reply" --t1-approved
+  local plan="$d/docs/plans/plan_rv.md"
+  sed '/RW6 검증/a\
+  승인: 사용자
+' "$plan" > "$plan.new" && mv "$plan.new" "$plan"
+  expect "미커밋 승인으로 PASS 거부" 2 "" pass_review "$reply" --t1-approved
+  (cd "$d" && ./check.sh >/dev/null) && git -C "$d" add docs/plans/plan_rv.md && git -C "$d" commit -qm "RW6 승인"
+  expect "승인한 T1은 PASS" 0 "PASS 확정" "$vs" --root "$d" --state-dir "$sd" finalize "$vf" PASS --review "$reply" --t1-approved
 }
 
 t_merge() {
@@ -2429,6 +2452,9 @@ t_merge() {
   vpass "$sd" RV1 "$d-RV1"
   expect "PASS 판정이면 병합" 0 "완료" sh -c '"$1" --root "$2" --state-dir "$3" RV1 >/dev/null && $4 get RV1 status' _ "$mr" "$d" "$sd" "$rsh"
   mr_row "$d" "$sd" RV2 --doc || { echo "FAIL RV2 준비"; fails=$((fails+1)); return; }
+  jq '.reversible=false | .irreversible=true | .t1_approved=true' "$($rsh get RV2 verdict)" > "$sandbox/rv2-approved.json"
+  $rsh set RV2 verdict="$sandbox/rv2-approved.json"
+  expect "문서도 비가역 PASS 뒤 대상에 승인 줄이 없으면 병합 거부" 10 "" "$mr" --root "$d" --state-dir "$sd" RV2
   $rsh unset RV2 verdict
   expect "문서만 바꾼 행은 판정 없이 병합(문서=0)" 0 "완료" sh -c '"$1" --root "$2" --state-dir "$3" RV2 >/dev/null && $4 get RV2 status' _ "$mr" "$d" "$sd" "$rsh"
   mr_row "$d" "$sd" RV3 --test || { echo "FAIL RV3 준비"; fails=$((fails+1)); return; }
@@ -2514,7 +2540,8 @@ t_merge() {
   local qd qo; qo=$("$here/review-check.sh" --root "$d" --state-dir "$sd" RQ1 2>&1); qd=$(printf '%s\n' "$qo" | tail -1)
   [ -f "$qd" ] || printf '%s\n' "$qo" | sed 's/^/     rc: /' | tail -15
   expect "RQ1 검수 게이트 초안" 0 "" test -f "$qd"
-  "$here/verdict.sh" --root "$d" --state-dir "$sd" finalize "$qd" PASS >/dev/null 2>&1 || { echo "FAIL RQ1 판정 확정"; fails=$((fails+1)); }
+  review_pass > "$sandbox/rq-review.json"
+  "$here/verdict.sh" --root "$d" --state-dir "$sd" finalize "$qd" PASS --review "$sandbox/rq-review.json" >/dev/null 2>&1 || { echo "FAIL RQ1 판정 확정"; fails=$((fails+1)); }
   runs=$(runs_of "$cr")
   expect "실제 검수 뒤 병합: 미리보기 트리 그대로면 검사 생략" 0 "검수 미리보기 트리와 같다" "$mr" --root "$d" --state-dir "$sd" RQ1
   expect "실제 검수 뒤 병합 완료" 0 "완료" $rsh get RQ1 status
@@ -2621,7 +2648,11 @@ t_merge-2() {
   mkdir -p "$d-R13/hooks" && echo note > "$d-R13/hooks/note" && (cd "$d-R13" && ./check.sh >/dev/null) && git -C "$d-R13" add -A && git -C "$d-R13" commit -q -m "hook 메모"
   $rsh set R13 head="$(git -C "$d-R13" rev-parse HEAD)" && vpass "$sd" R13 "$d-R13"
   expect "hook 경로를 바꾼 행 → T1 exit 10" 10 "verifier: hooks/note" "$mr" --root "$d" --state-dir "$sd" R13
-  expect "--t1-approved면 진행" 0 "--t1-approved: 위 의도 diff를" "$mr" --root "$d" --state-dir "$sd" --t1-approved R13
+  mkdir -p "$d/docs/plans"
+  mr_main "$d" docs/plans/plan_mr.md $'- [ ] R13 hook\n- [ ] R14 다른 행\n  승인: 사용자'
+  expect "다른 행 승인과 플래그로 병합 거부" 10 "" "$mr" --root "$d" --state-dir "$sd" --t1-approved R13
+  mr_main "$d" docs/plans/plan_mr.md $'- [ ] R13 hook\n  승인: 사용자'
+  expect "대상 계획의 승인과 플래그로 진행" 0 "" "$mr" --root "$d" --state-dir "$sd" --t1-approved R13
   expect "승인한 행은 완료" 0 "완료" $rsh get R13 status
 
   # ② 도중 멈춘 지난 실행: 행 worktree에 남은 대상 쪽 MERGE_HEAD를 되돌리고 다시 시작한다
