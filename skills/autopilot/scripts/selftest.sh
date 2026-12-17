@@ -2782,7 +2782,9 @@ t_merge-record() {
   expect "대상에 새 first-parent 커밋은 병합 커밋 하나" 0 "1" git -C "$d" rev-list --first-parent --count "$before..main"
   expect "병합 커밋의 둘째 부모가 판정한 끝" 0 "$tip" git -C "$d" rev-parse main^2
   if [ "$(git -C "$d" log -1 --format='%(trailers:key=Row,valueonly)' main | head -n 1)" = R1 ]; then echo "ok   Row 트레일러 = 행 ID"; else echo "FAIL Row 트레일러: $(git -C "$d" log -1 --format=%B main)"; fails=$((fails+1)); fi
-  if [ "$(git -C "$d" log -1 --format='%(trailers:key=Accept-Red,valueonly)' main | head -n 1)" = "$red" ]; then echo "ok   Accept-Red 트레일러 = 행 상태 red"; else echo "FAIL Accept-Red 트레일러: $(git -C "$d" log -1 --format=%B main)"; fails=$((fails+1)); fi
+  expect "옛 red 기록이 있어도 병합 커밋에 Accept-Red 트레일러를 쓰지 않는다" 0 "" sh -c '
+    trailers=$(git -C "$1" log -1 --format="%(trailers:key=Accept-Red,valueonly)" main) && [ -z "$trailers" ]
+  ' _ "$d"
   expect "결정 하위 줄이 Decision 트레일러로" 0 "고른 것 A / 근거 B / 되돌리는 법 C" git -C "$d" log -1 --format='%(trailers:key=Decision,valueonly)' main
   if plan_has "$d" R1; then echo "FAIL 병합 커밋 트리에 R1 줄이 남았다"; fails=$((fails+1)); else echo "ok   병합 커밋 트리에서 R1 줄이 지워졌다"; fi
   if git -C "$d" show main:docs/plans/plan_x.md | grep -q '왜: 시험'; then echo "FAIL R1의 하위 줄이 남았다"; fails=$((fails+1)); else echo "ok   R1의 하위 줄도 지워졌다"; fi
@@ -2797,12 +2799,8 @@ t_merge-record() {
   # 대상이 움직인 행도 반영 뒤 같은 병합 커밋에 기록한다(반영 검사 도장 = 기록한 병합 트리 도장)
   mr_row "$d" "$sd" R2 || { echo "FAIL R2 준비"; fails=$((fails+1)); return; }
   mr_main "$d" m2.txt "main 변경"
-  $rsh unset R2 red; before=$(git -C "$d" rev-parse main); rm -f "$d/.git/check-runs"
-  expect "명령 인수 행에 red가 없으면 병합하지 않는다(exit 2)" 2 "red 커밋이 없다" "$mr" --root "$d" --state-dir "$sd" R2
-  expect "red 거부는 반영 검사 전에(검사를 돌리지 않았다)" 0 "0" runs_of "$d/.git/check-runs"
-  expect "red 거부 뒤 대상 그대로" 0 "$before" git -C "$d" rev-parse main
-  $rsh set R2 red="$(git -C "$d" rev-parse srd-R2)"
-  expect "red를 적으면 대상이 움직인 행도 기록과 함께 병합" 0 "따로 기록 커밋을 하지 않는다" "$mr" --root "$d" --state-dir "$sd" R2
+  $rsh unset R2 red
+  expect "명령 인수 행은 red 없이 반영하고 기록과 함께 병합" 0 "따로 기록 커밋을 하지 않는다" "$mr" --root "$d" --state-dir "$sd" R2
   if plan_has "$d" R2; then echo "FAIL R2 줄이 남았다"; fails=$((fails+1)); else echo "ok   R2 줄이 지워졌다"; fi
   # 사람 인수 행은 red 없이 병합한다
   mr_row "$d" "$sd" R23 || { echo "FAIL R23 준비"; fails=$((fails+1)); return; }
@@ -3682,7 +3680,8 @@ SH
   expect "submit: 완료 기록 커밋이 거부된다" 2 "완료 기록 커밋을 만들지 못했다" "$p" --root "$d" --state-dir "$sd" submit P1 --report "$rep"
   rm -f "$d/.git/hooks/pre-commit"
   expect "submit: 거부 뒤 두 계획과 인덱스가 깨끗하다" 0 "" git -C "$d-P1" diff --quiet HEAD --
-  expect "submit: PR을 연다" 0 "PR #7 를 열었다" "$p" --root "$d" --state-dir "$sd" submit P1 --report "$rep"
+  $rsh unset P1 red
+  expect "submit: 명령 인수 행은 red 없이 PR을 연다" 0 "PR #7 를 열었다" "$p" --root "$d" --state-dir "$sd" submit P1 --report "$rep"
   tip=$(git -C "$d-P1" rev-parse HEAD)
   expect "원격에 행 브랜치가 끝 그대로 있다" 0 "$tip" git -C "$o" rev-parse ap-P1
   expect "원격 main은 그대로(대상 push 없음)" 0 "$om" git -C "$o" rev-parse main
@@ -3693,7 +3692,7 @@ SH
   expect "changeset: 의존만 지운 계획도 영역 밖이 아니다" 0 "docs/plans/plan_q.md" "$here/changeset.sh" P1 --root "$d" --base "$om" --head "$tip"
   expect "본 worktree 계획에는 P1이 남았다(대상은 PR 병합 때 바뀐다)" 0 "P1 첫" cat "$d/docs/plans/plan_p.md"
   expect "PR 생성 호출(대상 main, 행 브랜치)" 0 "pr create --base main --head ap-P1" cat "$FAKE_GH/calls"
-  expect "PR 본문: Row·Accept-Red·제출 보고" 0 "Accept-Red: $(git -C "$d" rev-parse main)" cat "$FAKE_GH/body"
+  expect "PR 본문에 제출 보고가 있다" 0 "인수: 통과" cat "$FAKE_GH/body"
   expect "PR 본문 첫 줄 Row:" 0 "Row: P1" head -1 "$FAKE_GH/body"
   expect "PR 제목 = 행 목표" 0 "" sh -c '[ "$(cat "$1/title")" = "P1 첫 행" ]' _ "$FAKE_GH"
   expect "행 상태 PR 대기·pr 7" 0 "PR 대기 7 $tip" sh -c "$rsh get P1 status | tr '\n' ' '; $rsh get P1 pr | tr '\n' ' '; $rsh get P1 pr_head"
@@ -3769,7 +3768,8 @@ SH
   # ERROR: 사용량 한도는 세지 않는다(30), 1회는 rerun(3), 2회 연속은 보류-막힘(13)
   pr_row "$d" "$sd" P4 || { echo "FAIL P4 준비"; fails=$((fails+1)); return; }
   echo 9 > "$FAKE_GH/next-pr"
-  expect "사람 인수 행은 red 없이 낸다" 0 "PR #9" sh -c "$rsh unset P4 red && \"\$1\" --root \"\$2\" --state-dir \"\$3\" submit P4 --report \"\$4\"" _ "$p" "$d" "$sd" "$rep"
+  expect "사람 인수 행을 낸다" 0 "PR #9" "$p" --root "$d" --state-dir "$sd" submit P4 --report "$rep"
+  expect "옛 red 기록이 있어도 PR 본문에 Accept-Red를 쓰지 않는다" 1 "" grep -i '^Accept-Red:' "$FAKE_GH/body"
   expect "긴 행 목표는 PR 제목을 200자로 자른다(GitHub 256자 제한)" 0 "200 …" python3 -c 'import sys; t = open(sys.argv[1]).read(); print(len(t), t[-1])' "$FAKE_GH/title"
   tip=$(git -C "$d-P4" rev-parse HEAD)
   pr_view OPEN "$tip" "[$(vc C5 ERROR "$tip" none '검수자 실행 실패: Claude usage limit reached')]"
