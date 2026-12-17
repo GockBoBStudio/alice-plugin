@@ -12,7 +12,6 @@
 main() {
 set -u
 
-# spec_rows prints key, requirement, value format and example as TSV.
 spec_rows() {
   cat <<'EOF'
 plan files	required	Root-relative glob. Under ## Rows use `- [ ] [hold-decision(reason) or hold-blocked(reason) ]ID goal — accept: command|human: …|cost: … — depends: IDs|none`. Reserve none for an empty dependency list. Remove finished rows.	docs/plans/plan_*.md
@@ -55,10 +54,8 @@ sleep guard	optional	Keep-awake command with options only (default caffeinate -i
 EOF
 }
 
-# spec <key> prints requirement, format and example as TSV. It fails for an unknown key.
 spec() { spec_rows | awk -F'\t' -v k="$1" '$1 == k { print $2 "\t" $3 "\t" $4; found = 1 } END { exit found ? 0 : 1 }'; }
 
-# valid <key> <value> returns 0 for a value matching the format.
 valid() {
   local k="$1" v="$2" t seen=" "
   [ -n "$v" ] || return 1
@@ -96,7 +93,6 @@ valid() {
   esac
 }
 
-# fail_key <key> prints the format hint to stderr.
 fail_key() {
   local k="$1" s kind desc ex
   s=$(spec "$k") || { echo "Key $k: unknown key (ap-config.sh --table)" >&2; return 0; }
@@ -106,7 +102,6 @@ EOF
   printf 'Key %s: invalid setting (%s, example `%s`, %s key)\n' "$k" "$desc" "$ex" "$kind" >&2
 }
 
-# table renders spec_rows as Markdown and escapes pipe characters in cells.
 table() {
   printf '| Key | Requirement | Format | Example |\n|---|---|---|---|\n'
   spec_rows | awk -F'\t' '{ for (i = 1; i <= 4; i++) gsub(/\|/, "\\|", $i); printf "| `%s` | %s | %s | `%s` |\n", $1, $2, $3, $4 }'
@@ -154,7 +149,6 @@ entries() {
 }
 ent=$(entries)
 
-# lookup <key> prints the first matching value or returns 1.
 lookup() {
   local k v
   while IFS=$'\t' read -r k v; do

@@ -69,7 +69,6 @@ emit_warn() {
   jq -n --arg r "$1" '{hookSpecificOutput:{hookEventName:"PreToolUse",additionalContext:$r}}'
 }
 
-# facts <cwd> emits facts for the command text on stdin through cmdscan.pl.
 facts() { perl "$HERE/cmdscan.pl" "$1"; }
 RS=$'\036'; US=$'\037'; GS=$'\035'
 
@@ -211,7 +210,6 @@ protect_below() {
   while IFS= read -r g; do [ -z "$g" ] || protect_add "$(dirname -- "$g")"; done <<< "$(find "$1" -maxdepth 3 -name .git -prune -print 2>/dev/null | head -n 64)"
 }
 
-# under <a> <b> is true if a equals b or is under it.
 under() { [ "$1" = "$2" ] || [ "$2" = / ] || case "$1" in "$2"/*) true ;; *) false ;; esac; }
 
 # remove_verdict <tagged targets (US)> follows cmdscan.pl tags and sets VERDICT if they touch protected paths.

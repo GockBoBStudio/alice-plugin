@@ -88,7 +88,6 @@ qa_publish() {
   [ -n "$ok" ] || { echo "Could not update alice-qa after five concurrent updates" >&2; return 1; }
   cat "$tmp/qa-urls-new" >> "$qa_urls"
 }
-# qa_base_files emits tree entries for README and .since (creation time in epoch seconds).
 qa_base_files() {
   jq -nc --arg since "$(date -u +%s)" '[
     {path: "README.md", mode: "100644", type: "blob", content: "Interactive QA screenshots linked from alice review comments. This branch has independent history.\nThe judge recreates it weekly, retaining folders from open PRs and PRs closed within 30 days. Images from removed folders no longer load.\n"},
@@ -182,10 +181,8 @@ merge=clean; git -C "$dir" merge-base --is-ancestor "$base" "$head" && merge=ff
 rbase="$base"
 if [ "$(git -C "$dir" rev-parse -q --verify HEAD^2 2>/dev/null)" = "$head" ]; then rbase=$(git -C "$dir" rev-parse HEAD^1); fi
 
-# 1. Target settings
 git -C "$dir" worktree add -q --detach "$tmp/base" "$base" >/dev/null 2>&1 || die "Could not create the base worktree"
 cfg_root="$tmp/base"
-# 2. Row
 row=""
 pat=$("$lib/ap-config.sh" --root "$cfg_root" --optional "branch" 2>/dev/null) || pat=""
 if [ -n "$pat" ] && [ -n "$branch" ] && [ "${pat#*\{row\}}" != "$pat" ]; then
@@ -257,7 +254,6 @@ if [ "$mode" = gate ]; then
   exit 0
 fi
 
-# 3. Gates
 grc=0; qa_json=null
 if [ "$mode" = judge ]; then
   [ -n "$gates" ] && [ -d "$gates" ] || die "judge requires --gates <gate results directory>"
@@ -358,7 +354,6 @@ fi
 [ -f "$draft" ] || die "Verdict draft is missing"
 if [ -z "$row" ]; then jq --arg l "$label" '.row = $l' "$draft" > "$draft.t" && mv "$draft.t" "$draft"; fi
 
-# 4. Reviewer
 value=""; note=""; rev=false; rev_why=""; hold=0; echo '[]' > "$tmp/findings.json"
 # Fingerprint the merge-base-to-head patch so a previous PASS can be reused for the same patch.
 patch=""; reuse=""
@@ -433,7 +428,7 @@ else
   fi
 fi
 
-# 5'. Convert an irreversible PASS to ESCALATE for a human decision.
+# Convert an irreversible PASS to ESCALATE for a human decision.
 t1=$(jq -r '.t1' "$draft")
 if [ "$value" = PASS ] && [ "$(jq -r '.gates_ok' "$draft")" = true ] && [ "$(jq '[.[] | select(.block)] | length' "$tmp/findings.json")" -eq 0 ] &&
    { [ "$t1" = true ] || [ "$rev" = false ]; }; then
@@ -444,7 +439,7 @@ if [ "$value" = PASS ] && [ "$(jq -r '.gates_ok' "$draft")" = true ] && [ "$(jq 
   note="Review passed. A human must decide whether to merge this irreversible change ($why).${note:+ Reviewer: $note}"
 fi
 
-# 5''. Human and cost acceptance require an approval line for automatic merge.
+# Human and cost acceptance require an approval line for automatic merge.
 acc_kind=""; [ -z "$row" ] || acc_kind=$("$lib/ap-status.sh" --root "$cfg_root" --accept-kind "$row" 2>/dev/null) || acc_kind=""
 if [ "$value" = PASS ] && { [ "$acc_kind" = human ] || [ "$acc_kind" = cost ]; }; then
   approved=0
@@ -458,7 +453,7 @@ if [ "$value" = PASS ] && { [ "$acc_kind" = human ] || [ "$acc_kind" = cost ]; }
   fi
 fi
 
-# 5. Finalize, substituting a verdict if the rules reject the recommendation.
+# Finalize, substituting a verdict if the rules reject the recommendation.
 fin() { "$lib/verdict.sh" --root "$dir" finalize "$draft" "$1" --findings "$tmp/findings.json" ${2:+--note "$2"} --reversible "$rev" ${rev_why:+--reversible-why "$rev_why"} --sink none 2>"$tmp/fin.err"; }
 final=$(fin "$value" "$note"); frc=$?
 if [ "$frc" -eq 2 ]; then
@@ -473,7 +468,7 @@ if [ "$frc" -eq 2 ]; then
 fi
 final=$(printf '%s\n' "$final" | tail -1)
 
-# 6. With PASS and --merge-on-pass, merge only if the reviewed target is still the current tip.
+# With PASS and --merge-on-pass, merge only if the reviewed target is still the current tip.
 mstate=none; mnote=""
 if [ "$value" = PASS ]; then
   if [ "$merge_on_pass" -ne 1 ] || [ "$dry" -eq 1 ] || [ -z "$pr" ]; then mstate=off
@@ -497,7 +492,7 @@ if [ "$value" = PASS ]; then
   fi
 fi
 
-# 6''. Link interactive QA screenshots from the independent alice-qa branch, or point to the workflow artifact.
+# Link interactive QA screenshots from the independent alice-qa branch, or point to the workflow artifact.
 qa_md=""
 if [ "$qa_json" != null ]; then
   qa_urls="$tmp/qa-urls"; : > "$qa_urls"; qa_pub=""
@@ -516,7 +511,6 @@ if [ "$qa_json" != null ]; then
       + "\n\n<sub>The QA report comes from the gate that runs PR code. The reviewer considers it alongside the code.</sub>"')
 fi
 
-# 6'. PR comment
 {
   printf '<!-- alice-verdict value=%s head=%s base=%s merge=%s -->\n' "$value" "$head" "$rbase" "$mstate"
   [ -z "$patch" ] || printf '<!-- alice-patch %s -->\n' "$patch"

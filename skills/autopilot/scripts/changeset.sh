@@ -55,7 +55,6 @@ main_wt=$(cd "$main_wt" 2>/dev/null && pwd -P) || die "Could not find the main w
 # With --head, read plans and settings from the target-side --root supplied by the caller. GitHub review uses a temporary base worktree.
 [ -z "$head_arg" ] || main_wt="$root"
 
-# rs wraps the row state helper, including its default state directory.
 rs() { "$here/rowstate.sh" --root "$root" ${state_dir:+--state-dir "$state_dir"} "$@"; }
 have_state=false
 if [ -n "$row" ]; then
@@ -63,7 +62,6 @@ if [ -n "$row" ]; then
   if grep -Fxq -- "$row" <<< "$state_rows"; then have_state=true; fi
 fi
 
-# jl converts newline-separated input to a JSON string array.
 jl() { printf '%s\n' "$1" | jq -Rn '[inputs | select(length > 0)]'; }
 
 . "$here/glob-lib.bash"
@@ -128,7 +126,6 @@ if [ "$staged_new" -eq 1 ]; then
   exit 0
 fi
 
-# Base commit
 if [ -z "$base" ]; then
   [ -n "$row" ] || die "A base commit is required. Specify a row or --base."
   [ "$have_state" = true ] || die "No state file for row $row (see rowstate.sh dir). Specify --base."
@@ -144,7 +141,7 @@ if [ "$have_state" = true ] && [ -z "$head_arg" ]; then
   fi
 fi
 
-# 1. Moved HEAD (--head reports committed changes without folding or treating the supplied head as executor movement).
+# Moved HEAD (--head reports committed changes without folding or treating the supplied head as executor movement).
 if [ -n "$head_arg" ]; then
   head=$(git rev-parse --verify -q "$head_arg^{commit}") || die "--head $head_arg is not a commit"
   git merge-base --is-ancestor "$base_c" "$head" || die "Base $base_c is not an ancestor of --head $head"
@@ -167,14 +164,12 @@ if [ -z "$head_arg" ] && [ "$head" != "$base_c" ]; then
   fi
 fi
 
-# 2. Files
 if [ -n "$head_arg" ]; then
   files=$(g diff --no-renames --name-only "$base_c" "$head" | sort -u)
 else
   files=$({ g diff --no-renames --name-only "$base_c"; g ls-files --others --exclude-standard; } | sort -u)
 fi
 
-# 2'. PR completion records (only row block and dependency removals).
 record=""
 if [ -n "$head_arg" ] && [ -n "$row" ] && [ -n "$files" ]; then
   pglob=$("$here/ap-config.sh" --root "$main_wt" "plan files") || exit 2
@@ -193,7 +188,6 @@ EOF2
   [ -z "$record" ] || files=$(printf '%s\n' "$files" | grep -vxF -- "$record" || true)
 fi
 
-# 3–4. Area and overlap
 area=""; outside=""; listed=""; overlap='{}'
 if [ -n "$row" ]; then
   area=$(plan_area "$row"); rc=$?
@@ -229,7 +223,6 @@ if [ -n "$row" ]; then
   done
 fi
 
-# 5. T1 candidates
 if [ "$t1_set" -eq 1 ]; then t1_globs="$t1_override"; else t1_globs=$("$here/ap-config.sh" --root "$main_wt" "t1 paths" 2>/dev/null) || t1_globs=""; fi
 t1=""
 if [ -n "$t1_globs" ]; then
@@ -245,7 +238,6 @@ if [ -n "$intent_cmd" ]; then
   fi
 fi
 
-# Report
 needs='[]'
 add_need() { needs=$(printf '%s' "$needs" | jq -c --arg n "$1" '. + [$n]'); }
 [ "$head_moved" = false ] || add_need "head_moved: executor created commits that belong in the changeset"

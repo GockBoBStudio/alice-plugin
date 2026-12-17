@@ -96,7 +96,6 @@ elif ! command -v "${cmd%% *}" >/dev/null 2>&1; then
   echo "Sleep guard command ${cmd%% *} is unavailable. Use system settings or configure another \"sleep guard\" command."
 else
   if [ -z "$session" ]; then
-    # Find the first ancestor whose comm is claude.
     p=$$
     while [ -n "$p" ] && [ "$p" -gt 1 ]; do
       c=$(ps -o comm= -p "$p" 2>/dev/null | sed 's#.*/##')

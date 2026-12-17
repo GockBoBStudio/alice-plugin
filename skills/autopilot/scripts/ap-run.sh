@@ -88,7 +88,7 @@ sub ps_table {
 }
 my %seen;   # Observed descendants, keyed by PID with lstart values.
 my %row;    # Last observed record for each PID.
-sub watch { # Record current descendants and return their rows.
+sub watch {
   my %t = ps_table();
   my %kids; push @{ $kids{ $t{$_}[0] } }, $_ for keys %t;
   my %hit; my @q = ($pid);

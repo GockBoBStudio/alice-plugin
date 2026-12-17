@@ -58,7 +58,6 @@ spec() {
     pr_merged sha   "pr-row.sh (on merge)"     "GitHub merge commit" \
     folded   list   "changeset.sh"             "Append-only record of executor commits folded into the changeset"
 }
-# required <status> prints required fields for that status, separated by spaces.
 required() {
   case "$1" in
     in-progress) echo "branch worktree base executor started_at" ;;
@@ -70,7 +69,6 @@ required() {
 
 ftype() { spec | awk -F'\t' -v f="$1" '$1 == f { print $2; found = 1 } END { exit found ? 0 : 1 }'; }
 
-# valid_value <type> <value>
 valid_value() {
   case "$1" in
     grade) case "$2" in high|mid|low) return 0 ;; *) return 1 ;; esac ;;
@@ -100,7 +98,6 @@ if [ -z "$state_dir" ] && [ "$cmd" != fields ]; then
   state_dir="$main_wt/.autopilot/rows"
 fi
 
-# file_of <row> rejects row IDs with path components.
 file_of() {
   case "$1" in ""|*/*|.*) die "Invalid row ID: '$1'" ;; esac
   printf '%s/%s.json' "$state_dir" "$1"
@@ -116,7 +113,6 @@ worktree_tree() {
   rm -f "$idx"
   return "$rc"
 }
-# atomic <file> <jq arguments...> writes a temporary file and renames it into place.
 atomic() {
   local f="$1" tmp; shift
   mkdir -p "$state_dir" || die "Could not create $state_dir"

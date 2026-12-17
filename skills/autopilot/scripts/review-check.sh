@@ -47,7 +47,6 @@ mg() { git -C "$main_wt" "$@"; }
 [ -n "$state_dir" ] || state_dir=$(rs dir) || exit 2
 state_dir=$(mkdir -p "$state_dir" && cd "$state_dir" && pwd -P) || die "Cannot use state directory $state_dir"
 
-# 1. Row state and branch tip
 rs exists "$row" || die "No state file for row $row ($state_dir)"
 branch=$(rs get "$row" branch 2>/dev/null) || die "No recorded branch for row $row"
 wt=$(rs get "$row" worktree 2>/dev/null) || die "No recorded worktree for row $row"
@@ -59,7 +58,6 @@ target_sha=$(mg rev-parse HEAD)
 "$here/ap-status.sh" --root "$main_wt" --accept-kind "$row" >/dev/null || die "Row $row is not open in the target plan"
 cfg "check" >/dev/null || exit 2
 
-# 2. Lock and 3. Merge preview
 . "$here/aplock.sh"
 pv=""
 cleanup() {
@@ -86,7 +84,7 @@ if ! mg merge-base --is-ancestor "$target_sha" "$tip"; then
   fi
 fi
 
-# 4–6. Run shared gates in the preview using target-side settings from the main worktree.
+# Run shared gates in the preview using target-side settings from the main worktree.
 rc=0
 "$here/review-gates.sh" --dir "$p" --config-root "$main_wt" --head "$tip" --base "$target_sha" --target "$target" \
   --merge "$merge" --row "$row" --state-dir "$state_dir" --runs "$runs" --out "$vdir/$stamp-$$.json" || rc=$?

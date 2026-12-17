@@ -95,7 +95,6 @@ plan_rows() {
 }
 plan=$(plan_rows)
 field_of() { printf '%s\n' "$plan" | awk -F'\t' -v r="$1" -v k="$2" '$1 "" == r "" { print $k; found = 1; exit } END { exit found ? 0 : 1 }'; }
-# plan_of <row> prints open, hold-<kind> or none.
 plan_of() {
   local h
   if h=$(field_of "$1" 2); then
@@ -139,7 +138,6 @@ closed_known() {
   fi
   printf '%s\n' "$row_trailers" | grep -Fxq "$1"
 }
-# can_start <row> returns 0 if runnable, or returns 1 and prints the reason.
 can_start() {
   local h deps d open="" unknown="" rec
   h=$(field_of "$1" 2) || { echo "No open row $1 in plan files ($glob)"; return 1; }
@@ -178,13 +176,13 @@ fi
 pattern=$("$here/ap-config.sh" --root "$root" "branch") || exit 2
 wt_list=$(git worktree list --porcelain | awk '/^worktree /{print substr($0,10)}')
 
-branch_of() { # <row>: use the recorded branch, falling back to the configured pattern.
+branch_of() {
   local b
   if is_state "$1" && b=$(rs get "$1" branch 2>/dev/null); then printf '%s\n' "$b"; return; fi
   printf '%s\n' "${pattern//\{row\}/$1}"
 }
 pre="${pattern%%\{row\}*}"; suf="${pattern#*\{row\}}"
-branch_rows() { # List row IDs from branches matching the configured pattern.
+branch_rows() {
   local b id
   git for-each-ref --format='%(refname:short)' refs/heads | while IFS= read -r b; do
     case "$b" in "$pre"*"$suf") id="${b#"$pre"}"; id="${id%"$suf"}"; [ -z "$id" ] || printf '%s\n' "$id" ;; esac

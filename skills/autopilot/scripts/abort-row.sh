@@ -85,14 +85,11 @@ commits_guard() {
 }
 commits_guard
 
-# 1. Stop row processes.
 alive() { kill -0 "$1" 2>/dev/null; }
 lstart() { LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null | tr -s ' ' | sed 's/^ //; s/ $//'; }
 runs_dir="$(dirname "$state_dir")/runs/$row"
 runs_c=$(canon "$runs_dir") || runs_c=""
-# has_row_arg <command line> checks for the row ID as a whole argument.
 has_row_arg() { case " $1 " in *" $row "*) return 0 ;; esac; return 1; }
-# row_proc <pid> checks that a recorded PID still belongs to this row's dispatch.sh or ap-run.sh.
 row_proc() {
   local cmd want
   cmd=$(ps -o command= -p "$1" 2>/dev/null) || return 1
@@ -107,7 +104,6 @@ row_proc() {
     *) return 1 ;;
   esac
 }
-# row_dispatchers finds dispatch.sh PIDs with this row ID as an argument.
 row_dispatchers() {
   LC_ALL=C ps -axo pid=,command= 2>/dev/null | while read -r p c; do
     case "$c" in *dispatch.sh*) if has_row_arg "$c" && [ "$p" != "$$" ]; then echo "$p"; fi ;; esac
@@ -156,7 +152,7 @@ fi
 commits_guard
 rs unset "$row" pid pid_start session agent_at interrupted || exit 2
 
-# 2. Save WIP. Both modes parent the saved tree at HEAD. --keep also preserves reachability of commits after base.
+# Both modes parent the saved tree at HEAD. --keep also preserves reachability of commits after base.
 head=$(git -C "$top" rev-parse HEAD) || die "Could not read HEAD"
 if [ "$mode" = keep ] || [ "$mode" = park ]; then
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/abort-row.XXXXXX") || die "Could not create a temporary directory"
@@ -177,7 +173,6 @@ elif [ -n "$(git -C "$top" status --porcelain)" ] || [ "$head" != "$base_c" ]; t
   say "② Discarding without saving: $(git -C "$top" status --porcelain | wc -l | tr -d ' ') paths and $(git -C "$top" rev-list --count "$base_c..HEAD") commits after base$([ "$mode" = discard ] && echo " (--discard-commits)")"
 fi
 
-# 3. Restore the worktree.
 if [ "$mode" = park ]; then
   git -C "$top" reset -q --hard HEAD && git -C "$top" clean -fdq || die "Reset or clean failed"
   say "③ Parked $top and cleared uncommitted changes. Branch $branch remains at ${head:0:12}."

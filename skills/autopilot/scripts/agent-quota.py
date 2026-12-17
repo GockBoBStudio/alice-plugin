@@ -95,7 +95,7 @@ def decide(five_remaining_pct, weekly_used_pct, weekly_reset_epoch, min_5h, now)
     out["weekly_reset_epoch"] = weekly_reset_epoch
     out["weekly_remaining_pct"] = round(100 - weekly_used_pct, 1)
     elapsed = max(0.0, now - (weekly_reset_epoch - WEEK))
-    day_no = min(7, int(elapsed // 86400) + 1)  # Current day in the weekly window (1–7).
+    day_no = min(7, int(elapsed // 86400) + 1)
     allowed = round(day_no / 7 * 100, 1)
     out["week_day"] = day_no
     out["weekly_allowed_used_pct"] = allowed

@@ -35,7 +35,6 @@ main_wt=$(git -C "$root" worktree list --porcelain 2>/dev/null | awk '/^worktree
 [ -n "$main_wt" ] || main_wt="$root"
 main_wt=$(cd "$main_wt" 2>/dev/null && pwd -P) || die "Could not enter main worktree $main_wt"
 
-# list <key> parses the command list for that key.
 list() {
   local key="$1" v c old_ifs
   v=$("$here/ap-config.sh" --root "$main_wt" --optional "$key") || exit 2

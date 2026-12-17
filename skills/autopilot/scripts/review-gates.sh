@@ -130,7 +130,7 @@ if [ "$merge" != conflict ] && [ -z "$error" ] && [ -z "$marker" ]; then
   fi
 fi
 fi
-# 5. Read-only changeset. Without a row, inspect only files and T1 candidates.
+# Without a row, inspect only files and T1 candidates.
 if [ "$merge" != conflict ] && [ -z "$error" ] && [ -z "$marker" ]; then
   [ -n "$state_dir" ] || { state_dir="$tmpd/rows"; mkdir -p "$state_dir"; }
   csj=$("$here/changeset.sh" --root "$cfg_root" --state-dir "$state_dir" --base "$mb" --head "$tip" ${row:+"$row"} 2>"$tmpd/cs.err"); csrc=$?
@@ -139,7 +139,6 @@ if [ "$merge" != conflict ] && [ -z "$error" ] && [ -z "$marker" ]; then
   fi
 fi
 
-# 6. Draft
 jq -n --arg row "${row:--}" --arg head "$tip" --arg tree "$(git -C "$p" rev-parse "$tip^{tree}")" --arg base "$target_sha" \
   --arg target "$target" --arg preview_tree "$preview_tree" --arg merge_base "$mb" --arg merge "$merge" \
   --arg marker "$marker" --argjson doctor "$doctor" --argjson prep "$prep" --argjson check "$check" --argjson accept "$accept" --argjson cs "$cs" --argjson platforms "$platforms" --arg error "$error" \
