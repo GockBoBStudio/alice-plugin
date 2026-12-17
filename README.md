@@ -38,9 +38,3 @@ Tool and model choices vary by person and machine. Configure claude, codex, agy,
 ## Plugin development
 
 Keep local installations on main and run `git pull` after merges. Use branches and PRs in a separate development clone so active autopilot sessions never read scripts being edited. Run individual suites with `skills/autopilot/scripts/selftest.sh <name>`. PR selftest CI runs the full suite.
-
-## Report collection
-
-Opt in per project via `/alice:init`. The main agent collects gate failures, executor anomalies, PR verdicts and PASS merges in one private Git repository shared across projects. It records operational mistakes and bugs discovered after merge with their causes. Collection defaults to off. Review [machine setup and data scope](skills/autopilot/SETUP.md#report-collection) first.
-
-Request a [retrospective](skills/retro/SKILL.md) with a command such as `/alice:retro last month across all projects`. It compares recurring failures and missed bugs with the previous period and saves proposals for plugin and project improvements.

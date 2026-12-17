@@ -11,7 +11,7 @@ unset GITHUB_EVENT_PATH GITHUB_EVENT_NAME
 # Clear settings inherited from dispatch.sh before testing the main agent's behavior.
 unset GIT_CONFIG_PARAMETERS AUTOPILOT_GIT_COMMON_DIR AUTOPILOT_EXECUTOR AUTOPILOT_ROW XDG_CONFIG_HOME CLAUDE_PROJECT_DIR CODEX_HOME
 here=$(cd "$(dirname "$0")" && pwd)
-NAMES=(migrate-en report environment row-commit ap-config changeset rowstate status start brief brief-cautions brief-sources brief-check skill-text ap-run executor-hooks exec-tests dispatch dispatch-run dispatch-start claude-hook claude-quota review light verdict verdict-sink gh-review gh-review-pr gh-split gh-hosted plan-row pr-row merge merge-2 merge-record merge-record-2 merge-shrink doc-check row-check abort script-form script-live)
+NAMES=(migrate-en environment row-commit ap-config changeset rowstate status start brief brief-cautions brief-sources brief-check skill-text ap-run executor-hooks exec-tests dispatch dispatch-run dispatch-start claude-hook claude-quota review light verdict verdict-sink gh-review gh-review-pr gh-split gh-hosted plan-row pr-row merge merge-2 merge-record merge-record-2 merge-shrink doc-check row-check abort script-form script-live)
 fails=0
 sandbox=""
 cleanup() { [ -n "$sandbox" ] && rm -rf "$sandbox"; }
@@ -166,14 +166,11 @@ t_environment() {
   env_cfg 'echo mention alice: 전제 없음: GUI; exit 77'
   expect "An inline marker and exit 77 yield FAIL" 1 "check failed" env_row
   expect "Review also treats exit 77 without a marker as FAIL" 1 "check=77" env_review
-  report_box "$sandbox/report-env"
-  env_cfg 'touch ran' 'preview setup=echo setup-failed >&2; exit 77' 'env doctor=touch ran' 'reports=on'
-  HOME="$sandbox/report-env" expect "A failed legacy setup key also yields ERROR" 3 "setup-failed" env_row
-  expect "Record setup output" 0 'stage: "setup"' git -C "$sandbox/report-env/bare" grep setup HEAD
+  env_cfg 'touch ran' 'preview setup=echo setup-failed >&2; exit 77' 'env doctor=touch ran'
+  expect "A failed legacy setup key also yields ERROR" 3 "setup-failed" env_row
   expect "Skip diagnosis and checks after setup fails" 1 "" test -e "$w/ran"
-  env_cfg 'touch ran' 'env doctor=echo SDK-missing >&2; exit 2' 'reports=on'
-  HOME="$sandbox/report-env" expect "A failed diagnosis alone yields ERROR" 3 "SDK-missing" env_row
-  expect "Record diagnosis output" 0 'stage: "doctor"' git -C "$sandbox/report-env/bare" grep doctor HEAD
+  env_cfg 'touch ran' 'env doctor=echo SDK-missing >&2; exit 2'
+  expect "A failed diagnosis alone yields ERROR" 3 "SDK-missing" env_row
   expect "Failed review diagnosis yields ERROR" 3 "SDK-missing" env_review
   vf=$(ls -t "$sandbox/envst/verdicts/RW1/"*.json | head -1)
   expect "Preserve diagnosis log and last error line" 0 true jq -e '.gates.doctor.exit == 2 and .gates.check == null and (.error | contains("SDK-missing"))' "$vf"
@@ -312,7 +309,7 @@ t_ap-config() {
   # Generate the key table from spec_rows even outside a repository, escaping pipes in cells.
   expect "--table works outside a repository" 0 "| Key | Requirement | Format | Example |" env -C "$sandbox" "$cfg" --table
   local k n=0 pat
-  for k in "plan files" check "full check" "codex rules" "executor tests" "baseline tests" "needs full" "preflight" branch merge "stamp check" "record status" "shrink baselines" "guardrails" cautions "intent diff" "t1 paths" "code paths" "docs check" "review levels" "time limit" "check target" parallel "review accounts" "serial prs" "sleep guard" "preview setup" "env setup" "env doctor" "review env" "reports" "check runs" "caps" "qa setup" "qa setup ios" "qa url" "qa timeout"; do
+  for k in "plan files" check "full check" "codex rules" "executor tests" "baseline tests" "needs full" "preflight" branch merge "stamp check" "record status" "shrink baselines" "guardrails" cautions "intent diff" "t1 paths" "code paths" "docs check" "review levels" "time limit" "check target" parallel "review accounts" "serial prs" "sleep guard" "preview setup" "env setup" "env doctor" "review env" "check runs" "caps" "qa setup" "qa setup ios" "qa url" "qa timeout"; do
     pat=$(printf '| \140%s\140 |' "$k")
     if "$cfg" --table | grep -qF -e "$pat"; then n=$((n+1)); else echo "FAIL Table is missing key $k"; fails=$((fails+1)); fi
   done
@@ -3321,64 +3318,6 @@ t_merge-shrink() {
 # ab_orphan <command...>: Launch a process whose short-lived parent exits, and print its PID.
 ab_orphan() { ( "$@" </dev/null >/dev/null 2>&1 & echo $! ); }
 
-report_box() {
-  local home="$1"
-  mkdir -p "$home/.config/alice"
-  git init -q --bare -b main "$home/bare"
-  git init -q -b main "$home/seed"
-  git -C "$home/seed" commit -qm init --allow-empty
-  git -C "$home/seed" push -q "$home/bare" main
-  printf 'repo=%s/bare\ndir=~/reports\n' "$home" > "$home/.config/alice/reports.conf"
-}
-report_on() {
-  sed -i.bak '/^## autopilot$/a\
-- `reports`: `on`
-' "$1/CLAUDE.md"
-}
-t_report() {
-  local home="$sandbox/report" d="$sandbox/report/seed" out
-  local -a run
-  run=(env HOME="$home" "$here/ap-report.sh" --root "$d" --kind ops-mistake --row R1)
-  out=$("${run[@]}" 2>&1)
-  expect "Succeed silently without machine configuration" 0 "" test "$?:$out" = "0:"
-  report_box "$home"
-  good_md > "$d/CLAUDE.md"
-  expect "Allow a missing reporting key" 0 "" "${run[@]}"
-  expect "Do not clone when the key is omitted" 0 "" test ! -d "$home/reports"
-  report_on "$d"
-  sed -i.bak 's/`on`/`off`/' "$d/CLAUDE.md"
-  expect "off" 0 "" "${run[@]}"
-  expect "Do not clone when reporting is off" 0 "" test ! -d "$home/reports"
-  mv "$d/CLAUDE.md.bak" "$d/CLAUDE.md"
-  expect "Clone using the existing machine configuration" 0 "/report/reports" env HOME="$home" "$here/ap-report.sh" --setup
-  git -C "$d" remote add origin "$home/demo.git"
-  printf 'a\nb\nc\nFAIL token=short123\nd\ne\nf\n' > "$home/log"
-  expect "on" 0 "" "${run[@]}" --summary 'ghp_1234567890abcdef' --body-file "$home/log"
-  expect "Remote report contains redacted event data" 0 "REDACTED" git -C "$home/bare" grep REDACTED HEAD
-  expect "Remote report contains no secrets" 1 "" git -C "$home/bare" grep -E 'short123|1234567890abcdef' HEAD
-  printf '#!/bin/sh\nexit 1\n' > "$home/bare/hooks/pre-receive"
-  chmod +x "$home/bare/hooks/pre-receive"
-  expect "A rejected push only warns" 0 "Warning" "${run[@]}" --summary queued
-  expect "Queue events locally" 0 queued grep -r queued "$home/.local/share/alice/reports-queue"
-  rm "$home/bare/hooks/pre-receive"
-  expect "Record another event" 0 "" "${run[@]}" --summary next
-  expect "Publish three events to the remote" 0 3 sh -c 'git -C "$1" ls-tree -r HEAD events | wc -l' _ "$home/bare"
-  expect "Pull the report for the retrospective" 0 "/report/reports" env HOME="$home" "$here/ap-report.sh" --pull
-  expect "Retro counts incidents for the selected project" 0 '"ops-mistake": 3' python3 -IB "$here/../../retro/scripts/events.py" "$home/reports" --project demo
-  expect "Drain the local queue" 1 "" grep -r queued "$home/.local/share/alice/reports-queue"
-  # Enable only the HOME used by the dispatch stub executor.
-  local sandbox="$home/executor"
-  mkdir -p "$sandbox"
-  dp_box || { fails=$((fails+1)); return; }
-  report_box "$sandbox/home"
-  report_on "$sandbox/dp"
-  rm "$sandbox/dp/CLAUDE.md.bak"
-  git -C "$sandbox/dp" commit -qam reports
-  FAKE_OUT=deny expect "Return exit 1 after reporting permission denial" 1 "permission denied" dp R5 --skip codex --skip grok --quota-json "$(quota agy)"
-  expect "Record executor permission denial" 0 "permission denied" git -C "$sandbox/home/bare" grep -F "permission denied" HEAD
-  expect "Read the plan grade" 0 'grade: "high"' git -C "$sandbox/home/bare" grep grade HEAD
-}
-
 # Test row checks under the shared lock and the circuit breaker for repeated failures.
 # doc-check covers path classification, plan linting and docs-only gate selection in row-check, review-check and merge-row.
 t_doc-check() {
@@ -3538,11 +3477,7 @@ t_row-check() {
   git -C "$d" checkout -q -- CLAUDE.md
   expect "Record the check result in the ap-run exit file" 0 "passed" sh -c "cat '$st/runs/R1/'*-check-*/exit"
   echo x > "$d-R1/FAIL"
-  report_box "$sandbox/report-rc"
-  report_on "$d"
-  expect "The first failure exits 1 and points to fix instructions" 1 "1 consecutive" env HOME="$sandbox/report-rc" "$rck" --root "$d" --state-dir "$sd" R1
-  mv "$d/CLAUDE.md.bak" "$d/CLAUDE.md"
-  expect "Automatically record the check exit code" 0 "gate-fail" git -C "$sandbox/report-rc"/bare grep -e "gate-fail" HEAD
+  expect "The first failure exits 1 and points to fix instructions" 1 "1 consecutive" "$rck" --root "$d" --state-dir "$sd" R1
   expect "The second consecutive failure trips the circuit breaker" 12 "abort-row.sh R1 --park" "$rck" --root "$d" --state-dir "$sd" R1
   rm -f "$d-R1/FAIL"
   expect "A passing retry resets the count" 0 "" sh -c '"$1" --root "$2" --state-dir "$3" R1 >/dev/null && test "$($4 get R1 check_fails)" = 0' _ "$rck" "$d" "$sd" "$rsh"
@@ -3860,7 +3795,6 @@ MD
 - [ ] Q2 Next — accept: test -f Q2.txt — depends: P5, P6 — area: Q2.txt
 MD
   printf '.autopilot/\n' > "$d/.gitignore"
-  if [ "${3:-}" = reports ]; then report_on "$d"; rm "$d/CLAUDE.md.bak"; fi
   git init -q -b main "$d" && git -C "$d" add -A && git -C "$d" commit -q -m base &&
     git init -q --bare -b main "$o" && git -C "$d" remote add origin "$o" && git -C "$d" push -q origin main
 }
@@ -3901,8 +3835,8 @@ SH
   rsh="$here/rowstate.sh --state-dir $sd"
   local HOME="$sandbox/report-pr"
   export HOME
-  report_box "$HOME"
-  pr_box "$d" "$o" reports || { echo "FAIL Could not create the PR fixture"; fails=$((fails+1)); return; }
+  mkdir -p "$HOME"
+  pr_box "$d" "$o" || { echo "FAIL Could not create the PR fixture"; fails=$((fails+1)); return; }
   printf 'Changed: row file\nAcceptance: passed\nRemaining: none\n' > "$rep"
   expect "Read the github-pr review setting" 0 "" "$here/ap-config.sh" --root "$d" --check
   sed 's/`github-pr`/`github`/' "$d/CLAUDE.md" > "$sandbox/bad.md"; mkdir -p "$sandbox/badcfg"; cp "$sandbox/bad.md" "$sandbox/badcfg/CLAUDE.md"
@@ -3946,8 +3880,6 @@ SH
   pr_view OPEN "$tip" "[$(vc C1 FAIL "$tip" none '| S1 | spec | 예 | Acceptance gap |')]"
   $rsh set P1 rework_count=2
   expect "A FAIL verdict exits 1 and gives fix guidance" 1 "dispatch.sh P1 --fix" "$p" --root "$d" --state-dir "$sd" wait P1 --interval 0
-  expect "Count the rework attempt" 0 "rework_count: 2" git -C "$HOME/bare" grep rework_count HEAD
-  expect "Record the PR event automatically" 0 "Acceptance gap" git -C "$HOME/bare" grep -e "Acceptance gap" HEAD
   expect "FAIL returns to in-progress and increments review_fails" 0 "in-progress 1" sh -c "$rsh get P1 status | tr '\n' ' '; $rsh get P1 review_fails"
   f=$(ls "$sandbox/prst/runs/P1/"*-fail.md 2>/dev/null | head -1)
   expect "Preserve the verdict body in the findings file" 0 "Acceptance gap" cat "${f:-/dev/null}"
@@ -4052,7 +3984,6 @@ SH
   m=$(gh_merge "$o" ap-P5) || { echo "FAIL Could not merge P5 on the remote"; fails=$((fails+1)); return; }
   pr_view MERGED "$tip" "[$(vc C7 PASS "$tip" merged)]" "$m"
   expect "A merge by the review job completes the row" 0 "Row P5 complete" "$p" --root "$d" --state-dir "$sd" wait P5 --interval 0
-  expect "Record the PASS event automatically" 0 "merged" git -C "$HOME/bare" grep -e "merged" HEAD
   tip=$(git -C "$d-P6" rev-parse HEAD)
   pr_view OPEN "$tip" "[$(vc C8 PASS "$tip" held-base)]"
   expect "PASS held by a stale base exits 4 and requests update" 4 "update P6" "$p" --root "$d" --state-dir "$sd" wait P6 --interval 0

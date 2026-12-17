@@ -42,7 +42,6 @@ keys = {
     "T1 경로": "t1 paths",
     "리뷰 강도": "review levels",
     "시간 한도": "time limit",
-    "리포트": "reports",
     "병렬": "parallel",
     "검사 목표 시간": "check target",
     "검수 계정": "review accounts",
@@ -73,7 +72,7 @@ def config_value(key, value):
     if key in slots:
         for old, new in slots[key].items():
             value = value.replace(old, new)
-    elif key in ("parallel", "serial prs", "codex rules", "reports"):
+    elif key in ("parallel", "serial prs", "codex rules"):
         value = {"켬": "on", "끔": "off", "켜기": "on", "끄기": "off"}.get(value, value)
     elif key == "review levels":
         value = value.replace("코드=", "code=").replace("시험=", "test=").replace("문서=", "docs=")

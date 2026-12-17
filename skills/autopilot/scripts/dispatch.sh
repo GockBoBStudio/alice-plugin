@@ -140,9 +140,6 @@ on_exit() {
   rm -rf "$tmp"
 }
 trap on_exit EXIT
-report_executor() {
-  "$here/ap-report.sh" --root "$main_wt" --state-dir "$state_dir" --kind executor --row "$row" --stage orchestration --summary "$1" --exit "$2" --evidence "$out" || true
-}
 # Relay a signal to ap-run.sh, wait for its group to stop and exit with 128 plus the signal number.
 on_signal() {
   local s=""
@@ -153,7 +150,6 @@ on_signal() {
     rs set "$row" interrupted="signal $1 $(date -u +%Y-%m-%dT%H:%M:%SZ) run $out" >/dev/null 2>&1 || true
     s=$(read_session)
     if [ -n "$s" ]; then rs set "$row" session="$s" >/dev/null 2>&1 || true; fi
-    report_executor "Interrupted by signal $1. Continue with --fix." "$2"
     echo "dispatch: Row $row interrupted. Continue with dispatch.sh $row --fix <instructions file>${s:+ (session $s)}" >&2
   fi
   echo "dispatch: Stopped on signal $1${apr:+ (cleaned up ap-run PID $apr)}" >&2
@@ -532,7 +528,6 @@ reworks=$(st rework_count)
 reworks=${reworks:-0}
 if [ -n "$fix" ]; then
   reworks=$((reworks + 1))
-  if [ -n "$st_pid" ]; then report_executor "Handover after executor PID disappeared" 1; fi
 elif [ "$mode" = new ]; then
   reworks=0
 fi
@@ -635,7 +630,6 @@ case "$r_spec" in
 esac
 if [ "$rc" -eq 0 ]; then
   why=$(did_nothing) || exit 0
-  report_executor "$why" 1
   echo "dispatch: Executor $executor exited 0 without producing a result: $why (output $out)"
   case "$executor" in
     agy) echo "dispatch: agy headless (-p) denies permissions it cannot ask for. After user approval, add a narrow rule such as \"read_file(<path>)\" to --settings permissions.allow in the agy row of ~/.config/alice/executors.tsv, excluding secret files. Until then, run abort-row.sh $row and use --skip agy for the next executor." ;;
@@ -644,7 +638,6 @@ if [ "$rc" -eq 0 ]; then
   exit 1
 fi
 why=$(did_nothing) || why="executor failed"
-report_executor "$why" "$rc"
 echo "dispatch: Executor $executor exited $rc ($(sed -n 2p "$out/exit" 2>/dev/null)). If its result is unusable, run abort-row.sh and use --skip $executor for the next executor."
 exit 1
 }
