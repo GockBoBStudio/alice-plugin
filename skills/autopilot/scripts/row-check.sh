@@ -1,26 +1,26 @@
 #!/bin/bash
-# row-check.sh [--root <dir>] [--state-dir <dir>] [--full] [--allow-empty] <행>
-# 행 worktree(행 상태 파일의 worktree)에서 설정 "check"(--full이면 "full check")를 ap-run.sh "time limit"로 돌리는 한 경로.
-#   검사·병합 잠금(<상태 디렉터리 옆>/check.lock, merge-row.sh와 같은 잠금) 안에서 돈다: 다른 검사·병합이 돌면 끝날 때까지 기다린다.
-#   설정(검사 명령·시간 한도)은 본 worktree(대상 쪽)에서 읽는다: 행 브랜치가 고친 설정으로 돌지 않게(merge-row.sh와 같다).
-#   검사 전에 행 브랜치가 기준(행 상태 base) 대비 바뀐 것이 있는지 본다. 문서만 바꿨는지·통합 필요의 <base>은 행이 바꾼 것만 보도록
-#   대상 반영 뒤 기준(diff_base: 스테이징한 반영 병합의 MERGE_HEAD, 또는 merge-base(HEAD, 대상))으로 본다.
-#   반영 병합이 스테이징돼 있으면 통합 필요는 HEAD 기준으로도 물어 합친다(반영 커밋이 HEAD 대비 들이는 대상 쪽 변경): 기준 뒤 커밋도, 작업 트리 변경(untracked 포함, ignore 제외)도
-#   없으면 실행자가 아무것도 하지 않은 것이라 검사를 돌리지 않고 실패(exit 1, 연속 실패로 센다)다. 기존 코드로 인수가 이미 통과해도
-#   통과로 넘기지 않는다. 저장소 밖 작업이라 브랜치에 변경이 없는 것이 맞는 행만 --allow-empty.
-#   실행자가 끝났다는 뜻이라 Claude 실행자의 점유 표지(agent_at)를 지운다.
-#   통과하면 행 상태 check_fails=0, 실패하면(시간 한도 142 포함) 하나 올린다. 검사를 띄우지 못했으면(ap-run이 명령을 돌리기 전에
-#   멈춤: 출력 디렉터리에 exit 파일이 없다) 세지 않고 exit 2. 실행 기록은 <상태 디렉터리 옆>/runs/<행>/<시각>-check-<pid>/.
-#   변경을 확인한 뒤 잠금 안에서 환경 준비 → 환경 진단 → 검사 순으로 실행한다.
-#   문서만 바꾼 행(--full 없음, gate-lib.bash gate_pick: 설정 "docs check"가 있고 "stamp check"이 없을 때)은 준비·진단·통합 필요 없이
-#   "docs check"(계획이 바뀌었으면 plan-lint.sh 먼저)만 돌리고, 돌릴 것이 없으면(생략) 검사 없이 통과한다.
-# exit 0  통과
-#      1  실패(연속 실패 1회): 수정 지시 뒤 다시
-#      3  ERROR 환경 준비·진단 실패(출력 끝 5줄). check_fails는 그대로
-#      10 ESCALATE 검사 출력에 "alice: 전제 없음: <이유>" 줄이 있다. check_fails는 그대로
-#      12 차단기: 같은 문제로 두 번 실패했다(실패 항목이 직전 실패와 겹친다, fail-sig.sh) 또는 연속 실패가 상한(5)이다.
-#         행을 hold-blocked(<원인>)으로 두고 abort-row.sh <행> --park, 의존하지 않는 다음 행으로. 다른 문제로 실패하면 연속 2회여도 1
-#      2  쓰는 법·설정·상태 오류(행 상태 파일·worktree 없음, worktree가 행 브랜치가 아님, 검사를 띄우지 못함 등). check_fails는 그대로
+# row-check.sh [--root <dir>] [--state-dir <dir>] [--full] [--allow-empty] <row>
+# Run the configured check or full check under ap-run.sh in the recorded row worktree.
+# Hold check.lock, shared with merge-row.sh, until the checks and preparation finish.
+# Read commands and limits from the main worktree on the target side.
+# Before checking, confirm something changed relative to the recorded base. For docs-only selection and needs full,
+# use the row's diff after target integration (staged MERGE_HEAD or the relevant merge base).
+# For a staged target merge, also evaluate needs full against HEAD to cover the target changes entering the merge commit.
+# If there are no commits or working changes, including untracked files, count a failure without running checks.
+# --allow-empty is for rows that legitimately do work outside the repository.
+# Clear agent_at to release the Claude executor once its work is done.
+# Reset check_fails on success and increment on failure, including timeout 142. If ap-run never writes an exit file,
+# exit 2 without counting a failure. Logs go to runs/<row>/<timestamp>-check-<pid>/ beside the state directory.
+# Once changes are confirmed, run setup, diagnosis and checks under the lock.
+# For eligible docs-only rows, use docs check instead of setup, diagnosis and needs full. Conditions include no --full and no stamp check.
+# Run plan-lint.sh first if plans changed; skip the check entirely if no docs command remains.
+# Exit 0 on success.
+#      1 on check failure that can be retried after rework.
+#      3 for environment setup or diagnosis errors. Do not increment check_fails.
+#      10 for a project prerequisite marker, "alice: 전제 없음: <reason>". Do not increment check_fails.
+#      12 when the same issue fails twice or consecutive failures reach the cap (default 5).
+#         Park the row with abort-row.sh <row> --park and proceed to an independent row.
+#      2 for usage, configuration, state or launch errors. Do not increment check_fails.
 main() {
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
@@ -30,18 +30,18 @@ die() { reason="$*"; echo "row-check: $*" >&2; exit 2; }
 root=""; state_dir=""; full=0; row=""; allow_empty=0
 while [ $# -gt 0 ]; do
   case "$1" in
-    --root) [ $# -ge 2 ] || die "--root에 디렉터리가 필요하다"; root="$2"; shift 2 ;;
-    --state-dir) [ $# -ge 2 ] || die "--state-dir에 디렉터리가 필요하다"; state_dir="$2"; shift 2 ;;
+    --root) [ $# -ge 2 ] || die "--root requires a directory"; root="$2"; shift 2 ;;
+    --state-dir) [ $# -ge 2 ] || die "--state-dir requires a directory"; state_dir="$2"; shift 2 ;;
     --full) full=1; shift ;;
     --allow-empty) allow_empty=1; shift ;;
-    -*) die "알 수 없는 옵션 $1" ;;
-    *) [ -z "$row" ] || die "행은 하나만 준다"; row="$1"; shift ;;
+    -*) die "Unknown option $1" ;;
+    *) [ -z "$row" ] || die "Specify one row"; row="$1"; shift ;;
   esac
 done
-[ -n "$row" ] || die "사용: row-check.sh [--root <dir>] [--state-dir <dir>] [--full] [--allow-empty] <행>"
+[ -n "$row" ] || die "Usage: row-check.sh [--root <dir>] [--state-dir <dir>] [--full] [--allow-empty] <row>"
 [ -n "$root" ] || root=.
 rs() { "$here/rowstate.sh" --root "$root" ${state_dir:+--state-dir "$state_dir"} "$@"; }
-stage=check; log=""; reason="검사 설정·실행 오류"
+stage=check; log=""; reason="Check configuration or execution error"
 report_failure() {
   local status=$?
   lock_release
@@ -50,33 +50,34 @@ report_failure() {
 }
 trap report_failure EXIT
 state_dir=$(rs dir) || exit 2
-rs exists "$row" || die "행 $row 의 상태 파일이 없다($state_dir): dispatch.sh가 만든 행만 검사한다"
-wt=$(rs get "$row" worktree 2>/dev/null) || die "행 $row 에 worktree 기록이 없다"
-[ -d "$wt" ] || die "행 $row 의 worktree $wt 가 없다"
+rs exists "$row" || die "No state file for row $row ($state_dir). Run dispatch.sh first."
+wt=$(rs get "$row" worktree 2>/dev/null) || die "No recorded worktree for row $row"
+[ -d "$wt" ] || die "Worktree $wt for row $row is missing"
 branch=$(rs get "$row" branch 2>/dev/null || true)
-[ -z "$branch" ] || [ "$(git -C "$wt" symbolic-ref --short -q HEAD)" = "$branch" ] || die "worktree $wt 가 행 브랜치 $branch 에 서 있지 않다"
+[ -z "$branch" ] || [ "$(git -C "$wt" symbolic-ref --short -q HEAD)" = "$branch" ] || die "Worktree $wt is not on row branch $branch"
 key="check"; [ "$full" -eq 0 ] || key="full check"
-# 설정은 본 worktree(대상 쪽)에서 읽는다: 행 브랜치가 고친 검사 명령으로 돌지 않게(merge-row.sh와 같다)
+# Read configuration from the main worktree so row changes cannot override its checks.
 main_wt=$(git -C "$wt" worktree list --porcelain | awk '/^worktree /{ print substr($0, 10); exit }')
 if [ "$full" -eq 1 ]; then
-  # 선택 키 "full check"가 없으면 --full은 "check"로 대신 돈다(통합 시험을 따로 두지 않은 프로젝트)
+  # Explicit --full falls back to check for projects without a separate full check command.
   cmd=$("$here/ap-config.sh" --root "$main_wt" --optional "full check") || exit 2
   if [ -z "$cmd" ]; then
-    key="check"; echo "row-check: 설정에 \"full check\"가 없어 --full을 \"check\"로 대신 돈다"
+    key="check"; echo "row-check: Using \"check\" for --full because \"full check\" is unset"
     cmd=$("$here/ap-config.sh" --root "$main_wt" "check") || exit 2
   fi
 else
   cmd=$("$here/ap-config.sh" --root "$main_wt" "$key") || exit 2
 fi
 secs=$("$here/ap-config.sh" --root "$main_wt" "time limit") || exit 2
-# 실행자가 끝났다: Claude 실행자의 점유 표지를 지운다
+# Release the Claude executor after its work completes.
 rs unset "$row" agent_at >/dev/null 2>&1 || true
-# 변경 없음: 기준 뒤 커밋도 작업 트리 변경도 없으면 실행자가 아무것도 하지 않았다
-fail_count() { # <사유> [<검사 출력>]: 연속 실패를 하나 올리고 1 또는 12로 끝난다.
-  #   차단기는 같은 문제로 두 번 실패했을 때(fail-sig.sh judge: 실패 항목이 직전 실패와 겹친다) 또는 연속 실패가 상한(5)일 때 멈춘다.
-  #   출력이 없으면(변경 없음·시간 한도) 사유 자체가 항목이다
-  local n items sigf j jrc
+# Count a missing changeset as a failure.
+fail_count() { # <reason> [<output file>]: increment consecutive failures and exit 1 or 12.
+  # Stop when failure signatures overlap or the consecutive count reaches the cap.
+  # With no output, use the reason itself as the signature item.
+  local n items sigf j jrc shared
   reason="$1"
+  [ "$reason" != "변경 없음" ] || reason="No changes"
   n=$(rs get "$row" check_fails 2>/dev/null || echo 0)
   n=$((n + 1))
   rs set "$row" check_fails="$n" || exit 2
@@ -86,16 +87,18 @@ fail_count() { # <사유> [<검사 출력>]: 연속 실패를 하나 올리고 1
   else printf '<%s>\n' "$1" > "$items"; fi
   j=$("$here/fail-sig.sh" judge "$sigf" "$items" "$n"); jrc=$?
   rm -f "$items"
+  shared="${j#same }"
+  [ "$shared" != "<변경 없음>" ] || shared="<No changes>"
   case "$jrc:$j" in
-    12:same*) echo "row-check: 차단기: 행 $row 의 검사가 같은 문제로 다시 실패했다(연속 $n 회, 겹친 항목: ${j#same }, $1). 행을 hold-blocked(<원인>)으로 두고 abort-row.sh $row --park 뒤 의존하지 않는 다음 행으로 간다" >&2; exit 12 ;;
-    12:*) echo "row-check: 차단기: 행 $row 의 검사가 매번 다른 문제로 연속 $n 회 실패했다(상한, $1). 행을 hold-blocked(<원인>)으로 두고 abort-row.sh $row --park 뒤 의존하지 않는 다음 행으로 간다" >&2; exit 12 ;;
+    12:same*) echo "row-check: Circuit breaker: row $row failed again for the same issue ($n consecutive, shared item: $shared, $reason). Record hold-blocked with the reason and run abort-row.sh $row --park before proceeding to an independent row." >&2; exit 12 ;;
+    12:*) echo "row-check: Circuit breaker: row $row reached the cap of $n consecutive failures ($reason). Record hold-blocked and run abort-row.sh $row --park before proceeding to an independent row." >&2; exit 12 ;;
     0:*) ;;
-    *) [ "$n" -lt 2 ] || { echo "row-check: 차단기: 행 $row 의 검사가 연속 $n 회 실패했다($1, 서명 비교 실패). abort-row.sh $row --park" >&2; exit 12; } ;;
+    *) [ "$n" -lt 2 ] || { echo "row-check: Circuit breaker: row $row has $n consecutive failures and signature comparison failed ($reason). Run abort-row.sh $row --park." >&2; exit 12; } ;;
   esac
   if [ "$n" -ge 2 ]; then
-    echo "row-check: 행 $row 검사 실패($1, 연속 $n 회, 직전과 다른 문제라 계속한다): 수정 지시(dispatch.sh $row --fix) 뒤 다시 돌린다" >&2
+    echo "row-check: Row $row check failed ($reason, $n consecutive, different from the previous failure). Send fix instructions with dispatch.sh $row --fix and retry." >&2
   else
-    echo "row-check: 행 $row 검사 실패($1, 연속 $n 회): 수정 지시(dispatch.sh $row --fix) 뒤 다시 돌린다" >&2
+    echo "row-check: Row $row check failed ($reason, $n consecutive). Send fix instructions with dispatch.sh $row --fix and retry." >&2
   fi
   exit 1
 }
@@ -103,15 +106,15 @@ if [ "$allow_empty" -eq 0 ]; then
   rbase=$(rs get "$row" base 2>/dev/null || true)
   if [ -n "$rbase" ] && [ "$(git -C "$wt" rev-parse HEAD)" = "$(git -C "$wt" rev-parse "$rbase^{commit}" 2>/dev/null)" ] &&
      [ -z "$(git -C "$wt" status --porcelain)" ]; then
-    echo "row-check: 행 $row 브랜치에 기준 ${rbase:0:12} 뒤 변경이 하나도 없다(커밋·작업 트리 모두): 실행자가 아무것도 하지 않았다. 실행 출력(dispatch 결과)을 보고 다시 위임한다(권한 거부면 --skip <실행자>). 저장소 밖 작업 행만 --allow-empty" >&2
+    echo "row-check: Row $row has no changes after base ${rbase:0:12}, either committed or uncommitted. Check the dispatch output and reassign, using --skip <executor> after a permission denial. Use --allow-empty for work outside the repository." >&2
     fail_count "변경 없음"
   fi
 fi
 
 . "$here/gate-lib.bash"
-# diff_base: 행이 바꾼 것을 볼 기준. 대상 반영 병합이 스테이징돼 있으면(pr-row.sh update) MERGE_HEAD,
-#   아니면 행 base와 merge-base(HEAD, 대상)·merge-base(HEAD, origin/대상) 가운데 가장 뒤의 것(행 base의 자손일 때만).
-#   대상을 반영한 뒤에도 행 base 대비 diff를 쓰면 다른 행이 대상에 들인 변경까지 이 행의 변경으로 센다
+# diff_base uses MERGE_HEAD when a target merge is staged. Otherwise choose the newest applicable merge base
+# of HEAD with the target or origin/target, provided it descends from the recorded row base.
+# This excludes other rows merged into the target from this row's change classification.
 diff_base() {
   local b t c mh r
   if mh=$(git -C "$wt" rev-parse -q --verify MERGE_HEAD); then printf '%s\n' "$mh"; return 0; fi
@@ -124,8 +127,8 @@ diff_base() {
   done
   printf '%s\n' "$b"
 }
-# 문서만 바뀐 행: 설정 "docs check"가 있으면 검사 대신 그것(gate_pick, 계획이 바뀌었으면 plan-lint.sh). --full이면 고르지 않는다
-pick=검사
+# Use docs check for eligible docs-only changes. A changed plan also triggers plan-lint.sh. --full bypasses this selection.
+pick=check
 if [ "$full" -eq 0 ]; then
   pbase=$(diff_base || true)
   if [ -n "$pbase" ]; then
@@ -134,29 +137,29 @@ if [ "$full" -eq 0 ]; then
   fi
 fi
 
-lock_take "$(dirname "$state_dir")/check.lock" 0 "row-check.sh(행 $row)" || die "검사·병합 잠금을 잡지 못했다"
+lock_take "$(dirname "$state_dir")/check.lock" 0 "row-check.sh (row $row)" || die "Could not acquire the check and merge lock"
 out="$(dirname "$state_dir")/runs/$row/$(date -u +%Y%m%dT%H%M%SZ)-check-$$"
 if [ "$pick" = skip ]; then
   rs set "$row" check_fails=0 || exit 2
-  echo "row-check: 행 $row 은 문서만 바꿨다(docs check: skip): 검사를 건너뛴다"
+  echo "row-check: Skipping checks for docs-only row $row (docs check: skip)"
   exit 0
 fi
-[ "$pick" = 검사 ] || { cmd="$pick_cmd"; echo "row-check: 행 $row 은 문서만 바꿨다: 검사 대신 문서 검사($cmd)"; }
+[ "$pick" = check ] || { cmd="$pick_cmd"; echo "row-check: Running the docs check for docs-only row $row ($cmd)"; }
 error=""
-[ "$pick" != 검사 ] || gate_environment "$main_wt" "$wt" "$out" || exit 2
+[ "$pick" != check ] || gate_environment "$main_wt" "$wt" "$out" || exit 2
 if [ -n "$error" ]; then
   reason=${error%%$'\n'*}
   case "$error" in "ERROR env setup"*) stage=setup; log="$out-prep/output" ;; *) stage=doctor; log="$out-doctor/output" ;; esac
   printf 'row-check: %s\n' "$error" >&2; exit 3
 fi
-# 통합 필요: --full 없이 불렸으면 검사 전에 묻는다(커밋 hook이 같은 판정으로 unit 도장을 거부하기 전에 전체 검사를 고른다)
-if [ "$full" -eq 0 ] && [ "$pick" = 검사 ]; then
+# Check needs full before execution when --full was not requested, to select the right verification stamp.
+if [ "$full" -eq 0 ] && [ "$pick" = check ]; then
   need_cmd=$("$here/ap-config.sh" --root "$main_wt" "needs full" 2>/dev/null) || need_cmd=""
   if [ -n "$need_cmd" ]; then
     base=$(diff_base || true)
-    [ -n "$base" ] || die "행 $row 에 base 기록이 없어 통합 필요를 물을 수 없다"
-    # 대상 반영 병합이 스테이징돼 있으면 두 기준을 합친다: 대상(MERGE_HEAD) 대비 행의 변경과, 반영 커밋이 HEAD 대비 들이는 변경
-    #   (커밋 hook은 커밋을 HEAD와 견주므로 대상 쪽이 통합 경로를 바꿨으면 반영 커밋에 전체 검사 도장을 요구할 수 있다)
+    [ -n "$base" ] || die "Cannot evaluate needs full without a recorded base for row $row"
+    # For a staged merge, evaluate the change both relative to the target (MERGE_HEAD) and relative to HEAD.
+    # The commit hook compares against HEAD and can require full checks for target-side integration changes.
     bases="$base"
     if git -C "$wt" rev-parse -q --verify MERGE_HEAD >/dev/null; then bases="$base $(git -C "$wt" rev-parse HEAD)"; fi
     need_err=$(mktemp); need_out=""; need_rc=0
@@ -165,19 +168,19 @@ if [ "$full" -eq 0 ] && [ "$pick" = 검사 ]; then
       need_out=$(printf '%s\n%s\n' "$need_out" "$o" | sed '/^$/d' | sort -u)
     done
     if [ "$need_rc" -ne 0 ]; then
-      echo "row-check: 통합 필요 명령이 실패했다(exit $need_rc): 전체 검사로 돈다" >&2
+      echo "row-check: needs full failed (exit $need_rc). Running the full check." >&2
       sed 's/^/    /' "$need_err" >&2
       key="full check"
     elif [ -n "$need_out" ]; then
-      echo "row-check: 통합 시험이 필요한 경로를 바꿨다(통합 필요): 전체 검사로 돈다"
+      echo "row-check: Changed paths require integration testing. Running the full check."
       printf '%s\n' "$need_out" | sed 's/^/    /'
       key="full check"
     fi
     rm -f "$need_err"
     if [ "$key" != "check" ]; then
-      # 통합 필요가 통합 시험을 요구했다: "full check"가 없으면 검사로 대신하지 않는다(통합 시험 없이 통과로 보이지 않게)
+      # Integration work must have a full check command.
       cmd=$("$here/ap-config.sh" --root "$main_wt" --optional "$key") || exit 2
-      [ -n "$cmd" ] || die "설정 \"needs full\"가 통합 시험을 요구했는데 \"full check\"가 없다: CLAUDE.md ## autopilot에 \"full check\"를 더한다(검사가 통합까지 돌면 같은 명령을 적는다)"
+      [ -n "$cmd" ] || die "The \"needs full\" setting requires integration tests, but \"full check\" is unset. Configure it in CLAUDE.md. Use the check command if it already includes integration tests."
     fi
   fi
 fi
@@ -186,7 +189,7 @@ t0=$(date +%s)
 (cd "$wt" && exec "$here/ap-run.sh" --out "$out" "$secs" -- bash -c "$cmd")
 rc=$?
 took=$(( $(date +%s) - t0 ))
-[ -f "$out/exit" ] || die "검사를 띄우지 못했다(ap-run exit $rc, 위 출력): 연속 실패로 세지 않는다. 설정을 고친 뒤 다시 부른다"
+[ -f "$out/exit" ] || die "Could not launch the check (ap-run exit $rc). Fix the configuration and retry. The failure count is unchanged."
 log="$out/output"
 marker=$(gate_marker "$out/output")
 if [ -n "$marker" ]; then
@@ -196,9 +199,9 @@ if [ -n "$marker" ]; then
 fi
 if [ "$rc" -eq 0 ]; then
   rs set "$row" check_fails=0 || exit 2
-  echo "row-check: 행 $row 검사 통과($cmd) ${took}초"
-  # 검사 시간: 과거 통과(기준선)보다 크게 늘었거나 설정 "check target"을 넘었으면 경고 한 줄(check-time.sh). 문서 검사는 세지 않는다
-  if [ "$pick" = 검사 ]; then
+  echo "row-check: Row $row check passed ($cmd) in ${took}s"
+  # Track duration and slowdown warnings for ordinary checks, excluding docs-only gates.
+  if [ "$pick" = check ]; then
     target=$("$here/ap-config.sh" --root "$main_wt" --optional "check target" 2>/dev/null) || target=""
     "$here/check-time.sh" record "$(dirname "$state_dir")/check-times.tsv" "$key" "$took" "$row" ${target:+--target "$target"} |
       sed 's/^/row-check: /' || true
@@ -206,7 +209,7 @@ if [ "$rc" -eq 0 ]; then
   exit 0
 fi
 if [ "$rc" -eq 142 ]; then fail_count "time limit"; fi
-fail_count "exit $rc, 출력 $out" "$out/output"
+fail_count "exit $rc, output $out" "$out/output"
 }
 
 main "$@"; exit

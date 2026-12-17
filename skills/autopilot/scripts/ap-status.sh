@@ -1,63 +1,63 @@
 #!/bin/bash
-# ap-status.sh [--root <dir>] [--state-dir <dir>] [--target <브랜치>] [--next | --can-start <행> | --accept-kind <행> | --accept-cmd <행> | --caps <행> | --qa <행>]
-# 행 상태 파일(rowstate.sh)을 계획 파일의 행 줄과 git(브랜치 존재·병합 여부·HEAD·worktree·pid)에 대조해 표로 낸다.
-#   exit 0  어긋남 없음
-#   exit 10 어긋남이 있다(표 아래에 사유를 줄마다)
-#   exit 2  쓰는 법·설정 오류
-# --next            실행 가능한 행 ID를 계획 순서대로 줄마다 낸다(없으면 exit 1과 열린 행마다 막힌 까닭을 stderr에).
-#                   실행 가능 = --can-start를 통과하고 행 상태 파일이 진행·merge-pending가 아님
-# --can-start <행>  새로 시작할 수 있는지: 열린 행이고, 보류 접두가 없고, 의존 칸이 있고, 의존한 행이 모두 닫혔고(어느 계획
-#                   파일에도 열린 행 줄이 없고, 닫힌 것이 확인된다: 행 상태 기록이 done·cancelled이거나 대상 브랜치에 Row: 트레일러가 있다.
-#                   어디에도 없으면 모르는 의존), 행 상태 기록이 done·cancelled가 아니다(끝난 행인데 줄이 남음).
-#                   되면 exit 0, 아니면 exit 1과 까닭(dispatch.sh가 부른다)
-# --accept-kind <행> 열린 행의 인수 종류: command, human("accept: human: …"), cost("accept: cost: …"), 칸이 없으면 none.
-#                   열린 행이 아니면 exit 1(merge-row.sh가 red를 요구할지 정한다)
-# --accept-cmd <행>  열린 행의 인수가 명령이면 그 명령 글을 낸다. 아니면 exit 1(claude-hook.sh가 실행자의 인수 실행을 허용한다)
-# --caps <행>       열린 행의 "— caps: …" 칸 글(칸이 없으면 빈 줄). 열린 행이 아니면 exit 1(caps.sh row가 부른다)
-# --qa <행>         열린 행의 "— verify: …" 칸 글(AI 실사용 QA로 화면에서 볼 것, 칸이 없으면 빈 줄). 열린 행이 아니면 exit 1(PR 검수가 부른다)
-# 행 줄은 계획 파일의 "## Rows" 절 안(그 절이 없으면 파일 전체)에서, 코드 펜스(```) 밖의 "- [ ] " 줄만 읽는다.
-# 계획 파일은 상태 글자를 쓰지 않는다. 행 줄 "- [ ] [hold-<종류>(<사유>) ]<ID> … — depends: <ID, …|none> …"이 있으면 열린 행,
-#   보류 접두가 있으면 그 보류, 줄이 없으면 닫힌 행(끝난 행은 지운다)이다. 기록과 짝이 맞는 조합:
-#   기록 in-progress·merge-pending → 보류 접두 없는 열린 행 / 기록 done·cancelled → 행 줄 없음 / 기록 hold-* → 같은 보류 접두
-# PR 모드(설정 "review env" github-pr): 메인은 대상 브랜치에 직접 쓰지 않으므로(SKILL §4) 보류는 행 상태 기록에만 둔다. 그래서 기록 hold-*에
-#   보류 접두 없는 열린 행 줄도 짝이 맞고, --next는 기록이 hold-*·pr-pending인 행을 고르지 않는다. 기록 pr-pending → 보류 접두 없는 열린 행.
-# 끊김: 기록 진행인데 dispatch.sh가 신호로 멈췄다고 적었거나(interrupted) 기록된 pid가 살아 있는 dispatch.sh·ap-run.sh가 아니다.
-#   판정 칸 "끊김"과 이어 가는 길(dispatch.sh <행> --fix <지시 파일>, 기록된 세션을 잇는다)을 어긋남으로 낸다(exit 10). 끊긴 행은 실행자를 점유하지 않는다.
-# 표에는 상태 파일이나 행 브랜치가 있는 행만 나온다. 기록 없는 행 브랜치는 참고로만 보인다(상태 파일은 dispatch.sh부터 쓴다).
-# 대상 브랜치 기본값은 본 저장소 worktree가 가리키는 브랜치다.
+# ap-status.sh [--root <dir>] [--state-dir <dir>] [--target <branch>] [--next | --can-start <row> | --accept-kind <row> | --accept-cmd <row> | --caps <row> | --qa <row>]
+# Compare rowstate records with plan rows and Git branches, merge state, heads, worktrees and recorded PIDs.
+#   Exit 0 when consistent.
+#   Exit 10 with an explanation per issue when inconsistent.
+#   Exit 2 for usage or configuration errors.
+# --next lists runnable row IDs in plan order. If none, exit 1 and explain what blocks each open row.
+#        Runnable rows pass --can-start and have no active execution or pending merge or PR.
+# --can-start <row> requires an open row without a hold, with a depends field and no open or unknown dependency.
+#        A dependency counts as closed when no plan has its open row and there is a done or cancelled record or a Row: trailer on target.
+#        The row itself must not already be recorded as done or cancelled.
+#        Exit 0 if runnable or 1 with a reason for dispatch.sh.
+# --accept-kind <row> prints command, human, cost or none for the open row's accept field.
+#        Exit 1 if the row is not open.
+# --accept-cmd <row> prints command acceptance or exits 1. claude-hook.sh uses it for executor permissions.
+# --caps <row> prints the caps field (empty if absent), or exits 1 if the row is not open.
+# --qa <row> prints the verify field for hands-on QA (empty if absent), or exits 1 if the row is not open.
+# Read unchecked checklist rows outside code fences and within ## Rows if that section exists.
+# A plan row may have a hold prefix and a depends field such as "— depends: <ID, …|none>". Closed rows are removed.
+# Match in-progress and merge-pending records to unheld rows, done and cancelled records to absent rows,
+# and hold records to the same plan hold prefix.
+# In GitHub PR mode, hold records can have unheld plan rows. pr-pending requires an unheld row.
+# Omit held and pr-pending records from --next in PR mode.
+# An in-progress row is interrupted if dispatch recorded a signal or the recorded PID is no longer a live dispatch.sh or ap-run.sh.
+# Report interruption and recovery via dispatch.sh <row> --fix <instructions> as an inconsistency (exit 10). It does not occupy an executor.
+# Show only recorded rows and row branches. A branch without a record is informational.
+# The target defaults to the branch checked out in the main worktree.
 main() {
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
 die() { echo "ap-status: $*" >&2; exit 2; }
-command -v jq >/dev/null || die "jq가 필요하다"
+command -v jq >/dev/null || die "jq is required"
 
 root=""; state_dir=""; target=""; mode=table; ask=""
 while [ $# -gt 0 ]; do
   case "$1" in
-    --root) [ $# -ge 2 ] || die "--root에 디렉터리가 필요하다"; root="$2"; shift 2 ;;
-    --state-dir) [ $# -ge 2 ] || die "--state-dir에 디렉터리가 필요하다"; state_dir="$2"; shift 2 ;;
-    --target) [ $# -ge 2 ] || die "--target에 브랜치가 필요하다"; target="$2"; shift 2 ;;
+    --root) [ $# -ge 2 ] || die "--root requires a directory"; root="$2"; shift 2 ;;
+    --state-dir) [ $# -ge 2 ] || die "--state-dir requires a directory"; state_dir="$2"; shift 2 ;;
+    --target) [ $# -ge 2 ] || die "--target requires a branch"; target="$2"; shift 2 ;;
     --next) mode=next; shift ;;
-    --can-start) [ $# -ge 2 ] || die "--can-start에 행이 필요하다"; mode=can; ask="$2"; shift 2 ;;
-    --accept-kind) [ $# -ge 2 ] || die "--accept-kind에 행이 필요하다"; mode=accept; ask="$2"; shift 2 ;;
-    --accept-cmd) [ $# -ge 2 ] || die "--accept-cmd에 행이 필요하다"; mode=acceptcmd; ask="$2"; shift 2 ;;
-    --caps) [ $# -ge 2 ] || die "--caps에 행이 필요하다"; mode=caps; ask="$2"; shift 2 ;;
-    --qa) [ $# -ge 2 ] || die "--qa에 행이 필요하다"; mode=qa; ask="$2"; shift 2 ;;
-    *) die "알 수 없는 인자 $1" ;;
+    --can-start) [ $# -ge 2 ] || die "--can-start requires a row"; mode=can; ask="$2"; shift 2 ;;
+    --accept-kind) [ $# -ge 2 ] || die "--accept-kind requires a row"; mode=accept; ask="$2"; shift 2 ;;
+    --accept-cmd) [ $# -ge 2 ] || die "--accept-cmd requires a row"; mode=acceptcmd; ask="$2"; shift 2 ;;
+    --caps) [ $# -ge 2 ] || die "--caps requires a row"; mode=caps; ask="$2"; shift 2 ;;
+    --qa) [ $# -ge 2 ] || die "--qa requires a row"; mode=qa; ask="$2"; shift 2 ;;
+    *) die "Unknown argument $1" ;;
   esac
 done
 if [ -z "$root" ]; then
-  root=$(git rev-parse --show-toplevel 2>/dev/null) || die "git 저장소 밖이다: --root <dir>"
+  root=$(git rev-parse --show-toplevel 2>/dev/null) || die "Outside a Git repository. Specify --root <dir>."
 fi
-cd "$root" || die "$root 로 갈 수 없다"
+cd "$root" || die "Could not enter $root"
 root=$(pwd -P)
 rs() { "$here/rowstate.sh" --root "$root" ${state_dir:+--state-dir "$state_dir"} "$@"; }
 
 glob=$("$here/ap-config.sh" --root "$root" "plan files") || exit 2
 plans=$(cd "$root" && for f in $glob; do [ -f "$f" ] && printf '%s\n' "$f"; done)
-[ -n "$plans" ] || die "계획 파일($glob)이 없다"
+[ -n "$plans" ] || die "No plan files match $glob"
 
-# 계획 파일의 열린 행: "<ID><TAB><보류 종류 또는 -><TAB><depends: 쉼표 목록, 없음이면 빈 값, 칸이 없으면 ?><TAB><파일>:<줄><TAB><인수 종류><TAB><인수 글><TAB><능력 칸 글><TAB><확인 칸 글>"
+# Emit open rows as TSV: ID, hold kind or -, dependencies (empty for none, ? for missing), source location, acceptance kind and text, caps, verify.
 plan_rows() {
   printf '%s\n' "$plans" | while IFS= read -r f; do
     awk -v file="$f" '
@@ -95,7 +95,7 @@ plan_rows() {
 }
 plan=$(plan_rows)
 field_of() { printf '%s\n' "$plan" | awk -F'\t' -v r="$1" -v k="$2" '$1 "" == r "" { print $k; found = 1; exit } END { exit found ? 0 : 1 }'; }
-# plan_of <행>: open, hold-<종류>, 또는 없음
+# plan_of <row> prints open, hold-<kind> or none.
 plan_of() {
   local h
   if h=$(field_of "$1" 2); then
@@ -106,15 +106,15 @@ plan_of() {
 }
 if [ "$mode" = accept ]; then
   field_of "$ask" 5 && exit 0
-  echo "행 $ask 은 계획 파일($glob)에 열린 행 줄이 없다" >&2; exit 1
+  echo "No open row $ask in plan files ($glob)" >&2; exit 1
 fi
 if [ "$mode" = caps ] || [ "$mode" = qa ]; then
   field_of "$ask" "$([ "$mode" = caps ] && echo 7 || echo 8)" && exit 0
-  echo "행 $ask 은 계획 파일($glob)에 열린 행 줄이 없다" >&2; exit 1
+  echo "No open row $ask in plan files ($glob)" >&2; exit 1
 fi
 if [ "$mode" = acceptcmd ]; then
-  k=$(field_of "$ask" 5) || { echo "행 $ask 은 계획 파일($glob)에 열린 행 줄이 없다" >&2; exit 1; }
-  [ "$k" = command ] || { echo "행 $ask 의 인수는 $k 다(명령이 아니다)" >&2; exit 1; }
+  k=$(field_of "$ask" 5) || { echo "No open row $ask in plan files ($glob)" >&2; exit 1; }
+  [ "$k" = command ] || { echo "Row $ask has $k acceptance. A command is required." >&2; exit 1; }
   field_of "$ask" 6; exit 0
 fi
 
@@ -126,10 +126,10 @@ is_state() { printf '%s\n' "$state_rows" | grep -Fxq "$1"; }
 rec_of() { if is_state "$1"; then rs get "$1" status 2>/dev/null || true; fi; }
 if [ -z "$target" ]; then
   target=$(git worktree list --porcelain | awk '/^worktree /{n++} n==1 && /^branch /{sub("refs/heads/","",$2); print $2; exit}')
-  [ -n "$target" ] || die "대상 브랜치를 알 수 없다(본 저장소가 분리된 HEAD): --target"
+  [ -n "$target" ] || die "Main worktree HEAD is detached. Specify the target branch with --target."
 fi
-git rev-parse --verify -q "refs/heads/$target" >/dev/null || die "대상 브랜치 $target 이 없다"
-# 대상 브랜치의 Row: 트레일러(merge-row.sh가 병합 커밋에 쓴다): 닫힌 의존을 확인할 때 한 번 읽는다
+git rev-parse --verify -q "refs/heads/$target" >/dev/null || die "Target branch $target is missing"
+# Read target-side Row: trailers once to identify dependencies closed by a merge.
 row_trailers=""; have_trailers=0
 closed_known() {
   case "$(rec_of "$1")" in done|cancelled) return 0 ;; esac
@@ -139,21 +139,21 @@ closed_known() {
   fi
   printf '%s\n' "$row_trailers" | grep -Fxq "$1"
 }
-# can_start <행>: 새로 시작할 수 있으면 0, 아니면 1과 까닭을 stdout에
+# can_start <row> returns 0 if runnable, or returns 1 and prints the reason.
 can_start() {
   local h deps d open="" unknown="" rec
-  h=$(field_of "$1" 2) || { echo "행 $1 은 계획 파일($glob)에 열린 행 줄이 없다"; return 1; }
-  [ "$h" = "-" ] || { echo "행 $1 은 $h 다: 보류를 푼 뒤(접두를 지운 뒤) 시작한다"; return 1; }
+  h=$(field_of "$1" 2) || { echo "No open row $1 in plan files ($glob)"; return 1; }
+  [ "$h" = "-" ] || { echo "Row $1 is $h. Remove the hold prefix before starting it."; return 1; }
   rec=$(rec_of "$1")
-  case "$rec" in done|cancelled) echo "행 $1 은 기록이 $rec 인데 계획에 행 줄이 남아 있다: 끝난 행 줄을 지운다"; return 1 ;; esac
+  case "$rec" in done|cancelled) echo "Row $1 is recorded as $rec but remains in the plan. Remove the closed row."; return 1 ;; esac
   deps=$(field_of "$1" 3)
-  [ "$deps" != "?" ] || { echo "행 $1 줄에 의존 칸이 없다: '— depends: <ID, …|none>'을 적는다"; return 1; }
+  [ "$deps" != "?" ] || { echo "Row $1 is missing — depends: <ID, …|none>"; return 1; }
   for d in $(printf '%s' "$deps" | tr ',' ' '); do
     if field_of "$d" 1 >/dev/null; then open="$open $d"
     elif ! closed_known "$d"; then unknown="$unknown $d"; fi
   done
-  [ -z "$open" ] || { echo "행 $1 은 의존한 행$open 이 아직 열려 있다"; return 1; }
-  [ -z "$unknown" ] || { echo "행 $1 의 의존$unknown 은 모르는 행이다(열린 행 줄도, 완료·취소 기록도, $target 의 Row: 트레일러도 없다): 의존 칸의 ID를 고친다"; return 1; }
+  [ -z "$open" ] || { echo "Row $1 has dependencies still open:$open"; return 1; }
+  [ -z "$unknown" ] || { echo "Row $1 has unknown dependencies:$unknown. Check the depends field. There is no open row, done or cancelled record, or Row: trailer on $target."; return 1; }
   return 0
 }
 if [ "$mode" = can ]; then
@@ -166,25 +166,25 @@ if [ "$mode" = next ]; then
   for id in $(printf '%s\n' "$plan" | cut -f1); do
     if ! why=$(can_start "$id"); then blocked="$blocked- $why"$'\n'; continue; fi
     rec=$(rec_of "$id")
-    case "$rec" in in-progress|"merge-pending"|"pr-pending") blocked="$blocked- 행 $id 은 이미 $rec 다"$'\n'; continue ;; esac
-    case "$prmode:$rec" in github-pr:hold-*) blocked="$blocked- 행 $id 은 기록이 $rec 다(PR 모드: 보류는 기록에만 둔다)"$'\n'; continue ;; esac
+    case "$rec" in in-progress|"merge-pending"|"pr-pending") blocked="$blocked- Row $id is already $rec"$'\n'; continue ;; esac
+    case "$prmode:$rec" in github-pr:hold-*) blocked="$blocked- Row $id is recorded as $rec (PR mode stores holds in row state)"$'\n'; continue ;; esac
     printf '%s\n' "$id"; got=1
   done
   [ "$got" -eq 1 ] && exit 0
-  { echo "실행 가능한 행이 없다:"; printf '%s' "${blocked:-- 열린 행이 없다}"$'\n'; } >&2
+  { echo "No runnable rows:"; printf '%s' "${blocked:-- No open rows}"$'\n'; } >&2
   exit 1
 fi
 
 pattern=$("$here/ap-config.sh" --root "$root" "branch") || exit 2
 wt_list=$(git worktree list --porcelain | awk '/^worktree /{print substr($0,10)}')
 
-branch_of() { # <행>: 기록된 브랜치, 없으면 규칙
+branch_of() { # <row>: use the recorded branch, falling back to the configured pattern.
   local b
   if is_state "$1" && b=$(rs get "$1" branch 2>/dev/null); then printf '%s\n' "$b"; return; fi
   printf '%s\n' "${pattern//\{row\}/$1}"
 }
 pre="${pattern%%\{row\}*}"; suf="${pattern#*\{row\}}"
-branch_rows() { # 규칙에 맞는 행 브랜치의 행 ID
+branch_rows() { # List row IDs from branches matching the configured pattern.
   local b id
   git for-each-ref --format='%(refname:short)' refs/heads | while IFS= read -r b; do
     case "$b" in "$pre"*"$suf") id="${b#"$pre"}"; id="${id%"$suf"}"; [ -z "$id" ] || printf '%s\n' "$id" ;; esac
@@ -194,38 +194,38 @@ branch_rows() { # 규칙에 맞는 행 브랜치의 행 ID
 ids=$( { printf '%s\n' "$state_rows"; branch_rows; } | sort -u | grep -v '^$' )
 
 rows_out=""; problems=""; nprob=0; probs=""
-# alive <pid>: 그 pid가 살아 있는 dispatch.sh·ap-run.sh인가(dispatch.sh의 점유 판정과 같다: pid 재사용을 살아 있음으로 읽지 않는다)
+# alive <pid> checks for a live dispatch.sh or ap-run.sh, excluding recycled PIDs.
 alive() { [ -n "$1" ] && kill -0 "$1" 2>/dev/null && ps -o command= -p "$1" 2>/dev/null | grep -qE '(ap-run|dispatch)\.sh'; }
 add() { if [ -n "$probs" ]; then probs="$probs; $1"; else probs="$1"; fi; }
 while IFS= read -r id; do
   [ -n "$id" ] || continue
   rec=""; plst=$(plan_of "$id")
   have=false; if is_state "$id"; then have=true; fi
-  br=$(branch_of "$id"); tip=""; bstate="없음"
+  br=$(branch_of "$id"); tip=""; bstate="missing"
   if git rev-parse --verify -q "refs/heads/$br" >/dev/null; then
     tip=$(git rev-parse "refs/heads/$br")
-    bstate="있음"
-    # 병합됨 = 끝이 대상의 조상이고 일을 시작한 지점(기록한 base)이 아니다. base를 모르면 병합 여부는 불명이다
+    bstate="present"
+    # A branch counts as merged when its tip is in the target and differs from its recorded base. Without base, merge status is unknown.
     start=""; if [ "$have" = true ]; then start=$(rs get "$id" base 2>/dev/null || true); fi
     if [ -n "$start" ]; then start=$(git rev-parse "$start^{commit}" 2>/dev/null || true); fi
     if git merge-base --is-ancestor "$tip" "refs/heads/$target"; then
-      if [ -z "$start" ]; then bstate="조상(base 불명)"
-      elif [ "$tip" = "$start" ]; then bstate="시작점"
-      else bstate="병합됨"; fi
+      if [ -z "$start" ]; then bstate="ancestor (base unknown)"
+      elif [ "$tip" = "$start" ]; then bstate="base"
+      else bstate="merged"; fi
     fi
   fi
   wt=""; pidcol="-"; own=""; probs=""; cut=""
   if [ "$have" = true ]; then
     rec=$(rs get "$id" status 2>/dev/null || true)
-    sp=$(rs check "$id" 2>&1) || while IFS= read -r l; do if [ -n "$l" ]; then add "기록: $l"; fi; done <<EOF
+    sp=$(rs check "$id" 2>&1) || while IFS= read -r l; do if [ -n "$l" ]; then add "Record: $l"; fi; done <<EOF
 $sp
 EOF
     wt=$(rs get "$id" worktree 2>/dev/null || true)
     pid=$(rs get "$id" pid 2>/dev/null || true)
     if [ -n "$pid" ]; then
-      if alive "$pid"; then pidcol="$pid 살아 있음"; else pidcol="$pid 없음"; fi
-    elif at=$(rs get "$id" agent_at 2>/dev/null); then pidcol="Claude 보냄 $at"
-    elif rs get "$id" pending >/dev/null 2>&1; then pidcol="Claude 발송 대기"
+      if alive "$pid"; then pidcol="$pid alive"; else pidcol="$pid missing"; fi
+    elif at=$(rs get "$id" agent_at 2>/dev/null); then pidcol="Claude sent $at"
+    elif rs get "$id" pending >/dev/null 2>&1; then pidcol="Claude pending"
     fi
     case "$rec" in
       in-progress|"merge-pending"|"pr-pending") okp="open" ;;
@@ -235,62 +235,62 @@ EOF
     esac
     if [ -n "$okp" ] && [ "$okp" != "$plst" ]; then
       case "$okp" in
-        open) add "기록이 $rec 인데 계획의 행이 $plst 다(열린 행 줄이 보류 접두 없이 있어야 한다)" ;;
-        none) add "기록이 $rec 인데 계획에 행 줄이 $plst 로 남아 있다(끝난 행은 지운다)" ;;
-        *) add "기록이 $rec 인데 계획의 행이 $plst 다(같은 보류 접두여야 한다)" ;;
+        open) add "Record is $rec but the plan row is $plst. The plan needs an open row without a hold." ;;
+        none) add "Record is $rec but the plan row is still $plst. Remove the completed row." ;;
+        *) add "Record is $rec but the plan row is $plst. The hold must match." ;;
       esac
     fi
     case "$rec" in
       in-progress|"merge-pending"|"pr-pending")
-        if [ "$bstate" = "없음" ]; then add "브랜치 없음($br)"; fi
-        if [ "$bstate" = "병합됨" ]; then
-          if [ "$rec" = "pr-pending" ]; then add "PR이 $target 에 병합됨: pr-row.sh sync로 완료를 적는다"
-          else add "브랜치가 이미 $target 에 병합됨: 기록이 $rec 로 남아 있다"; fi
+        if [ "$bstate" = "missing" ]; then add "Missing branch ($br)"; fi
+        if [ "$bstate" = "merged" ]; then
+          if [ "$rec" = "pr-pending" ]; then add "PR merged into $target. Run pr-row.sh sync to record completion."
+          else add "Branch already merged into $target but is still recorded as $rec"; fi
         fi
         if [ -n "$wt" ]; then
-          if [ ! -d "$wt" ]; then add "worktree 없음($wt)"
+          if [ ! -d "$wt" ]; then add "Missing worktree ($wt)"
           else
             wtreal=$(cd "$wt" && pwd -P)
-            printf '%s\n' "$wt_list" | grep -Fxq "$wtreal" || add "worktree($wt)가 git에 등록돼 있지 않다"
+            printf '%s\n' "$wt_list" | grep -Fxq "$wtreal" || add "Worktree $wt is not registered with Git"
           fi
         fi
         if [ "$rec" = "in-progress" ]; then
           intr=$(rs get "$id" interrupted 2>/dev/null || true)
-          if [ -n "$pid" ] && ! alive "$pid"; then cut="pid $pid 가 살아 있지 않다"
+          if [ -n "$pid" ] && ! alive "$pid"; then cut="PID $pid is not running"
           elif [ -n "$intr" ] && ! alive "$pid"; then cut="$intr"; fi
           if [ -n "$cut" ]; then
             sess=$(rs get "$id" session 2>/dev/null || true)
-            add "끊김($cut): 실행자 $(rs get "$id" executor 2>/dev/null || echo ?)의 실행이 끝나지 않았다. 실행자는 점유하지 않는다. 이어 가려면 '끊긴 작업을 이어 끝낸다' 수정 지시 파일로 dispatch.sh $id --fix <파일>$(if [ -n "$sess" ]; then echo "(세션 $sess 를 잇는다)"; else echo "(세션 기록이 없어 남은 작업을 새 실행자에게 인계한다)"; fi)"
+            add "Interrupted ($cut): executor $(rs get "$id" executor 2>/dev/null || echo ?) did not finish. Its slot is free. To resume, use dispatch.sh $id --fix <instructions> with a note to finish the interrupted work$(if [ -n "$sess" ]; then echo " (reuses session $sess)"; else echo " (without a recorded session, hands remaining work to a new executor)"; fi)"
           fi
         fi
         ;;
     esac
     if [ "$rec" = "merge-pending" ] && [ -n "$tip" ]; then
       h=$(rs get "$id" head 2>/dev/null || true)
-      if [ -n "$h" ] && [ "$(git rev-parse "$h^{commit}" 2>/dev/null || echo "?")" != "$tip" ]; then add "기록한 head(${h:0:8})와 브랜치 끝(${tip:0:8})이 다르다"; fi
+      if [ -n "$h" ] && [ "$(git rev-parse "$h^{commit}" 2>/dev/null || echo "?")" != "$tip" ]; then add "Recorded head (${h:0:8}) differs from the branch tip (${tip:0:8})"; fi
     fi
     case "$rec" in
-      done) if [ "$bstate" = "있음" ]; then add "완료인데 브랜치 $br 가 병합되지 않았다"; fi ;;
-      hold-blocked) if [ "$bstate" = "없음" ]; then add "hold-blocked인데 보존할 브랜치가 없다($br)"; fi ;;
+      done) if [ "$bstate" = "present" ]; then add "Row is done but branch $br has not merged"; fi ;;
+      hold-blocked) if [ "$bstate" = "missing" ]; then add "No branch to preserve for hold-blocked ($br)"; fi ;;
     esac
-  elif [ "$bstate" != "없음" ]; then
-    own="기록 없는 브랜치(참고)"
+  elif [ "$bstate" != "missing" ]; then
+    own="Unrecorded branch (informational)"
   fi
   tshort="-"; if [ -n "$tip" ]; then tshort="${tip:0:8}"; fi
   verdict="ok"
-  if [ -n "$probs" ]; then verdict="어긋남"; [ -z "$cut" ] || verdict="끊김"; nprob=$((nprob+1)); problems="$problems$id: $probs"$'\n'
+  if [ -n "$probs" ]; then verdict="inconsistent"; [ -z "$cut" ] || verdict="interrupted"; nprob=$((nprob+1)); problems="$problems$id: $probs"$'\n'
   elif [ -n "$own" ]; then verdict="$own"; fi
   rows_out="$rows_out$id"$'\t'"$plst"$'\t'"${rec:--}"$'\t'"$bstate"$'\t'"$tshort"$'\t'"${wt:--}"$'\t'"$pidcol"$'\t'"$verdict"$'\n'
 done <<EOF
 $ids
 EOF
 
-summary=$(printf '%s\n' "$plan" | awk -F'\t' 'NF { k = ($2 == "-") ? "open" : "보류"; n[k]++ } END { for (k in n) printf "%s %d  ", k, n[k] }')
-echo "대상 브랜치: $target / 상태 디렉터리: $state_dir"
-echo "계획 행: ${summary:-없음}(표에는 기록·브랜치가 있는 행만. 실행 가능한 행은 --next)"
-{ printf '행\t계획\t기록\t브랜치\t끝\tworktree\tpid\t판정\n'; printf '%s' "$rows_out"; } | sed $'s/\t/  /g'
+summary=$(printf '%s\n' "$plan" | awk -F'\t' 'NF { k = ($2 == "-") ? "open" : "held"; n[k]++ } END { for (k in n) printf "%s %d  ", k, n[k] }')
+echo "Target branch: $target / State directory: $state_dir"
+echo "Plan rows: ${summary:-none} (table lists recorded rows and row branches; use --next for runnable rows)"
+{ printf 'Row\tPlan\tRecord\tBranch\tHead\tWorktree\tPID\tResult\n'; printf '%s' "$rows_out"; } | sed $'s/\t/  /g'
 if [ "$nprob" -gt 0 ]; then
-  echo "어긋남 $nprob 건:"
+  echo "Inconsistent rows: $nprob"
   printf '%s' "$problems" | sed 's/^/  /'
   exit 10
 fi

@@ -1,4 +1,4 @@
-"""ap-report.sh 전용. 기계 설정을 실행하지 않고 읽고, 가린 사건만 대기열에 쓴다."""
+"""Support ap-report.sh by reading machine settings without executing them and queueing only redacted incidents."""
 import argparse
 import datetime
 import fcntl
@@ -93,7 +93,7 @@ def event(a, root, queue):
                   rework_count=state.get("rework_count"))
     for key in ("grade", "executor", "model", "reviewer_model"):
         fields[key] = redact(state.get(key) or "")
-    # JSON 스칼라·배열은 YAML에서도 읽힌다.
+    # JSON scalars and arrays also parse as YAML.
     header = "".join(f"{k}: {json.dumps(v, ensure_ascii=False)}\n" for k, v in fields.items())
 
     def slug(value):
@@ -137,7 +137,7 @@ def sync(repo, dest, queue, record):
             try:
                 git(dest, "commit", "--only", "-m", "alice: 사건 기록", "--", *paths)
             except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
-                # 인증·서명 등을 고친 다음 pull이 우리 인덱스 변경 때문에 막히지 않게 한다.
+                # Leave the index clean so a pull can proceed after authentication or signing is fixed.
                 git(dest, "restore", "--staged", "--", *paths)
                 raise
         git(dest, "push", "origin", "HEAD:refs/heads/" + branch)
@@ -188,7 +188,7 @@ def main():
     if record:
         event(a, root, queue)
     with (DATA / "reports.lock").open("a") as lock:
-        # 다른 기록이 오래 걸리면 대기열에 남기고 메인은 계속 간다.
+        # Leave the incident queued if another write takes too long so the main process can continue.
         deadline = time.monotonic() + 5
         while True:
             try:

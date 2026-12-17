@@ -63,7 +63,7 @@ Classify each executor proposal, review finding and main agent choice. Raise unc
    - 12 → §4 circuit breaker.
    - 10 ESCALATE → `hold-decision` with the question in the verdict note. Continue with an independent row.
    - 3 ERROR → retry review alone. After two consecutive errors use `hold-blocked(review environment)`.
-5. Run `rowstate.sh set <row> status="merge-pending" head=<tip>`, then launch `merge-row.sh <row>`. For intent diffs add `--t1-approved` after §1 approval. On 10 hold for approval. If the row tip changes after verdict, repeat from step 3. On 5 (environment ERROR) or 11 (missing prerequisite) undo the merge and follow §4. On 4 with “④ 사용자 승인 필요” set `hold-decision` and ask. Agents never write `approved:` lines. Retry merge after the user adds one on target. See script header for other cases.
+5. Run `rowstate.sh set <row> status="merge-pending" head=<tip>`, then launch `merge-row.sh <row>`. For intent diffs add `--t1-approved` after §1 approval. On 10 hold for approval. If the row tip changes after verdict, repeat from step 3. On 5 (environment ERROR) or 11 (missing prerequisite) undo the merge and follow §4. On 4 with “④ User approval required” set `hold-decision` and ask. Agents never write `approved:` lines. Retry merge after the user adds one on target. See script header for other cases.
 
 Never implement directly or review rows in batches. `brief.sh` includes the [work procedure](../work/SKILL.md).
 
@@ -98,7 +98,7 @@ Keep §3 steps 1–2 (delegate, check, commit). The [PR review job](../review/gi
 - Trip the breaker after two failures for the same issue (`fail-sig.sh`) or five consecutive failures across issues. On exit 12 from `row-check.sh`, `verdict.sh` or `pr-row.sh wait`, set `hold-blocked(<cause>)`, run `abort-row.sh <row> --park` and proceed with an independent row.
 - If no rows can run, go to §6. On insufficient quota (dispatch exit 30) wait per [executor guidance](executors.md) and resume.
 - A busy executor (dispatch exit 31) also means wait. Preserve row and fix instructions. Retry the same dispatch on another completion notification. Rows under check or review, awaiting FAIL fixes or pr-pending release their executor. A fix dispatch (`--fix`) claims it again.
-- If dispatch dies during execution, `ap-status.sh` and `ap-start.sh` show the interrupted status `끊김`. Background `dispatch.sh <row> --fix <file>` with instructions to inspect git status and diff and finish the interrupted work.
+- If dispatch dies during execution, `ap-status.sh` and `ap-start.sh` show the interrupted status `interrupted`. Background `dispatch.sh <row> --fix <file>` with instructions to inspect git status and diff and finish the interrupted work.
 - Never stop to reduce scope or cancel rows unilaterally.
 
 ## 5. Executor briefs

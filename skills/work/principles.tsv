@@ -1,5 +1,5 @@
-# kind<TAB>comma-separated principle names from principles/<name>.md. Unknown or missing kind uses 기본.
-# Include 공통 first and deduplicate. See principles/README.md for attribution and licensing.
+# kind<TAB>comma-separated principle names from principles/<name>.md. Unknown or missing kinds use the default bundle.
+# Include the common bundle first and deduplicate. See principles/README.md for attribution and licensing.
 공통	laziness-protocol,sequence-verifiable-units,prove-it-works
 기본	foundational-thinking,test-behavior-not-implementation
 기능	foundational-thinking,model-the-domain,test-behavior-not-implementation

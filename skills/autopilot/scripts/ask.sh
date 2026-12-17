@@ -1,25 +1,25 @@
 #!/bin/bash
-# ask.sh: 모델 표의 자문 모델 하나에게 질문 파일을 읽기 전용으로 한 번 묻고 답 글을 stdout에 낸다(consult 스킬, 검수의 적대적 갈래).
-#   ask.sh [--root <dir>] [--out <dir>] [--timeout <초>] <도구> <질문 파일>
-#   ask.sh --panel                      자문 칸이 있는 도구(모델 표 순서)를 "도구<TAB>모델<TAB>부르는 법(셸|Agent)"으로 낸다
-# 도구의 자문 모델은 모델 표(models.sh get <도구> 자문), 명령 틀은 실행자 표의 자문·자문결과 칸이다. 명령은 --root(기본: git 최상위,
-#   밖이면 현재 디렉터리)에서 ap-run.sh로 돌고(stdin /dev/null, 시간 한도 기본 600초), 출력은 --out(기본: 새 임시 디렉터리)에 남는다.
-# exit 0  답을 stdout에 냈다
-#      1  도구가 실패했거나(시간 한도 142 포함) 답이 비었다: 사유와 출력 끝을 stderr에
-#      2  쓰는 법·설정 오류(자문 칸이 -, 명령이 없음, 질문 파일 없음)
-#      20 메인이 Agent로 물을 도구(claude): stdout에 model·effort. 메인이 새 문맥 서브에이전트에 질문 파일 전문을 보낸다
+# ask.sh sends a question file to one read-only advisory model and prints its answer for consult and adversarial review.
+#   ask.sh [--root <dir>] [--out <dir>] [--timeout <seconds>] <tool> <question file>
+#   ask.sh --panel lists eligible tools in model-table order as tool<TAB>model<TAB>invocation (Shell or Agent).
+# The model table supplies the advisory model. The executor table supplies the advisory command and answer selector.
+# Run via ap-run.sh from --root (Git root or cwd by default) with stdin closed and a 600-second default timeout. Save output under --out or a temporary directory.
+# Exit 0 after printing an answer to stdout.
+#      1 on tool failure (including timeout 142) or empty answer, with the reason and output tail on stderr.
+#      2 for usage or configuration errors, including a disabled advisory role, missing CLI or missing question file.
+#      20 for a tool the main agent invokes through Agent. Stdout gives model and effort. Send the full question file to the fresh agent.
 main() {
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
 die() { echo "ask: $*" >&2; exit 2; }
 models() { "$here/models.sh" "$@"; }
-command -v jq >/dev/null || die "jq가 필요하다"
+command -v jq >/dev/null || die "jq is required"
 
 if [ "${1:-}" = --panel ]; then
   models check >&2 || exit 2
   for n in $(models list --role 자문); do
     t=$(models def "$n" | cut -f6)
-    printf '%s\t%s\t%s\n' "$n" "$(models get "$n" 자문)" "$([ "$t" = "-" ] && echo Agent || echo 셸)"
+    printf '%s\t%s\t%s\n' "$n" "$(models get "$n" 자문)" "$([ "$t" = "-" ] && echo Agent || echo Shell)"
   done
   exit 0
 fi
@@ -27,34 +27,34 @@ fi
 root=""; out=""; secs=600
 while [ $# -gt 0 ]; do
   case "$1" in
-    --root) [ $# -ge 2 ] || die "--root에 디렉터리가 필요하다"; root="$2"; shift 2 ;;
-    --out) [ $# -ge 2 ] || die "--out에 디렉터리가 필요하다"; out="$2"; shift 2 ;;
-    --timeout) [ $# -ge 2 ] || die "--timeout에 초가 필요하다"; secs="$2"; shift 2 ;;
-    -*) die "알 수 없는 옵션 $1" ;;
+    --root) [ $# -ge 2 ] || die "--root requires a directory"; root="$2"; shift 2 ;;
+    --out) [ $# -ge 2 ] || die "--out requires a directory"; out="$2"; shift 2 ;;
+    --timeout) [ $# -ge 2 ] || die "--timeout requires a duration in seconds"; secs="$2"; shift 2 ;;
+    -*) die "Unknown option $1" ;;
     *) break ;;
   esac
 done
-[ $# -eq 2 ] || die "사용: ask.sh [--root <dir>] [--out <dir>] [--timeout <초>] <도구> <질문 파일> | --panel"
+[ $# -eq 2 ] || die "Usage: ask.sh [--root <dir>] [--out <dir>] [--timeout <seconds>] <tool> <question file> | --panel"
 tool="$1"; qf="$2"
-[ -f "$qf" ] || die "질문 파일 $qf 이 없다"
-case "$secs" in ''|*[!0-9]*) die "--timeout은 양의 정수(초)" ;; esac
+[ -f "$qf" ] || die "Question file not found: $qf"
+case "$secs" in ''|*[!0-9]*) die "--timeout must be a positive integer in seconds" ;; esac
 [ -n "$root" ] || root=$(git rev-parse --show-toplevel 2>/dev/null) || root=$(pwd)
-root=$(cd "$root" && pwd -P) || die "$root 로 갈 수 없다"
+root=$(cd "$root" && pwd -P) || die "Could not enter $root"
 
-cell=$(models get "$tool" 자문) || die "도구 $tool 이 모델 표($(models file))에 없다"
-[ "$cell" != "-" ] || die "도구 $tool 의 자문 칸이 -다(모델 표 $(models file))"
+cell=$(models get "$tool" 자문) || die "Tool $tool is missing from the model table ($(models file))"
+[ "$cell" != "-" ] || die "Advisory role disabled for $tool (model table $(models file))"
 model="${cell%@*}"; effort=""; case "$cell" in *@*) effort="${cell#*@}" ;; esac
-line=$(models def "$tool") || die "도구 $tool 의 정의가 실행자 표에 없다"
+line=$(models def "$tool") || die "Tool $tool is missing from the executor table"
 tpl=$(printf '%s\n' "$line" | cut -f6); res=$(printf '%s\n' "$line" | cut -f7)
 if [ "$tpl" = "-" ]; then
   printf 'model: %s\n' "$model"; [ -z "$effort" ] || printf 'effort: %s\n' "$effort"
-  echo "ask: $tool 은 메인이 Agent 도구(새 문맥 서브에이전트, 위 model·effort)로 질문 파일 $qf 전문을 보내 묻는다" >&2
+  echo "ask: Invoke $tool through Agent with fresh context, using the model and effort above. Send the full question file $qf." >&2
   exit 20
 fi
 cli="${tpl%% *}"
-command -v "$cli" >/dev/null 2>&1 || die "명령 $cli 이 PATH에 없다(모델 표에서 $tool 의 자문 칸을 -로 하거나 설치한다)"
-[ -n "$out" ] || out=$(mktemp -d "${TMPDIR:-/tmp}/alice-ask.XXXXXX") || die "임시 디렉터리를 만들 수 없다"
-mkdir -p "$out" || die "$out 을 만들 수 없다"
+command -v "$cli" >/dev/null 2>&1 || die "Command $cli is missing from PATH. Install it or disable the advisory role for $tool in the model table"
+[ -n "$out" ] || out=$(mktemp -d "${TMPDIR:-/tmp}/alice-ask.XXXXXX") || die "Could not create a temporary directory"
+mkdir -p "$out" || die "Could not create $out"
 out=$(cd "$out" && pwd -P)
 
 argv=()
@@ -75,7 +75,7 @@ case "$res" in
 esac
 [ "$ans" != null ] || ans=""
 if [ "$rc" -ne 0 ] || [ -z "${ans//[[:space:]]/}" ]; then
-  echo "ask: $tool($model${effort:+ $effort}) 실패: exit $rc, 답 $([ -n "${ans//[[:space:]]/}" ] && echo 있음 || echo 없음). 출력 $out" >&2
+  echo "ask: $tool($model${effort:+ $effort}) failed: exit $rc, answer $([ -n "${ans//[[:space:]]/}" ] && echo present || echo missing). Output: $out" >&2
   tail -n 20 "$out/ap-run.txt" >&2
   [ ! -f "$out/run/stderr" ] || tail -n 20 "$out/run/stderr" >&2
   exit 1

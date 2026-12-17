@@ -31,7 +31,7 @@ parser.add_argument("--timeout", default="7200")
 parser.add_argument("--guard-title", default="Rules for every subagent brief")
 parser.add_argument("--cautions", default="docs/plans/cautions.md")
 parser.add_argument("--review-env", choices=["local", "github-pr"])
-parser.add_argument("--rule", action="append", default=[], metavar="'| 규칙과 의도 | 검사 |'")
+parser.add_argument("--rule", action="append", default=[], metavar="'| Rule and intent | Enforcing check |'")
 parser.add_argument("--row", action="append", nargs=2, default=[], metavar=("ROW", "WHY"))
 args = parser.parse_args(sys.argv[3:])
 detected = subprocess.check_output([here / "detect.sh", "--root", args.root], text=True)
@@ -47,16 +47,16 @@ def project_file(name):
     if path.is_absolute() or not path.parts or any(
         p in ("..", ".git", "private-key.pem") or p.startswith(".env") for p in path.parts
     ):
-        parser.error(f"프로젝트 파일 경로를 확인하세요: {name}")
+        parser.error(f"Use a path inside the project: {name}")
     dest = root / path
     if any(p.is_symlink() for p in [dest, *dest.parents] if p != root and root in p.parents):
-        parser.error(f"심볼릭 링크 경로: {name}")
+        parser.error(f"Path contains a symbolic link: {name}")
     return dest
 
 
 def read(path):
     if path.exists() and not path.is_file():
-        parser.error(f"일반 파일이 아닙니다: {path}")
+        parser.error(f"Expected a regular file: {path}")
     return path.read_bytes().decode() if path.exists() else ""
 
 
@@ -93,7 +93,7 @@ def missing(body):
         if key in ("executor tests", "review env", "env setup", "env doctor") and not value:
             continue
         if not value or any(c in value for c in "\r\n`"):
-            parser.error(f"{key}: 한 줄 값을 지정하세요 (--check-cmd 등)")
+            parser.error(f"{key}: supply a single-line value (for example, with --check-cmd)")
         lines.append(f"- `{key}`: `{value}`\n")
     return "".join(lines)
 
@@ -114,7 +114,7 @@ def rules(body):
     rows = []
     for row in args.rule:
         if not re.fullmatch(r'\|\s*\S[^\n]*?\s*\|\s*\S[^\n]*?\s*\|', row):
-            parser.error("--rule에는 두 칸의 표 행이 필요합니다")
+            parser.error("--rule requires a table row with two cells")
         if row not in body.splitlines() and row not in rows:
             rows.append(row)
     if body.strip() and not rows:
@@ -126,16 +126,16 @@ def rules(body):
 
 doc = section(doc, setting("guardrails"), rules)
 if not re.fullmatch(r"[\w. -]+", args.name):
-    parser.error("--name에는 파일 이름만 지정하세요")
+    parser.error("--name requires a filename")
 plan = project_file(args.plan_file or f"docs/plans/plan_{args.name}.md")
 plan_glob = setting("plan files")
 project_file(plan_glob)
 if not plan.match(str(root / plan_glob)) or any(c in str(plan) for c in "\t\r\n"):
-    parser.error("기존 계획 파일 glob에 맞는 --plan-file을 지정하세요")
+    parser.error("Supply a --plan-file that matches the existing plan glob")
 cautions = project_file(setting("cautions"))
 ignore = project_file(".gitignore")
 if len({md, plan, cautions, ignore}) != 4:
-    parser.error("설정 파일 경로가 겹칩니다")
+    parser.error("Configuration file paths overlap")
 
 
 def scan_plan(path, content):
@@ -155,7 +155,7 @@ def scan_plan(path, content):
                 if match:
                     row_id = re.sub(r"[:.]$", "", match[1].replace("*", ""))
                     if row_id in rows:
-                        parser.error(f"계획 행 ID가 겹칩니다: {row_id}")
+                        parser.error(f"Duplicate plan row ID: {row_id}")
                     rows[row_id] = (path, "".join(lines[i:i + 2]).rstrip("\n"))
         if active and not fenced:
             insert = i + 1
@@ -174,27 +174,27 @@ blocks = []
 for row, why in args.row:
     match = re.fullmatch(r"- \[ \] ([^./\s-][^/\s]*) .+ — accept: .+ — depends: .+ — area: .+ — grade: (high|mid|low)", row)
     if not match or any(ord(c) < 32 or ord(c) == 127 for c in row):
-        parser.error(f"계획 행 형식: {row}")
+        parser.error(f"Invalid plan row format: {row}")
     row_id = match[1]
     if "*" in row_id or row_id.endswith((".", ":")):
-        parser.error(f"계획 파서가 행 ID를 그대로 읽을 수 없습니다: {row_id}")
+        parser.error(f"The plan parser cannot read this row ID as written: {row_id}")
     if not why.strip() or len(why.splitlines()) != 1 or "\n" in why or "\r" in why:
-        parser.error("--row의 둘째 인자에는 이유 한 줄이 필요합니다")
+        parser.error("The second argument to --row must give a one-line reason")
     block = row + "\n  why: " + why
     if row_id in rows:
         if rows[row_id] in ((plan, block), (plan, row + "\n  왜: " + why)):
             continue
-        parser.error(f"계획 행 ID가 겹칩니다: {row_id}")
+        parser.error(f"Duplicate plan row ID: {row_id}")
     rows[row_id] = (plan, block)
     blocks.append(block + "\n")
 if blocks:
     if insert is None:
-        parser.error("계획 파일에 코드 펜스 밖의 행 절이 필요합니다")
+        parser.error("The plan file needs a Rows section outside any code fence")
     staged_plan = stage / plan.relative_to(root)
     staged_plan.parent.mkdir(parents=True, exist_ok=True)
     staged_plan.write_text("## Rows\n" + "".join(blocks))
     if subprocess.run([scripts / "plan-lint.sh", "--root", stage], stdout=sys.stderr).returncode:
-        parser.error("추가할 계획 행을 확인하세요")
+        parser.error("Check the plan row to be added")
     prefix = "".join(lines[:insert])
     plan_doc = prefix + ("\n" if prefix and not prefix.endswith("\n") else "") + "".join(blocks + lines[insert:])
 
@@ -203,7 +203,7 @@ probe = subprocess.run(["git", "-C", root, "check-ignore", "-q", "--", ".autopil
 if probe.returncode == 1:
     ignore_doc += ("" if not ignore_doc or ignore_doc.endswith("\n") else "\n") + ".autopilot/\n"
 elif probe.returncode:
-    parser.error("git check-ignore 실패")
+    parser.error("git check-ignore failed")
 
 files = {md: doc, plan: plan_doc, ignore: ignore_doc}
 if not cautions.exists():
@@ -224,13 +224,13 @@ for path, content in files.items():
     if (not parent.is_dir() or not os.access(parent, os.X_OK)
             or (not path.exists() and not os.access(parent, os.W_OK))
             or (path.exists() and not os.access(path, os.W_OK))):
-        parser.error(f"쓸 수 없는 경로: {path}")
+        parser.error(f"Cannot write to path: {path}")
     changes[path] = before if path.exists() else None
     label = str(path.relative_to(root))
     sys.stdout.writelines(difflib.unified_diff(before.splitlines(True), content.splitlines(True),
                                                fromfile=label if path.exists() else "/dev/null", tofile=label))
 if directories.intersection(files):
-    parser.error("설정 파일과 디렉터리 경로가 겹칩니다")
+    parser.error("Configuration file and directory paths overlap")
 
 if args.apply:
     created = []
@@ -254,8 +254,8 @@ if args.apply:
             directory.rmdir()
         raise
 
-print(f"플러그인 루트: {plugin_root}", file=sys.stderr)
-print("이 기계의 Claude Code 설정 제안 (상태줄은 선택)", file=sys.stderr)
+print(f"Plugin root: {plugin_root}", file=sys.stderr)
+print("Suggested Claude Code settings for this machine (the status line is optional)", file=sys.stderr)
 claude_settings = {
     "permissions": {"allow": [
         f"Bash({shlex.quote(str(script))} *)" for script in sorted(scripts.glob("*.sh")) if script.is_file()

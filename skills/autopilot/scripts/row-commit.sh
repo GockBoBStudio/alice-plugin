@@ -1,9 +1,9 @@
 #!/bin/bash
-# row-commit.sh [--root <dir>] [--state-dir <dir>] <행> [--preview] [--exclude <경로>]... [-m <제목>]
-# 로컬·PR 공통. 기록된 행 worktree의 변경을 모두 스테이징하고 HEAD 대비 영역 밖 새 경로를 경고한 뒤 커밋한다.
-# 대상 반영 병합(MERGE_HEAD가 대상의 커밋)이 스테이징돼 있으면 그 병합을 이 커밋으로 끝낸다(그 밖의 병합 중이면 거부).
-# --preview는 임시 인덱스로 경고만 확인한다. --exclude는 루트 기준 경로(디렉터리 포함)를 이미 staged여도 뺀다.
-# 제외한 작업 파일은 지우지 않는다. exit 0 성공, 2 쓰는 법·상태·스테이징·커밋 오류.
+# row-commit.sh [--root <dir>] [--state-dir <dir>] <row> [--preview] [--exclude <path>]... [-m <subject>]
+# In local and PR modes, stage changes in the recorded row worktree, warn about new out-of-scope paths relative to HEAD, then commit.
+# Finish a staged merge from the target when MERGE_HEAD is a target commit. Reject other in-progress merges.
+# --preview checks warnings using a temporary index. --exclude removes the given repository-relative path from staging, including directories.
+# Excluded files stay on disk. Exit 0 on success or 2 for usage, state, staging or commit errors.
 main() {
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
@@ -11,38 +11,38 @@ die() { echo "row-commit: $*" >&2; exit 2; }
 root=.; state_dir=""; row=""; msg=""; preview=0
 exclude=(); paths=(.)
 while [ $# -gt 0 ]; do
-  case "$1" in --root|--state-dir|-m) [ -n "${2:-}" ] || die "$1 값이 필요하다" ;; esac
+  case "$1" in --root|--state-dir|-m) [ -n "${2:-}" ] || die "$1 requires a value" ;; esac
   case "$1" in
     --root) root="$2"; shift 2 ;;
     --state-dir) state_dir="$2"; shift 2 ;;
     --preview) preview=1; shift ;;
     --exclude)
-      case "${2:-}" in ""|/*|..|../*|*/..|*/../*) die "--exclude에는 저장소 안의 상대 경로를 준다" ;; esac
+      case "${2:-}" in ""|/*|..|../*|*/..|*/../*) die "--exclude requires a path relative to the repository root" ;; esac
       exclude+=("$2"); paths+=(":(exclude,literal)$2"); shift 2 ;;
     -m) msg="$2"; shift 2 ;;
-    -*) die "알 수 없는 옵션 $1" ;;
-    *) [ -z "$row" ] || die "행은 하나만 준다"; row="$1"; shift ;;
+    -*) die "Unknown option $1" ;;
+    *) [ -z "$row" ] || die "Specify one row"; row="$1"; shift ;;
   esac
 done
-[ -n "$row" ] || die "행이 필요하다"
+[ -n "$row" ] || die "A row is required"
 rs() { "$here/rowstate.sh" --root "$root" ${state_dir:+--state-dir "$state_dir"} get "$row" "$1"; }
-wt=$(rs worktree) && branch=$(rs branch) || die "행 $row 의 worktree·브랜치 기록이 필요하다"
+wt=$(rs worktree) && branch=$(rs branch) || die "Row $row needs a recorded worktree and branch"
 main_wt=$(git -C "$root" worktree list --porcelain | head -1 | cut -c10-)
-[ -n "$main_wt" ] && [ "$wt" != "$main_wt" ] || die "본 worktree에서는 커밋하지 않는다"
+[ -n "$main_wt" ] && [ "$wt" != "$main_wt" ] || die "Use the row worktree to commit"
 pattern=$("$here/ap-config.sh" --root "$main_wt" branch) || exit 2
-[ "$branch" = "${pattern//\{row\}/$row}" ] || die "행 브랜치 이름이 설정과 다르다"
-git -C "$root" worktree list --porcelain | grep -Fxq "worktree $wt" || die "등록된 worktree가 아니다"
-cd "$wt" || die "행 worktree로 갈 수 없다"
-[ "$(git symbolic-ref -q --short HEAD)" = "$branch" ] || die "행 브랜치 $branch 에 서 있지 않다"
-# 병합 중이면 PR 모드의 대상 반영 병합(pr-row.sh update가 커밋 hook 거부로 스테이징해 둔 것)만 이 커밋으로 끝낸다.
-#   로컬 모드의 병합 중(merge-row.sh ②가 멈추며 남긴 것)은 merge-row가 되돌린다
+[ "$branch" = "${pattern//\{row\}/$row}" ] || die "The row branch name differs from the configuration"
+git -C "$root" worktree list --porcelain | grep -Fxq "worktree $wt" || die "Worktree is not registered"
+cd "$wt" || die "Could not enter the row worktree"
+[ "$(git symbolic-ref -q --short HEAD)" = "$branch" ] || die "Expected to be on row branch $branch"
+# In PR mode, finish only a staged merge from the target, left by pr-row.sh update when the commit hook declined it.
+# In local mode, merge-row rolls back interrupted merges left by phase 2.
 merging=0
 if mh=$(git rev-parse -q --verify MERGE_HEAD); then
-  [ "$("$here/ap-config.sh" --root "$main_wt" --optional "review env")" = github-pr ] || die "병합 중이다"
-  t=$(git -C "$main_wt" symbolic-ref --short -q HEAD) || die "병합 중이다(대상 브랜치를 알 수 없다)"
+  [ "$("$here/ap-config.sh" --root "$main_wt" --optional "review env")" = github-pr ] || die "A merge is already in progress"
+  t=$(git -C "$main_wt" symbolic-ref --short -q HEAD) || die "A merge is in progress and the target branch could not be identified"
   { git merge-base --is-ancestor "$mh" "refs/heads/$t" 2>/dev/null || git merge-base --is-ancestor "$mh" "refs/remotes/origin/$t" 2>/dev/null; } ||
-    die "병합 중이다(MERGE_HEAD가 대상 $t 의 커밋이 아니다)"
-  [ -z "$(git diff --name-only --diff-filter=U)" ] || die "병합 충돌이 남아 있다"
+    die "A merge is in progress and MERGE_HEAD is not a commit on target $t"
+  [ -z "$(git diff --name-only --diff-filter=U)" ] || die "Merge conflicts remain"
   merging=1
 fi
 if [ "$preview" -eq 1 ]; then
@@ -57,10 +57,10 @@ fi
 git add -A -- "${paths[@]}" || exit 2
 outside=$("$here/changeset.sh" --staged-new "$row") || exit 2
 if [ -n "$outside" ]; then
-  printf 'row-commit: 경고 — 영역 밖 새 경로\n%s\n' "$outside" >&2
+  printf 'row-commit: Warning. New paths outside the row scope.\n%s\n' "$outside" >&2
 fi
 [ "$preview" -eq 0 ] || exit 0
-# 병합을 끝내는 git commit은 pre-merge-commit hook을 부르지 않는다: 먼저 부른다(merge-row.sh·pr-row.sh와 같다)
+# Run the pre-merge-commit hook first, since git commit skips it when completing a merge. merge-row.sh and pr-row.sh do likewise.
 if [ "$merging" -eq 1 ] && git hook run -h 2>&1 | grep -q -e '--ignore-missing'; then
   git hook run --ignore-missing pre-merge-commit || exit 2
 fi

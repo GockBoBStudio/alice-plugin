@@ -1,27 +1,27 @@
 #!/usr/bin/perl
-# cmdscan.pl: 셸 명령 글을 한 번 토큰화해 단순 명령마다 "사실" 한 줄을 낸다(claude-hook.sh가 판정에 쓴다).
-#   perl cmdscan.pl <cwd>   (stdin: 명령 글)
-#   출력 줄: 종류 \x1e 디렉터리 \x1e 전체 낱말 \x1e 핵심 낱말 \x1e 덧붙임   (낱말 목록은 \x1f로 잇는다)
-#     종류   git(덧붙임 = 하위 명령\x1fhooksPath 바꿈\x1f--no-verify\x1fbranch -D, 0|1) · make(디렉터리 = 저장소를 볼 곳, 덧붙임 = 타깃들)
-#            · script(덧붙임 = 스크립트의 실제 절대 경로)
-#            · remove(지우거나 옮기는 명령, 덧붙임 = 표지 붙은 실제 절대 경로들):
-#              "=경로" 그 경로와 그 아래 전부가 사라지거나 옮겨지거나 비워진다: rm·rmdir·unlink·trash의 인자, mv의 원본, git worktree
-#                remove|move의 worktree, git clean(-n 아님)의 대상(없으면 도는 곳), 이름 거르개 없는 find … -delete|-exec rm의 시작 경로,
-#                모두 맞는 글롭(*, .*, ./* 등 마지막 이름이 와일드카드뿐)의 디렉터리
-#              "*경로\x1d이름\x1d…" 그 디렉터리의 그 자식들이 사라진다: rm 등의 글롭(. .. 는 뺀다)을 상위 디렉터리마다 한 줄로 묶는다
-#              "<경로" 그 아래 일부가 지워진다: 이름 거르개(-name·-path·-newer 등)가 있는 find … -delete|-exec rm의 시작 경로
-#              "+경로" mv의 목적지(덮이거나 들어간다)
-#              ~·.·..·끝 /·glob(*?[{)은 풀고, 마지막 이름이 심볼릭 링크면 링크 자체다. 같은 명령 글 안의 NAME=리터럴 대입(export·local 등
-#              포함)과 for 이름 in 목록을 기억해 $NAME·${NAME}을 풀고(없으면 환경 변수), 그 밖의 변수·명령 치환·xargs|find 자리표 {}가
-#              든 인자는 알 수 없어 뺀다. -exec rm의 {}가 아닌 고정 인자도 보지 않는다. trap의 글은 명령으로 다시 본다
-#            · cmd(그 밖)
-#     디렉터리  그 명령이 도는 곳(앞 토막의 cd를 따라간 실제 경로)
-#     전체 낱말 앞 예약어와 재지정을 뺀 낱말(환경 대입·감싸는 명령 포함). 인수 허용 대조에 쓴다
-#     핵심 낱말 환경 대입·감싸는 명령을 벗긴 뒤의 낱말
-# 구조: 글자 위치가 늘기만 하는 토큰화 한 번(따옴표·이스케이프·주석·재지정·here-doc), 낱말 목록 위의 표 판정(예약어·감싸는 명령과
-#   그 값 옵션). 모든 고리는 위치를 하나 이상 민다. 다시 보는 것은 bash|sh -c·eval·env -S의 글뿐이고 그 글은 입력의 일부라 짧아지며,
-#   깊이도 4로 묶는다. here-doc 본문·<<< 글은 그 명령의 표준 입력으로 붙고, 표준 입력을 명령으로 읽는 셸(스크립트 인자 없음·-s)일
-#   때만 다시 본다(cat <<EOF의 본문은 명령이 아니다). 따옴표 안의 명령 치환("$(...)")은 보지 않는다.
+# cmdscan.pl tokenizes shell text once and emits one fact record per simple command for claude-hook.sh.
+#   perl cmdscan.pl <cwd>   (stdin: shell command text)
+#   Each record contains kind \x1e directory \x1e full words \x1e core words \x1e details. Word lists use \x1f.
+#     git records give subcommand \x1f hooksPath override \x1f --no-verify \x1f branch -D (flags are 0 or 1).
+#     make records give the repository lookup directory and targets. script records give the resolved absolute script path.
+#     remove records give resolved absolute paths tagged to indicate which files are removed or moved.
+#       "=path" includes the path and its entire subtree. This covers rm, rmdir, unlink and trash operands, mv sources,
+#         git worktree remove or move, the target of git clean without -n (defaulting to its working directory),
+#         unfiltered find -delete or -exec rm, and parent directories of wildcard-only final components such as path/* or path/.*.
+#       "*path\x1dname\x1d…" lists affected children by parent directory, excluding . and .. from removal globs.
+#       "<path" covers part of the subtree, such as find -delete or -exec rm with filters like -name, -path or -newer.
+#       "+path" is an mv destination that may receive a file or be overwritten.
+#       Resolve ~, ., .., trailing / and globs. A symlink in the final component identifies the link itself.
+#       Use literal assignments and for lists from the same command text to expand variables, then fall back to
+#       the environment. Skip unresolved variables, substitutions, xargs or find placeholders, and fixed -exec rm operands.
+#       Scan trap handlers as commands. Use cmd records for commands without a more specific kind.
+#     The directory is the resolved working directory after any preceding cd.
+#     Full words omit leading reserved words and redirections but retain assignments and wrappers for argument matching.
+#     Core words also omit environment assignments and wrapper commands.
+# Tokenization handles quotes, escapes, comments, redirections and here-docs in one forward pass.
+# The word-list pass uses tables for reserved words, wrappers and options with values. Each loop advances.
+# Rescan shorter inputs from bash or sh -c, eval and env -S, up to depth 4. Attach here-doc and <<< text to stdin.
+# Scan that stdin only for shells reading commands from it (no script operand or -s). Skip quoted substitutions like "$(…)".
 use strict;
 use warnings;
 use Cwd qw(abs_path);
@@ -30,8 +30,8 @@ use File::Glob qw(bsd_glob GLOB_BRACE GLOB_TILDE GLOB_NOCHECK GLOB_QUOTE);
 
 my $MAXDEPTH = 4;
 my %RESERVED = map { $_ => 1 } ('if', 'then', 'elif', 'else', 'fi', 'do', 'done', 'while', 'until', '!', '{', '}', 'esac');
-# 감싸는 명령: v = 값을 받는 짧은 옵션 글자, long = 값을 받는 긴 옵션, pos = 옵션 뒤 건너뛸 위치 인자 수,
-#   chdir = 디렉터리를 바꾸는 옵션 글자, split = 명령 글을 값으로 받는 옵션 글자
+# Wrapper tables use v and long for options taking values and pos for the number of leading operands to skip.
+#   chdir identifies options that change directories. split identifies options that take shell text.
 my %WRAP = (
   command => {}, builtin => {}, nohup => {}, noglob => {}, unbuffer => {}, chronic => {},
   exec => { v => 'a' },
@@ -50,7 +50,7 @@ my %WRAP = (
 );
 my %SHELL = map { $_ => 1 } qw(bash sh zsh dash ksh);
 my %REMOVE = map { $_ => 1 } qw(rm rmdir unlink trash);
-# 같은 명령 글 안에서 본 셸 변수: 이름 => [값 낱말]. 대입(NAME=리터럴)과 for 목록이 채운다
+# Variables seen in the same command text map names to word lists populated by literal assignments and for lists.
 my %VARS;
 my %DECL = map { $_ => 1 } qw(export local declare typeset readonly);
 
@@ -60,7 +60,7 @@ my $src = do { local $/; <STDIN> } // '';
 scan($src, $cwd0, 0);
 exit 0;
 
-# tokenize: 명령 목록. 명령 하나는 {w => [낱말], in => [표준 입력 글]}: here-doc 본문과 <<< 글은 그것을 단 명령의 입력이다
+# tokenize returns {w => [words], in => [stdin text]} per command, with here-doc and <<< text on the receiving command.
 sub tokenize {
   my ($s) = @_;
   my (@cmds, @cur, @curin, @heredocs);
@@ -175,7 +175,7 @@ sub scan {
   }
 }
 
-# command: 단순 명령 하나(앞 예약어 뺀 낱말)를 감싸는 명령 표로 벗겨 사실을 낸다
+# command strips wrappers using the option tables and emits a fact for one simple command without leading reserved words.
 sub command {
   my ($cwd, $full, $depth, $stdin) = @_;
   my @w = @$full;
@@ -246,7 +246,7 @@ sub command {
   emit('cmd', $dir, $full, \@core);
 }
 
-# remember <디렉터리> <낱말...>: 대입만 있는 명령(앞 export 등 허용)과 for 머리의 변수를 %VARS에 적는다(풀 수 없는 값이면 지운다)
+# remember <directory> <words...> stores assignments (including export) and for-list variables in %VARS, dropping unresolved values.
 sub remember {
   my ($dir, @w) = @_;
   if (@w >= 3 && $w[0] eq 'for' && $w[2] eq 'in') {
@@ -270,7 +270,7 @@ sub remember {
   }
 }
 
-# expand <낱말>: $NAME·${NAME}을 %VARS(없으면 PWD·OLDPWD 밖의 환경 변수: hook의 환경이라 도는 곳은 다르다)로 푼 낱말들(for 목록이면 여럿). 풀 수 없으면 (undef)
+# expand <word> resolves plain and braced variables through %VARS or the environment. Exclude the hook's PWD and OLDPWD. Return (undef) for unresolved words.
 sub expand {
   my ($w) = @_;
   return ($w) unless $w =~ /[\$\x60]/;
@@ -291,7 +291,7 @@ sub expand {
   return @out;
 }
 
-# operands <낱말 목록> <값 옵션 표>: 옵션을 뺀 피연산자(-- 뒤는 모두 피연산자). 표 = { 옵션 => 1 }(값을 받는 옵션)
+# operands <words> <value options> strips options, honoring --. The table maps options that take a value to 1.
 sub operands {
   my ($w, $val) = @_;
   my @out;
@@ -305,8 +305,8 @@ sub operands {
   return @out;
 }
 
-# targets <디렉터리> <표지> <인자...>: 인자를 표지 붙은 실제 절대 경로로(변수·glob은 푼다). 알 수 없는 인자는 뺀다.
-#   마지막 이름이 와일드카드뿐인 글롭(*, .*, {*,.*})은 그 디렉터리를 비우므로 디렉터리도 "=" 대상으로 더한다
+# targets <directory> <tag> <args...> expands variables and globs, returning tagged absolute paths for resolvable arguments.
+#   A wildcard-only final component (*, .* or {*,.*}) can empty the parent directory, so also add it as an "=" target.
 sub targets {
   my ($dir, $mark, @args) = @_;
   my @out;
@@ -319,7 +319,7 @@ sub targets {
         if (basename($q) =~ /^[*.?{},\[\]!]+$/ && basename($q) =~ /\*/) { my $r = resolve(dirname($q)); push @out, "=$r" if defined $r }
         my @m = grep { my $b = basename($_); $b ne '.' && $b ne '..' } bsd_glob($p, GLOB_BRACE | GLOB_TILDE | GLOB_NOCHECK | GLOB_QUOTE);
         if ($mark eq '=') {
-          # 상위 디렉터리마다 한 줄: "*디렉터리\x1d이름\x1d이름…"(그 디렉터리의 이 자식들이 사라진다)
+          # Emit one "*directory\x1dname\x1dname…" record for the affected children of each parent.
           my (%by, @order);
           for my $x (@m) { (my $y = $x) =~ s{(?<=.)/+$}{}; my $pd = dirname($y); push @order, $pd unless $by{$pd}; push @{ $by{$pd} }, basename($y) }
           for my $pd (@order) { my $r = resolve($pd); push @out, join("\x1d", "*$r", @{ $by{$pd} }) if defined $r }
@@ -334,7 +334,7 @@ sub targets {
   return @out;
 }
 
-# resolve <절대 경로>: 실제 경로. 마지막 이름이 심볼릭 링크면(끝 / 없이) 링크 자체를 가리킨다
+# resolve <absolute path> resolves the path, preserving a final symlink component when the path has no trailing slash.
 sub resolve {
   my ($p) = @_;
   $p =~ s{^~(?=/|$)}{$ENV{HOME} // '~'}e;
@@ -349,7 +349,7 @@ sub resolve {
   return defined $d ? ($d eq '/' ? '' : $d) . '/' . basename($p) : undef;
 }
 
-# mv: 원본(-t 대상이면 피연산자 전부, 아니면 마지막을 뺀 것)이 옮겨지고(=), 목적지(-t 값 또는 마지막 피연산자)가 덮인다(+)
+# mv marks sources with = and the destination with +. With -t all operands are sources. Otherwise the last is the destination.
 sub mv {
   my ($dir, $full, $core) = @_;
   my @c = @$core[1 .. $#$core];
@@ -368,8 +368,8 @@ sub mv {
   emit('remove', $dir, $full, $core, targets($dir, '=', @ops), defined $dest ? targets($dir, '+', $dest) : ());
 }
 
-# find: -delete이거나 -exec|-execdir|-ok|-okdir로 지우는 명령(rm 등)을 부르면 시작 경로 아래를 지운다. 이름 거르개가 없으면 시작 경로를
-#   통째로 비우는 것(=), 있으면 그 아래 일부(<)다(-type·-mindepth만으로는 거르지 않는다). 지우지 않으면 0(그냥 cmd)
+# find removes beneath its roots when it uses -delete or calls a removal command via -exec, -execdir, -ok or -okdir.
+#   Use = for an unfiltered root and < for a filtered one. -type and -mindepth alone do not count. Return 0 for non-removal commands.
 sub find {
   my ($dir, $full, $core) = @_;
   my @c = @$core[1 .. $#$core];
@@ -399,8 +399,8 @@ sub script {
   if (defined $p) { emit('script', $dir, $full, $core, $p) } else { emit('cmd', $dir, $full, $core) }
 }
 
-# shell: bash|sh|zsh|dash|ksh. -c면 그 글을 다시 보고, -n(문법 검사만)이면 스크립트를 돌리지 않는다.
-#   스크립트 인자가 없거나 -s면 표준 입력(here-doc·<<< 글)을 명령으로 읽으므로 그 글을 다시 본다
+# Scan the command string passed to bash, sh, zsh, dash or ksh with -c. With -n the shell only checks syntax.
+#   Scan stdin from a here-doc or <<< if the shell has no script operand or has -s.
 sub shell {
   my ($dir, $full, $core, $depth, $stdin) = @_;
   my @c = @$core;
@@ -424,7 +424,7 @@ sub shell {
   scan($_, $dir, $depth + 1) for @{ $stdin // [] };
 }
 
-# make: -C·--directory는 도는 디렉터리, -f·--file·--makefile은 저장소를 볼 곳(그 Makefile의 디렉터리)
+# make uses -C or --directory for its working directory and -f, --file or --makefile to locate the repository from the Makefile.
 sub make {
   my ($dir, $full, $core) = @_;
   my @c = @$core;
@@ -466,7 +466,7 @@ sub git {
   for my $o (@c[$i .. $#c]) {
     $nv = 1 if $o eq '--no-verify';
     if ($sc eq 'commit' && $o =~ /^-([a-zA-Z]+)$/) {
-      # 짧은 옵션 묶음: 값을 받는 글자(m F C c t) 뒤는 그 값이다
+      # In a group of short options, the rest of the group is the value after m, F, C, c or t.
       for my $l (split //, $1) { if ($l eq 'n') { $nv = 1; last } last if index('mFCct', $l) >= 0 }
     }
     $bD = 1 if $sc eq 'branch' && $o =~ /^-[a-zA-Z]*D/;

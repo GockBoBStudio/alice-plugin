@@ -11,7 +11,7 @@ Write questions to the user and final reports in the user's language. If unknown
 ## Panel
 
 - Use the rows from `../autopilot/scripts/ask.sh --panel` (tool, model, invocation method). Without a model table only claude participates.
-  For shell (`셸`) run `ask.sh <tool> <question-file>`. For `Agent` use a fresh subagent with that model and effort.
+  For `Shell`, run `ask.sh <tool> <question-file>`. For `Agent`, use a fresh subagent with that model and effort.
 - Give no votes to tools or agents outside the panel.
 - Proceed with a single vote when necessary. Report that one vote provides no cross-check. Explain how to add votes via the advisory column.
 - Never silently change models. Report invalid model names as failed votes and notify the user without substitution.

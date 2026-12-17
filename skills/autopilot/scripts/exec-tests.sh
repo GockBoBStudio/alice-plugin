@@ -1,20 +1,20 @@
 #!/bin/bash
-# exec-tests.sh: 본 worktree의 설정으로 agy와 codex 허용 규칙을 만든다.
-#   exec-tests.sh [--root <dir>] [--state-dir <dir>] list <키>       그 키의 명령을 한 줄에 하나씩 낸다(;로 나누고 앞뒤 공백을 지운다, 빈 명령은 뺀다).
-#                                                 dispatch.sh의 {allow_tests}(agy 허용 목록)가 쓴다.
-#                                                 값에 " 나 \ 가 있으면 exit 2(허용 규칙 JSON 문자열에 넣을 수 없다)
+# Build agy and Codex allow rules from configuration in the main worktree.
+#   exec-tests.sh [--root <dir>] [--state-dir <dir>] list <key>   Print one command per line, splitting on ;, trimming spaces and skipping empty commands.
+#                                                               dispatch.sh uses this for agy's {allow_tests}.
+#                                                               Exit 2 if a quote or backslash prevents embedding the value in a rule string.
 #   exec-tests.sh [--root <dir>] codex-rules [--dry-run|--if-exists]
-#                                                 설정 "codex rules"이 "on"면 파일을 교체하고 아니면 지운다. --dry-run은 미리보기, --if-exists는 기존 파일만 갱신한다.
-#     파일: ${CODEX_HOME:-~/.codex}/rules/alice-<저장소 이름>-<본 저장소 경로 sha256 앞 8자>.rules
-#       본 저장소(git worktree list의 첫 worktree)의 실제 경로로 정하므로 행 worktree가 몇 개여도 프로젝트마다 한 파일이고,
-#       같은 기계의 다른 프로젝트 파일은 건드리지 않는다.
-#     검사·전체 검사·문서 검사 각각을 prefix_rule 하나로 만든다. 뒤에 인자가 더 붙어도 허용된다.
-#     토큰은 dispatch.sh 명령 틀과 같은 규칙(공백으로 나누고 작은따옴표로 묶는다, xargs)으로 나눈다.
-#     작은따옴표 밖에 셸 메타문자(| & ; < > $( `)가 남는 명령은 규칙으로 만들지 않고 경고한다(codex는 a && b의 뒤쪽을 따로 판정한다).
-#   exec-tests.sh [--root <dir>] accept-allow <행>
-#                                                 그 행의 인수 명령을 agy 허용 목록 조각 ,"command(<인수>*)" 로 낸다(없으면 빈 출력)
-# 출력: 상태 한 줄(과 경고 줄)은 stderr, --dry-run의 파일 내용은 stdout.
-# exit 0  썼다·지웠다·건너뛰었다    1  쓰지 못했다(디렉터리·권한)    2  쓰는 법·설정 오류
+#   "codex rules" on replaces the rule file. Otherwise remove it. --dry-run previews and --if-exists updates only an existing file.
+#   Rule file: ${CODEX_HOME:-~/.codex}/rules/alice-<repository>-<first 8 SHA-256 digits of the main worktree path>.rules
+#   Use the resolved path of the main worktree (first entry from git worktree list) for one file per project,
+#   regardless of the number of row worktrees.
+#   Generate a prefix_rule for each of check, full check and docs check. The rule also allows trailing arguments.
+#   Split tokens like dispatch.sh command templates, using xargs whitespace splitting and single quotes.
+#   Warn and skip commands containing shell metacharacters outside single quotes. Codex evaluates the segments of a && b separately.
+#   exec-tests.sh [--root <dir>] accept-allow <row>
+#                                                               Print the agy allowlist fragment ,"command(<acceptance>*)" or nothing.
+# Report status and warnings to stderr. Print --dry-run rule contents to stdout.
+# Exit 0 when written, removed or skipped, 1 on write or permissions failure, or 2 for usage and configuration errors.
 main() {
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
@@ -22,24 +22,24 @@ die() { echo "exec-tests: $*" >&2; exit 2; }
 root=""; state_dir=""
 while [ $# -gt 0 ]; do
   case "$1" in
-    --root) [ $# -ge 2 ] || die "--root 에 값이 필요하다"; root="$2"; shift 2 ;;
-    --state-dir) [ $# -ge 2 ] || die "--state-dir 에 값이 필요하다"; state_dir="$2"; shift 2 ;;
+    --root) [ $# -ge 2 ] || die "--root requires a value"; root="$2"; shift 2 ;;
+    --state-dir) [ $# -ge 2 ] || die "--state-dir requires a value"; state_dir="$2"; shift 2 ;;
     *) break ;;
   esac
 done
-[ $# -ge 1 ] || die "사용: exec-tests.sh [--root <dir>] list <키> | codex-rules [--dry-run]"
-if [ -z "$root" ]; then root=$(git rev-parse --show-toplevel 2>/dev/null) || die "git 저장소 밖이다: --root <dir>"; fi
-root=$(cd "$root" 2>/dev/null && pwd -P) || die "$root 로 갈 수 없다"
-# 설정은 본 worktree(대상 브랜치)에서 읽는다(dispatch.sh와 같다)
+[ $# -ge 1 ] || die "Usage: exec-tests.sh [--root <dir>] list <key> | codex-rules [--dry-run]"
+if [ -z "$root" ]; then root=$(git rev-parse --show-toplevel 2>/dev/null) || die "Outside a Git repository. Specify --root <dir>."; fi
+root=$(cd "$root" 2>/dev/null && pwd -P) || die "Could not enter $root"
+# Read settings from the target branch in the main worktree, as dispatch.sh does.
 main_wt=$(git -C "$root" worktree list --porcelain 2>/dev/null | awk '/^worktree /{ print substr($0, 10); exit }')
 [ -n "$main_wt" ] || main_wt="$root"
-main_wt=$(cd "$main_wt" 2>/dev/null && pwd -P) || die "본 worktree $main_wt 로 갈 수 없다"
+main_wt=$(cd "$main_wt" 2>/dev/null && pwd -P) || die "Could not enter main worktree $main_wt"
 
-# list <키>: 정본 파싱
+# list <key> parses the command list for that key.
 list() {
   local key="$1" v c old_ifs
   v=$("$here/ap-config.sh" --root "$main_wt" --optional "$key") || exit 2
-  case "$v" in *'"'*|*\\*) die "설정 \"$key\"에 \" 나 \\ 가 있어 허용 규칙(JSON 문자열)에 넣을 수 없다: $v" ;; esac
+  case "$v" in *'"'*|*\\*) die "The \"$key\" setting contains a quote or backslash and cannot be embedded in a JSON allow rule: $v" ;; esac
   old_ifs=$IFS; IFS=';'
   for c in $v; do
     c=$(printf '%s' "$c" | sed -e 's/^ *//' -e 's/ *$//')
@@ -50,35 +50,35 @@ list() {
 
 sha8() { printf '%s' "$1" | "$here/sha256.sh" | cut -c1-8; }
 
-# rule_of <명령>: prefix_rule 한 줄을 낸다. 만들 수 없으면 사유를 stderr에 내고 1
+# rule_of <command> prints one prefix_rule or gives the reason on stderr and returns 1.
 rule_of() {
   local c="$1" bare toks t pat=""
-  case "$c" in *"''"*) echo "codex 규칙: 경고: 빈 인자가 있어 규칙으로 만들지 않는다" >&2; return 1 ;; esac
+  case "$c" in *"''"*) echo "Codex rules: warning: skipping command with an empty argument" >&2; return 1 ;; esac
   bare=$(printf '%s' "$c" | sed "s/'[^']*'//g")
   case "$bare" in
-    *'|'*|*'&'*|*';'*|*'<'*|*'>'*|*'$('*|*'`'*) echo "codex 규칙: 경고: 셸 메타문자가 있어 규칙으로 만들지 않는다: $c" >&2; return 1 ;;
-    *"'"*) echo "codex 규칙: 경고: 작은따옴표 짝이 맞지 않아 규칙으로 만들지 않는다: $c" >&2; return 1 ;;
+    *'|'*|*'&'*|*';'*|*'<'*|*'>'*|*'$('*|*'`'*) echo "Codex rules: warning: skipping command with unquoted shell metacharacters: $c" >&2; return 1 ;;
+    *"'"*) echo "Codex rules: warning: skipping command with unmatched single quotes: $c" >&2; return 1 ;;
   esac
-  toks=$(printf '%s\n' "$c" | xargs -n1 printf '%s\n' 2>/dev/null) || { echo "codex 규칙: 경고: 낱말로 나누지 못해 규칙으로 만들지 않는다: $c" >&2; return 1; }
+  toks=$(printf '%s\n' "$c" | xargs -n1 printf '%s\n' 2>/dev/null) || { echo "Codex rules: warning: could not split command into tokens: $c" >&2; return 1; }
   while IFS= read -r t; do pat="$pat${pat:+, }\"$t\""; done <<EOF
 $toks
 EOF
   [ -n "$pat" ] || return 1
-  printf 'prefix_rule(pattern=[%s], decision="allow", justification="%s")\n' "$pat" "alice 검사: $repo"
+  printf 'prefix_rule(pattern=[%s], decision="allow", justification="%s")\n' "$pat" "alice check: $repo"
 }
 
-# agy의 인수 명령은 본 worktree의 계획 파일에서 읽는다(행 브랜치가 계획을 고쳐
-#   자기 허용을 넓히지 못하게, claude-hook.sh와 같다). 설정 "check"·"full check"와 같거나 그 명령으로 시작하는 인수는 빼고 경고한다
-#   (전체 검사는 메인 몫). " 나 \ 가 든 인수도 빼고 경고한다(허용 규칙 문자열에 넣을 수 없다)
-accept_of() { # <행>: 허용해도 되는 인수 명령을 내거나 1
+# Read acceptance commands from the main worktree so a row branch cannot expand its own allowlist.
+# Warn and omit acceptance that matches or starts with check or full check, which the main agent runs.
+# Also warn and skip commands that contain quotes or backslashes that cannot go in an allow rule string.
+accept_of() { # <row>: print an allowable acceptance command or return 1.
   local r="$1" c k chk
   c=$("$here/ap-status.sh" --root "$main_wt" ${state_dir:+--state-dir "$state_dir"} --accept-cmd "$r" 2>/dev/null) || return 1
   c=$(printf '%s' "$c" | sed -e 's/^ *//' -e 's/ *$//'); [ -n "$c" ] || return 1
-  case "$c" in *'"'*|*\\*) echo "허용 규칙: 경고: 행 $r 의 인수에 \" 나 \\ 가 있어 허용하지 않는다: $c" >&2; return 1 ;; esac
+  case "$c" in *'"'*|*\\*) echo "Allow rules: warning: skipping row $r acceptance because it contains a quote or backslash: $c" >&2; return 1 ;; esac
   for k in "check" "full check"; do
     chk=$("$here/ap-config.sh" --root "$main_wt" --optional "$k" 2>/dev/null) || chk=""
     [ -n "$chk" ] || continue
-    case "$c" in "$chk"|"$chk "*) echo "허용 규칙: 경고: 행 $r 의 인수가 설정 \"$k\"이라 허용하지 않는다(메인 몫): $c" >&2; return 1 ;; esac
+    case "$c" in "$chk"|"$chk "*) echo "Allow rules: warning: row $r acceptance starts with \"$k\", which the main agent runs: $c" >&2; return 1 ;; esac
   done
   printf '%s\n' "$c"
 }
@@ -94,51 +94,51 @@ codex_rules() {
   [ "$ifex" -eq 0 ] || [ -e "$f" ] || return 0
   if [ "$dry" -eq 0 ]; then
     . "$here/aplock.sh"
-    lock_take "${TMPDIR:-/tmp}/alice-codex-rules-$repo-$(sha8 "$main_wt").lock" 0 "exec-tests.sh codex-rules" || { echo "codex 규칙: 잠금을 잡지 못했다" >&2; return 1; }
+    lock_take "${TMPDIR:-/tmp}/alice-codex-rules-$repo-$(sha8 "$main_wt").lock" 0 "exec-tests.sh codex-rules" || { echo "Codex rules: could not acquire the lock" >&2; return 1; }
   fi
   enabled=$("$here/ap-config.sh" --root "$main_wt" --optional "codex rules") || exit 2
   if [ "$enabled" = on ]; then
-    if ! command -v codex >/dev/null 2>&1; then echo "codex 규칙: 건너뜀(codex가 PATH에 없다)" >&2; return 0; fi
+    if ! command -v codex >/dev/null 2>&1; then echo "Codex rules: skipped (codex is missing from PATH)" >&2; return 0; fi
     for k in "check" "full check" "docs check"; do
       c=$("$here/ap-config.sh" --root "$main_wt" --optional "$k") || exit 2
       [ -n "$c" ] || continue
       [ "$k" != "docs check" ] || [ "$c" != skip ] || continue
-      case "$c" in *'"'*|*\\*) echo "codex 규칙: 경고: 따옴표나 역빗금이 있는 $k 명령을 건너뛴다" >&2; continue ;; esac
+      case "$c" in *'"'*|*\\*) echo "Codex rules: warning: skipping \"$k\" command with a quote or backslash" >&2; continue ;; esac
       if r=$(rule_of "$c"); then
         case "$rules" in *"$r"*) ;; *) rules="$rules$r"$'\n'; n=$((n + 1)) ;; esac
       fi
     done
   fi
   if [ "$n" -eq 0 ]; then
-    if [ "$dry" -eq 1 ]; then echo "codex 규칙(미리보기): $f 를 지운다" >&2; return 0; fi
-    if [ -e "$f" ]; then rm -f "$f" || { echo "codex 규칙: $f 를 지우지 못했다" >&2; return 1; }; echo "codex 규칙: $f 를 지웠다" >&2
-    else echo "codex 규칙: 파일 없음" >&2; fi
+    if [ "$dry" -eq 1 ]; then echo "Codex rules (preview): would remove $f" >&2; return 0; fi
+    if [ -e "$f" ]; then rm -f "$f" || { echo "Codex rules: could not remove $f" >&2; return 1; }; echo "Codex rules: removed $f" >&2
+    else echo "Codex rules: no rule file" >&2; fi
     return 0
   fi
-  body=$(printf '# alice dispatch.sh(exec-tests.sh)가 만든다. 손으로 고치지 않는다: 실행자를 띄울 때마다 통째로 다시 쓴다.\n# 출처 프로젝트: %s\n# 출처 설정: CLAUDE.md "## autopilot"의 "check"·"full check"·"docs check". 끄려면 "codex rules"을 "off"로 설정한다.\n%s' "$main_wt" "$rules")
+  body=$(printf '# Generated by alice dispatch.sh (exec-tests.sh). Replaced on each dispatch. Edit the project settings instead.\n# Source project: %s\n# Source settings: "check", "full check" and "docs check" in CLAUDE.md "## autopilot". To disable, set "codex rules" to "off".\n%s' "$main_wt" "$rules")
   if [ "$dry" -eq 1 ]; then
-    echo "codex 규칙(미리보기, 쓰지 않음): $f (규칙 ${n}개)" >&2
+    echo "Codex rules (preview): $f (rule count: $n)" >&2
     printf '%s\n' "$body"
     return 0
   fi
-  mkdir -p "$dir" 2>/dev/null || { echo "codex 규칙: $dir 를 만들지 못했다" >&2; return 1; }
-  tmpf=$(mktemp "$dir/.alice-rules.XXXXXX") || { echo "codex 규칙: $dir 에 임시 파일을 만들지 못했다" >&2; return 1; }
+  mkdir -p "$dir" 2>/dev/null || { echo "Codex rules: could not create $dir" >&2; return 1; }
+  tmpf=$(mktemp "$dir/.alice-rules.XXXXXX") || { echo "Codex rules: could not create a temporary file in $dir" >&2; return 1; }
   if printf '%s\n' "$body" > "$tmpf" && mv -f "$tmpf" "$f"; then
-    echo "codex 규칙: $f (규칙 ${n}개)" >&2
+    echo "Codex rules: $f (rule count: $n)" >&2
   else
-    rm -f "$tmpf"; echo "codex 규칙: $f 를 쓰지 못했다" >&2; return 1
+    rm -f "$tmpf"; echo "Codex rules: could not write $f" >&2; return 1
   fi
 }
 
 case "$1" in
-  list) [ $# -eq 2 ] || die "사용: exec-tests.sh list <키>"; list "$2" ;;
+  list) [ $# -eq 2 ] || die "Usage: exec-tests.sh list <key>"; list "$2" ;;
   accept-allow)
-    # accept-allow <행>: 그 행이 진행 중이고 인수가 명령이면 agy 허용 목록 JSON 조각 ,"command(<인수>*)" 을 낸다(dispatch.sh {allow_tests})
-    [ $# -eq 2 ] || die "사용: exec-tests.sh accept-allow <행>"
+    # Print the agy allowlist fragment for an in-progress row with command acceptance.
+    [ $# -eq 2 ] || die "Usage: exec-tests.sh accept-allow <row>"
     if c=$(accept_of "$2"); then printf ',"command(%s*)"' "$c"; fi
     ;;
-  codex-rules) shift; [ $# -le 1 ] || die "사용: exec-tests.sh codex-rules [--dry-run]"; case "${1:-}" in ""|--dry-run|--if-exists) ;; *) die "알 수 없는 옵션 $1" ;; esac; codex_rules "$@" ;;
-  *) die "알 수 없는 명령 $1" ;;
+  codex-rules) shift; [ $# -le 1 ] || die "Usage: exec-tests.sh codex-rules [--dry-run]"; case "${1:-}" in ""|--dry-run|--if-exists) ;; *) die "Unknown option $1" ;; esac; codex_rules "$@" ;;
+  *) die "Unknown command $1" ;;
 esac
 }
 main "$@"; exit

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""agent-quota 캐시를 읽어 상태줄 꼬리(agy·Codex 잔량)를 한 줄로 출력한다. 조회는 하지 않는다.
-표시: <이름> 5h<5시간 남은%> w<주간 남은%> <✓|✗>. 캐시가 30분보다 오래되면 흐리게."""
+"""Read the agent-quota cache and print a one-line suffix for the agy and Codex status line without querying quota.
+Format: <name> 5h<five-hour % remaining> w<weekly % remaining> <✓|✗>. Dim the output when the cache is over 30 minutes old."""
 import json, os, time
 
 CACHE = os.path.expanduser("~/.claude/cache/agent-quota.json")

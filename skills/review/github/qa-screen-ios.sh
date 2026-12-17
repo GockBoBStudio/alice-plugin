@@ -1,23 +1,23 @@
 #!/bin/bash
-# qa-screen-ios.sh: AI 실사용 QA(qa.sh, macOS 게이트)의 claude가 쓰는 iOS 시뮬레이터 화면 도구. 셸 대신 이 명령만 허락된다(Bash(<이 파일>:*)).
-#   qa-screen-ios.sh ui                       화면 요소 목록(한 줄에 하나: 종류, 이름, 값, id, 가운데 좌표 x,y, 크기. AXe describe-ui를 줄인 것)
-#   qa-screen-ios.sh shot <이름>              스크린샷을 $ALICE_QA_SHOTS/<이름>.png로 남기고 경로를 낸다(이름: 영문·숫자·-·_ 40자까지)
-#   qa-screen-ios.sh tap <x> <y>              그 좌표(포인트)를 누른다
-#   qa-screen-ios.sh tap-label <이름>          접근성 이름이 그것인 요소를 누른다
-#   qa-screen-ios.sh type <글>                글을 친다(입력 칸을 먼저 누른다). 한글 음절은 호환 자모로 풀어 친다(시뮬레이터 자판 2SetHangul이 조합한다.
-#                                             겹모음·겹받침은 기본 자모 둘로). 붙여넣기(Cmd+V)는 시뮬레이터에서 먹지 않아 쓰지 않는다
-#   qa-screen-ios.sh key <return|backspace|tab|space>  키 하나
-#   qa-screen-ios.sh swipe <x1> <y1> <x2> <y2> 밀기
-#   qa-screen-ios.sh button <home|lock>       하드웨어 버튼
-#   qa-screen-ios.sh launch <번들 id>          앱을 끄고 다시 띄운다
-# 기기는 qa.sh가 만든 시뮬레이터 하나(ALICE_QA_SIM_UDID)뿐이다. 조작은 AXe(cameroncooke/AXe), 스크린샷은 xcrun simctl io.
-# exit 0 성공  1 도구 실패  2 쓰는 법 오류
+# iOS simulator screen tool for Claude during macOS QA (qa.sh). The Bash allowlist permits only this script.
+#   qa-screen-ios.sh ui                       List AXe elements, one per line, with type, name, value, ID, center x,y and size.
+#   qa-screen-ios.sh shot <name>              Save a capture under $ALICE_QA_SHOTS/<name>.png and print its path (ASCII letters, digits, - or _, up to 40).
+#   qa-screen-ios.sh tap <x> <y>              Tap those coordinates in points.
+#   qa-screen-ios.sh tap-label <name>         Tap the element with that accessibility name.
+#   qa-screen-ios.sh type <text>              Type into a focused field. Convert Hangul syllables to compatibility jamo for 2SetHangul.
+#                                             Split compound vowels and final consonants. Cmd+V does not work in the simulator.
+#   qa-screen-ios.sh key <return|backspace|tab|space>  Press one key.
+#   qa-screen-ios.sh swipe <x1> <y1> <x2> <y2> Swipe between two points.
+#   qa-screen-ios.sh button <home|lock>       Press a hardware button.
+#   qa-screen-ios.sh launch <bundle ID>       Restart the app.
+# Use only the simulator qa.sh created (ALICE_QA_SIM_UDID). AXe handles input and xcrun simctl io captures the screen.
+# Exit 0 on success, 1 on tool failure or 2 for usage errors.
 main() {
 set -u
 die() { echo "qa-screen-ios: $*" >&2; exit 2; }
 u="${ALICE_QA_SIM_UDID:-}"
-case "$u" in ''|*[!A-Fa-f0-9-]*) die "ALICE_QA_SIM_UDID가 없다(qa.sh 안에서만 쓴다)" ;; esac
-# jamo: 한글 음절(가-힣)을 2벌식 자판으로 칠 호환 자모열로 푼다. 다른 글자는 그대로
+case "$u" in ''|*[!A-Fa-f0-9-]*) die "ALICE_QA_SIM_UDID is missing or invalid. Run through qa.sh." ;; esac
+# jamo converts Hangul syllables to compatibility jamo for the two-set keyboard and preserves other characters.
 jamo() {
   perl -CSD -Mutf8 -pe '
     BEGIN {
@@ -27,12 +27,12 @@ jamo() {
     }
     s/([\x{AC00}-\x{D7A3}])/my $i = ord($1) - 0xAC00; $L[int($i \/ 588)] . $V[int(($i % 588) \/ 28)] . $T[$i % 28]/ge'
 }
-num() { case "$1" in ''|*[!0-9.]*) die "숫자가 아니다: $1" ;; esac; }
+num() { case "$1" in ''|*[!0-9.]*) die "Expected a numeric coordinate: $1" ;; esac; }
 cmd="${1:-}"; [ $# -gt 0 ] && shift
 case "$cmd" in
   ui)
     [ $# -eq 0 ] || die "ui"
-    # 트리를 평평하게: 이름·값·id 중 하나라도 있는 요소만, 좌표는 가운데(포인트, tap에 그대로 쓴다)
+    # Flatten elements with a name, value or ID. Use their center coordinates in points for tap.
     raw=$(axe describe-ui --udid "$u") || exit 1
     printf '%s' "$raw" | jq -r '[.. | objects | select(has("frame") and (.frame | type) == "object")
         | select(((.AXLabel // "") + (.AXValue // "" | tostring) + (.AXUniqueId // "")) != "")
@@ -40,10 +40,10 @@ case "$cmd" in
            "\((.frame.x + .frame.width / 2) | floor),\((.frame.y + .frame.height / 2) | floor)",
            "\(.frame.width | floor)x\(.frame.height | floor)"] | @tsv] | .[0:400][]' | head -c 60000 ;;
   shot)
-    [ $# -eq 1 ] || die "shot <이름>"
-    case "$1" in ''|*[!A-Za-z0-9_-]*) die "이름은 영문·숫자·-·_ 만: $1" ;; esac
-    [ ${#1} -le 40 ] || die "이름이 길다(40자까지)"
-    [ -n "${ALICE_QA_SHOTS:-}" ] && [ -d "$ALICE_QA_SHOTS" ] || die "ALICE_QA_SHOTS가 없다"
+    [ $# -eq 1 ] || die "shot <name>"
+    case "$1" in ''|*[!A-Za-z0-9_-]*) die "Use only ASCII letters, digits, - or _ in the name: $1" ;; esac
+    [ ${#1} -le 40 ] || die "Name exceeds 40 characters"
+    [ -n "${ALICE_QA_SHOTS:-}" ] && [ -d "$ALICE_QA_SHOTS" ] || die "ALICE_QA_SHOTS directory is missing"
     f="$ALICE_QA_SHOTS/$1.png"
     xcrun simctl io "$u" screenshot --type=png "$f" >/dev/null 2>&1 || exit 1
     echo "$f" ;;
@@ -52,12 +52,12 @@ case "$cmd" in
     num "$1"; num "$2"
     axe tap -x "$1" -y "$2" --udid "$u" ;;
   tap-label)
-    [ $# -eq 1 ] && [ -n "$1" ] || die "tap-label <이름>"
-    [ ${#1} -le 200 ] || die "이름이 길다(200자까지)"
+    [ $# -eq 1 ] && [ -n "$1" ] || die "tap-label <name>"
+    [ ${#1} -le 200 ] || die "Name exceeds 200 characters"
     axe tap --label "$1" --udid "$u" ;;
   type)
-    [ $# -eq 1 ] || die "type <글>(따옴표로 한 인자)"
-    [ ${#1} -le 500 ] || die "글이 길다(500자까지)"
+    [ $# -eq 1 ] || die "type <text> (quote as one argument)"
+    [ ${#1} -le 500 ] || die "Text exceeds 500 characters"
     axe type "$(printf '%s' "$1" | jamo)" --udid "$u" ;;
   key)
     [ $# -eq 1 ] || die "key <return|backspace|tab|space>"
@@ -69,14 +69,14 @@ case "$cmd" in
     axe swipe --start-x "$1" --start-y "$2" --end-x "$3" --end-y "$4" --udid "$u" ;;
   button)
     [ $# -eq 1 ] || die "button <home|lock>"
-    case "$1" in home) b=home ;; lock) b=lock ;; *) die "home 또는 lock" ;; esac
+    case "$1" in home) b=home ;; lock) b=lock ;; *) die "Choose home or lock" ;; esac
     axe button "$b" --udid "$u" ;;
   launch)
-    [ $# -eq 1 ] || die "launch <번들 id>"
-    case "$1" in ''|*[!A-Za-z0-9.-]*) die "번들 id는 영문·숫자·.·- 만: $1" ;; esac
+    [ $# -eq 1 ] || die "launch <bundle ID>"
+    case "$1" in ''|*[!A-Za-z0-9.-]*) die "Use only ASCII letters, digits, . or - in the bundle ID: $1" ;; esac
     xcrun simctl terminate "$u" "$1" >/dev/null 2>&1 || true
     xcrun simctl launch "$u" "$1" ;;
-  *) die "하위 명령: ui shot tap tap-label type key swipe button launch" ;;
+  *) die "Subcommands: ui shot tap tap-label type key swipe button launch" ;;
 esac
 }
 main "$@"; exit

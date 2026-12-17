@@ -6,9 +6,9 @@ ap="$here/../../autopilot/scripts"
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 export TMPDIR="$scratch"
-row='- [ ] INIT-1 경계 검사 — accept: go test ./internal/arch — depends: none — area: internal/arch/ — grade: mid'
-rule='| 저장소 교체를 위해 코어 의존을 제한한다. | 예정 INIT-1 · 경계 시험 |'
-opts=(--row "$row" '어댑터를 교체할 수 있어야 한다.' --rule "$rule")
+row='- [ ] INIT-1 Check boundaries — accept: go test ./internal/arch — depends: none — area: internal/arch/ — grade: mid'
+rule='| Limit core dependencies so the store can be replaced. | Planned INIT-1 boundary test |'
+opts=(--row "$row" 'Adapters must be replaceable.' --rule "$rule")
 
 plugin="$(cd "$scratch" && pwd -P)/market install/alice"
 mkdir -p "$plugin/skills"
@@ -16,7 +16,7 @@ cp -R "$here/../../init" "$here/../../autopilot" "$plugin/skills/"
 git init -q "$scratch/install-test"
 "$plugin/skills/init/scripts/init.sh" --root "$scratch/install-test" --check-cmd true \
   > "$scratch/install-preview" 2> "$scratch/install-advice" || { cat "$scratch/install-advice" >&2; exit 1; }
-grep -Fxq "플러그인 루트: $plugin" "$scratch/install-advice"
+grep -Fxq "Plugin root: $plugin" "$scratch/install-advice"
 sed -n '/^{/p' "$scratch/install-advice" |
   jq -e --arg start "Bash('$plugin/skills/autopilot/scripts/ap-start.sh' *)" \
     --arg directory "Bash('$plugin/skills/autopilot/scripts'/*)" \
@@ -25,7 +25,7 @@ sed -n '/^{/p' "$scratch/install-advice" |
      .statusLine == {type: "command", command: $statusline}' > /dev/null
 grep -q '^+++ CLAUDE.md$' "$scratch/install-preview"
 test ! -e "$scratch/install-test/.claude"
-echo "ok 임의 설치 경로의 허용 목록 제안"
+echo "ok Allowlist suggestion for a custom installation path"
 
 fixture() {
   local id=$1 manifest=$2 data=$3 language=$4 command=$5
@@ -50,7 +50,7 @@ fixture() {
   "$ap/brief.sh" INIT-1 > "$scratch/brief"
   "$ap/brief.sh" --check "$scratch/brief"
   grep -Fq -- "$rule" "$scratch/brief"
-  grep -Fq '  why: 어댑터' "$scratch/brief"
+  grep -Fq '  why: Adapters' "$scratch/brief"
   git add .
   "$here/init.sh" --apply "${opts[@]}" > "$scratch/repeat"
   test ! -s "$scratch/repeat"
@@ -80,7 +80,7 @@ fixture rust Cargo.toml '[package]' Rust 'cargo test'
   if grep -Eq '^\+(\| Rule and intent|  why: )' "$scratch/legacy"; then exit 1; fi
 )
 
-# 검수 환경 2(GitHub PR): --review-env가 설정 줄을 더한다(없으면 줄이 없고 로컬)
+# Review environment 2 (GitHub PR) sets --review-env. Omitting it leaves local review as the default.
 ! grep -q 'review env' "$scratch/go/CLAUDE.md"
 (cd "$scratch/go" && "$here/init.sh" --review-env github-pr "${opts[@]}") > "$scratch/review-env"
 grep -Fq -- '+- `review env`: `github-pr`' "$scratch/review-env"
@@ -96,7 +96,7 @@ echo "ok review-env"
   test "$("$ap/ap-config.sh" env doctor)" = 'make doctor'
   git add CLAUDE.md
 )
-echo "ok 환경 준비·진단 diff 적용"
+echo "ok Apply environment preparation and diagnosis diff"
 
 git -C "$scratch/go" -c user.name=5GockBoB -c user.email=noreply@local -c commit.gpgSign=false commit -qm setup
 mkdir -p "$scratch/cache/alice"
@@ -105,29 +105,29 @@ printf '{}\n' > "$scratch/quota.json"
 HOME="$scratch/session" XDG_CACHE_HOME="$scratch/cache" "$ap/ap-start.sh" --root "$scratch/go" \
   --no-sleep-guard --quota-json "$scratch/quota.json" > "$scratch/start"
 test "$("$ap/ap-status.sh" --root "$scratch/go" --next)" = INIT-1
-echo 'ok ap-start (오프라인)'
+echo 'ok ap-start (offline)'
 
 cd "$scratch"
 git init -q existing
 cd existing
 cat > CLAUDE.md <<'MD'
-# 팀 문서
+# Team documentation
 
 ## autopilot
-- `check`: `make verify` 팀 명령
-- `guardrails`: `팀 경계`
+- `check`: `make verify` Team command
+- `guardrails`: `Team boundaries`
 - `cautions`: `plans/cautions.md`
 - `plan files`: `plans/plan_*.md`
 
-## 팀 경계
-기존 규칙 본문
+## Team boundaries
+Existing rule text
 
-## 다른 절
+## Other section
 - `time limit`: `42`
 MD
 mkdir plans
-printf '# 기존 계획\n\n## Rows\n기존 작업\n' > plans/plan_test.md
-printf '# 기존 주의\n\n## 공통\n- [유효] 팀 규칙을 읽는다.\n' > plans/cautions.md
+printf '# Existing plan\n\n## Rows\nExisting work\n' > plans/plan_test.md
+printf '# Existing cautions\n\n## General\n- [유효] Read the team rules.\n' > plans/cautions.md
 printf 'build/' > .gitignore
 git add .
 existing=(--plan-file plans/plan_test.md --executor-tests 'go test' --check-cmd ignored "${opts[@]}")
@@ -136,8 +136,8 @@ git diff --exit-code
 "$here/init.sh" --apply "${existing[@]}" >/dev/null
 test "$("$ap/ap-config.sh" check)" = 'make verify'
 test "$("$ap/ap-config.sh" 'executor tests')" = 'go test'
-grep -Fxq '기존 규칙 본문' CLAUDE.md
-grep -Fxq '기존 작업' plans/plan_test.md
+grep -Fxq 'Existing rule text' CLAUDE.md
+grep -Fxq 'Existing work' plans/plan_test.md
 grep -Fxq 'build/' .gitignore
 git diff --exit-code -- plans/cautions.md
 "$ap/ap-config.sh" --check
@@ -145,11 +145,11 @@ git add .
 "$here/init.sh" --apply "${existing[@]}" > "$scratch/repeat"
 test ! -s "$scratch/repeat"
 git diff --exit-code
-echo 'ok 기존 절·경로·값 보존'
+echo 'ok Preserve existing sections, paths, and settings'
 
 reject() {
   if "$@" > "$scratch/rejection" 2>&1; then
-    echo "예상과 달리 성공: $*" >&2
+    echo "Unexpected success: $*" >&2
     return 1
   fi
 }
@@ -158,40 +158,40 @@ python3 -c 'from pathlib import Path; p=Path("CLAUDE.md"); p.write_bytes(p.read_
 cp CLAUDE.md "$scratch/crlf"
 "$here/init.sh" --apply "${existing[@]}" >/dev/null
 cmp "$scratch/crlf" CLAUDE.md
-"$here/init.sh" --apply "${existing[@]}" --rule '| 추가 규칙 | TestBoundary |' >/dev/null
+"$here/init.sh" --apply "${existing[@]}" --rule '| Additional rule | TestBoundary |' >/dev/null
 python3 -c 'from pathlib import Path; b=Path("CLAUDE.md").read_bytes(); assert b.count(b"## autopilot\r\n")==1 and b"\n" not in b.replace(b"\r\n", b"")'
 test "$("$ap/ap-config.sh" check)" = 'make verify'
 "$ap/brief.sh" INIT-1 | grep -Fq 'TestBoundary'
-echo 'ok H1 CRLF 절·줄끝·브리프'
+echo 'ok H1 CRLF heading, line endings, and brief'
 
 plan='plans/plan_queue one.md'
-printf '# 기존 계획\n\n%s\n' "${row/INIT-1/OLD}" > "$plan"
-"$here/init.sh" --apply --plan-file "$plan" --row "${row/INIT-1/NEW}" '새 이유' >/dev/null
+printf '# Existing plan\n\n%s\n' "${row/INIT-1/OLD}" > "$plan"
+"$here/init.sh" --apply --plan-file "$plan" --row "${row/INIT-1/NEW}" 'New reason' >/dev/null
 test "$(grep -c '^## Rows' "$plan")" = 0
 for id in OLD NEW; do
   test "$("$ap/ap-status.sh" --accept-cmd "$id")" = 'go test ./internal/arch'
 done
-"$ap/brief.sh" NEW | grep -Fq '새 이유'
+"$ap/brief.sh" NEW | grep -Fq 'New reason'
 "$here/init.sh" --root "$scratch/go" --name 'team plan' --apply >/dev/null
 test -f "$scratch/go/docs/plans/plan_team plan.md"
-echo 'ok H2·L10 절 없는 계획과 공백 든 경로'
+echo 'ok H2 and L10 Plan without section and path containing spaces'
 
-for prefix in '' 'hold-decision(팀 논의) '; do
-  printf '%s\n' "- [ ] ${prefix}**TAKEN**: 기존 행" > plans/plan_other.md
-  reject "$here/init.sh" --apply --plan-file "$plan" --row "${row/INIT-1/TAKEN}" 이유
-  grep -Fq '계획 행 ID가 겹칩니다: TAKEN' "$scratch/rejection"
+for prefix in '' 'hold-decision(team discussion) '; do
+  printf '%s\n' "- [ ] ${prefix}**TAKEN**: Existing row" > plans/plan_other.md
+  reject "$here/init.sh" --apply --plan-file "$plan" --row "${row/INIT-1/TAKEN}" 'Reason'
+  grep -Fq 'Duplicate plan row ID: TAKEN' "$scratch/rejection"
 done
-echo 'ok M4 다른 계획 파일·보류 접두의 중복'
+echo 'ok M4 Duplicate row in another plan, including rows on hold'
 
 for id in .hidden -option a/b; do
-  reject "$here/init.sh" --apply --plan-file "$plan" --row "${row/INIT-1/$id}" 이유
-  grep -Fq '계획 행 형식' "$scratch/rejection"
+  reject "$here/init.sh" --apply --plan-file "$plan" --row "${row/INIT-1/$id}" 'Reason'
+  grep -Fq 'Invalid plan row format' "$scratch/rejection"
 done
-echo 'ok M7 dispatch에서 거부하는 ID'
+echo 'ok M7 Row IDs rejected by dispatch'
 bad_row=${row/INIT-1/NOOP}
-reject "$here/init.sh" --apply --plan-file "$plan" --row "${bad_row/go test .\/internal\/arch/true}" 이유
+reject "$here/init.sh" --apply --plan-file "$plan" --row "${bad_row/go test .\/internal\/arch/true}" 'Reason'
 ! grep -q NOOP "$plan" || exit 1
-echo 'ok 코드 행의 무의미한 인수를 쓰기 전에 거부'
+echo 'ok Reject a trivial acceptance command for a code row before writing'
 
 printf '.autopilot/\n!.autopilot/\n' > .gitignore
 reject git check-ignore -q .autopilot/rows/x.json
@@ -199,17 +199,17 @@ reject git check-ignore -q .autopilot/rows/x.json
 git check-ignore -q .autopilot/rows/x.json
 "$here/init.sh" --apply "${existing[@]}" > "$scratch/repeat"
 test ! -s "$scratch/repeat"
-echo 'ok M8 부정 패턴 뒤 무시·재실행'
+echo 'ok M8 Ignore and rerun after a negated pattern'
 
 printf 'verify:\n\tpython -m unittest tests.TestBoundaryLong\n' > Makefile
 reject "$here/check-listed.sh" tests.TestBoundary make -n verify
 printf '\tpython -m unittest tests.TestBoundary\n' >> Makefile
 "$here/check-listed.sh" tests.TestBoundary make -n verify
-echo 'ok H3 통합 검사 dry-run의 실제 시험 이름 대조'
+echo 'ok H3 Integrated check dry run matches the actual test name'
 
 skill="$here/../SKILL.md"
 grep -Fq 'area: internal/arch/, Makefile — grade:' "$skill"
-echo 'ok M6 예제의 두 영역 구분'
+echo 'ok M6 Keep the two example areas distinct'
 
 git init -q "$scratch/blocked"
 cd "$scratch/blocked"
@@ -219,7 +219,7 @@ test ! -e CLAUDE.md && test ! -e .gitignore && test ! -s docs || exit 1
 mv docs blocker
 reject "$here/init.sh" --check-cmd true --apply --cautions CLAUDE.md/notes
 test ! -e CLAUDE.md && test ! -e docs && test ! -e .gitignore || exit 1
-echo 'ok M9 쓸 수 없는 부모 경로에서 부분 적용 방지'
+echo 'ok M9 Avoid partial application when a parent path is unwritable'
 
 cd "$scratch/android"
 touch gradlew
@@ -232,4 +232,4 @@ jq -n --arg cwd "$PWD" '{cwd:$cwd,tool_name:"Bash",agent_id:"executor",tool_inpu
   XDG_CACHE_HOME="$scratch/cache" "$ap/claude-hook.sh" |
   jq -e '.hookSpecificOutput.permissionDecision == "deny"' > "$scratch/verdict"
 grep -Fxq true "$scratch/verdict"
-echo 'ok M5 전체 검사 wrapper의 모듈 호출 차단과 실행자 기본값'
+echo 'ok M5 Full-check wrapper blocks module calls and sets executor defaults'
