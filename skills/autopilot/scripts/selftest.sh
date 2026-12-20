@@ -3440,10 +3440,11 @@ row="$1" tr="$2" tip="$3" p=docs/plans/plan_x.md
 [ ! -e RECSLOW ] || sleep 8
 [ ! -e RECFAIL ] || { echo "Acceptance failed: $row"; exit 1; }
 # RECAPPROVE: Simulate make masking the approval exit code while preserving the marker.
-[ ! -e RECAPPROVE ] || { echo "rec: 사용자 승인 필요: $row"; exit 2; }
+[ ! -e RECAPPROVE ] || { echo "rec: User approval required: $row"; exit 2; }
 # RECAPPROVE3 uses exit 3 alone. RECMENTION puts the marker mid-line in an unrelated failure.
 [ ! -e RECAPPROVE3 ] || exit 3
-[ ! -e RECMENTION ] || { echo "Acceptance grep for '사용자 승인 필요:' failed"; exit 1; }
+[ ! -e RECMENTION ] || { echo "Acceptance grep for 'User approval required:' failed"; exit 1; }
+[ ! -e RECKOREAN ] || { echo "rec: 사용자 승인 필요: $row"; exit 2; }
 [ ! -e RECCODE ] || echo changed >> a.txt
 [ ! -e RECBADTR ] || echo "malformed trailer" >> "$tr"
 [ ! -e RECROW ] || echo "Row: X" >> "$tr"
@@ -3532,9 +3533,9 @@ t_merge-record() {
   expect "Merge and record human acceptance" 0 "contains the status record" "$mr" --root "$d" --state-dir "$sd" R23
 
   # Recording failure leaves the target, plan, and main worktree intact and keeps merge-pending.
-  for c in RECFAIL:"④ Status recording exited 1" RECAPPROVE:"④ User approval required" RECAPPROVE3:"④ User approval required" RECMENTION:"④ Status recording exited 1" RECCODE:"Status recording changed paths outside the configured plan files" RECBADTR:"without the 'key: value' format" RECROW:"reserved trailer" RECRED:"reserved trailer"; do
+  for c in RECFAIL:"④ Status recording exited 1" RECAPPROVE:"④ User approval required:" RECAPPROVE3:"④ User approval required:" RECMENTION:"④ Status recording exited 1" RECKOREAN:"④ Status recording exited 2" RECCODE:"Status recording changed paths outside the configured plan files" RECBADTR:"without the 'key: value' format" RECROW:"reserved trailer" RECRED:"reserved trailer"; do
     local mark="${c%%:*}" frag="${c#*:}" r
-    case "$mark" in RECFAIL) r=R3 ;; RECAPPROVE) r=R24 ;; RECAPPROVE3) r=R25 ;; RECMENTION) r=R26 ;; RECCODE) r=R4 ;; RECBADTR) r=R5 ;; RECROW) r=R7 ;; RECRED) r=R27 ;; esac
+    case "$mark" in RECFAIL) r=R3 ;; RECAPPROVE) r=R24 ;; RECAPPROVE3) r=R25 ;; RECMENTION) r=R26 ;; RECKOREAN) r=R28 ;; RECCODE) r=R4 ;; RECBADTR) r=R5 ;; RECROW) r=R7 ;; RECRED) r=R27 ;; esac
     mr_row "$d" "$sd" "$r" "--with=$mark" || { echo "FAIL Could not set up $r"; fails=$((fails+1)); return; }
     before=$(git -C "$d" rev-parse main)
     expect "$mark → exit 4" 4 "$frag" "$mr" --root "$d" --state-dir "$sd" "$r"
