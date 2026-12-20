@@ -49,7 +49,12 @@ If PR checks are missing, create CI before configuring `check runs`. Init propos
 
 This opt-in feature requires Claude authentication on a self-hosted gate. A hosted job returns ERROR for missing results when the target plan requires QA.
 
-With a row field `— verify: <what to observe>` and configured `qa setup` (app launch command), the QA step (`qa.sh`) exercises the app and captures evidence on gate-linux or, for iOS, gate-macos using the iOS setup below.
+With a row field `— verify: <scenario>` and configured `qa setup` (app launch command), the QA step (`qa.sh`) exercises the app and captures evidence on gate-linux or, for iOS, gate-macos using the iOS setup below.
+
+Give QA concrete steps and an observable expected result. If the scenario is too vague to exercise, QA reports `blocked` and the review ends in `ERROR`.
+
+- Good scenario — `— verify: Open Settings, turn on Email notifications, and click Save. Reload Settings and confirm Email notifications is still on.`
+- Bad scenario — `— verify: Check notification settings.`
 
 - The gate records the task in `gate.json` under `qa` and launches `qa setup` under Xvfb. With `qa url`, Claude uses a browser via Playwright MCP. Otherwise it drives the desktop app via `qa-screen.sh`. It saves a report (ok, defect or blocked) and up to 12 screenshots in `qa/`. Set `qa timeout` in seconds (default 900).
 - Restrict Claude to Read inside `qa/`, Bash for the screen tool only and browser interaction MCP. Do not provide general shell access or follow on-screen instructions.

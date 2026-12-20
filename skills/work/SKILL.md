@@ -10,6 +10,7 @@ Write reports and questions in the user's language. If unknown, match the plan r
 
 - Start on delegation, FAIL findings requiring rework, or recovery of an interrupted attempt.
 - Read the brief, including the row and its sublines, required reading, guardrails, cautions, procedure and principles.
+- When the project has `qa setup`, every row that changes what users see must include `— verify: <scenario>` with concrete steps and an observable expected result.
 - Leave changes in the row worktree and submit the report. The main agent commits after checks.
 - Hand off to review. Refer T1 decisions and discrepancies between the row and the restated goal to a human.
 
