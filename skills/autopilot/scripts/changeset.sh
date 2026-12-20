@@ -18,7 +18,7 @@
 #   3. Identify paths outside the row's area globs. Read plans and settings from the main worktree's target branch
 #      so area edits made after the row branch diverged are visible.
 #   4. Find paths that overlap the areas of other recorded rows whose status is not done.
-#   2'. With --head and a row, compare head plan files to the base plans with that row block and dependencies removed (plan-row.sh record).
+#   2'. With --head and a row, compare head plan files to the base plans with the completion applied (plan-row.sh record).
 #       Put exact completion changes in row_record and exempt them from the area check. Other plan edits stay subject to it.
 #   5. T1 candidates come from "t1 paths" (or --t1-paths) glob hits and nonempty output from the configured "intent diff" against base.
 #      An intent diff command failure also requires judgment.
@@ -173,17 +173,34 @@ fi
 record=""
 if [ -n "$head_arg" ] && [ -n "$row" ] && [ -n "$files" ]; then
   pglob=$("$here/ap-config.sh" --root "$main_wt" "plan files") || exit 2
+  finished=""
   pfiles=$(printf '%s\n' "$files" | gfilter match "$pglob")
   while IFS= read -r f; do
     [ -n "$f" ] || continue
     old_text=$(g show "$base_c:$f" 2>/dev/null && printf x) || continue
-    want=$(printf '%s' "${old_text%x}" | "$here/plan-row.sh" record "$row" 2>/dev/null && printf x) || continue
+    want=$(printf '%s' "${old_text%x}" | "$here/plan-row.sh" record "$row" 2>/dev/null && printf x)
+    case $? in
+      4)
+        if ! g cat-file -e "$head:$f" 2>/dev/null; then
+          finished=$f
+          record="$record$f"$'\n'
+        fi
+        continue ;;
+      0) ;;
+      *) continue ;;
+    esac
     got=$(g show "$head:$f" 2>/dev/null && printf x) || continue
     [ "$want" != "$old_text" ] || continue
     [ "$want" != "$got" ] || record="$record$f"$'\n'
   done <<EOF2
 $pfiles
 EOF2
+  f=docs/autopilot/roadmap.md
+  if [ -n "$finished" ] && old_text=$(g show "$base_c:$f" 2>/dev/null && printf x) &&
+     want=$(printf '%s' "${old_text%x}" | "$here/plan-row.sh" roadmap "$finished" && printf x) &&
+     got=$(g show "$head:$f" 2>/dev/null && printf x) && [ "$want" != "$old_text" ] && [ "$want" = "$got" ]; then
+    record="$record$f"$'\n'
+  fi
   record=$(printf '%s' "$record" | sed '/^$/d')
   [ -z "$record" ] || files=$(printf '%s\n' "$files" | grep -vxF -- "$record" || true)
 fi

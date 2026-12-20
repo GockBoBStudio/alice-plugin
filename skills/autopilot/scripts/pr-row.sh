@@ -7,10 +7,10 @@
 #        ① The row is in-progress (or already pr-pending at the same head) and its worktree is clean and on the configured row branch.
 #           An update's staged target merge counts as clean if MERGE_HEAD is an ancestor of origin/<target> and all changes are staged.
 #           Complete that merge before step ②. If a hook rejects the commit, leave it staged and exit 2 so row-check.sh can check the tree.
-#        ② Remove the row block if present and drop its ID from dependencies across plans.
+#        ② Check the row and drop its ID from dependencies across plans.
 #           Only the main agent makes the completion commit with the Row: <row> trailer. Executors leave plan files alone.
-#           When the PR merges, the commit removes the row and ap-status.sh reads the Row: trailer as evidence of completion.
-#           changeset.sh exempts plan edits from area checks only for these exact row and dependency removals.
+#           When the PR merges, the commit checks the row and ap-status.sh reads the Row: trailer as evidence of completion.
+#           changeset.sh exempts plan edits from area checks only for exact completion records.
 #        ③ Push the row ref to origin without force, leaving the target branch alone.
 #        ④ Open a PR with gh pr create --base <target> --head <branch> or refresh its body with gh pr edit.
 #           The body contains "Row: <row>", a blank line and the submitted report (changes, acceptance and remaining work).
@@ -23,7 +23,7 @@
 #        Poll PR state only, at 60s intervals by default and with no timeout. On merge, record completion and clean up, then exit 0.
 #        A PR closed without merging yields exit 2. A completed row exits 0 immediately. sync records merges missed between sessions.
 #     update <row>   Fetch origin/<target> and merge --no-ff into the row worktree without rebase or force push.
-#        Resolve overlapping plan completions using the target plan with only this row and dependencies removed. Abort on other conflicts (exit 3).
+#        Resolve overlapping plan completions using the target plan with this completion applied. Abort on other conflicts (exit 3).
 #        After the merge commit, return the row to in-progress for row-check.sh and submit, whose push triggers review.
 #        If a hook rejects the unverified merge tree, leave the merge staged, keep in-progress and exit 0.
 #        row-check.sh checks that tree and submit then creates the merge commit first.
@@ -125,23 +125,18 @@ pending_merge() {
     die "Row worktree $wt has changes outside the staged target merge. Commit them with row-commit.sh or revert them."
   printf '%s\n' "$mh"
 }
+. "$here/plan-record.bash"
 # Commit changed plan files together in a clean row worktree. Restore index and files on failure.
 commit_record() (
   cd "$wt" || exit 1
-  local f tmp
+  local tmp
   local -a changed
   changed=()
   tmp=$(mktemp .pr-row.XXXXXX) || exit 1
-  trap 'rm -f "$tmp"; if [ "${#changed[@]}" -gt 0 ]; then git checkout -q HEAD -- "${changed[@]}"; fi' EXIT
-  for f in $pglob; do
-    [ -f "$f" ] || continue
-    "$here/plan-row.sh" record "$row" < "$f" > "$tmp" || exit 1
-    cmp -s "$tmp" "$f" && continue
-    changed+=("$f")
-    cat "$tmp" > "$f" || exit 1
-  done
+  trap 'rm -f "$tmp" "$tmp.base"; if [ "${#changed[@]}" -gt 0 ]; then git checkout -q HEAD -- "${changed[@]}"; fi' EXIT
+  record_plans HEAD "$pglob" "$row" "$tmp" || exit 1
   [ "${#changed[@]}" -gt 0 ] || exit 1
-  rm -f "$tmp"
+  rm -f "$tmp" "$tmp.base"
   git commit -q -m "완료 기록: $row" -m "Row: $row" -- "${changed[@]}" || exit 1
   trap - EXIT
 )
@@ -153,7 +148,7 @@ need_row() {
 plan_only() {
   local f n=0
   for f in $(git -C "$main_wt" -c core.quotepath=off diff --no-renames --name-only "$1...$2"); do
-    is_plan_path "$f" || return 1; n=$((n+1))
+    [ "$f" = "$roadmap" ] || is_plan_path "$f" || return 1; n=$((n+1))
   done
   [ "$n" -gt 0 ]
 }
@@ -261,7 +256,7 @@ case "$cmd" in
     if pf=$(plan_has "$wt" "$row"); then
       commit_record || die "Could not create the completion commit. See the output above."
       tip=$(git -C "$wt" rev-parse HEAD)
-      say "Completion commit ${tip:0:12} removed row $row from $pf and plan dependencies"
+      say "Completion commit ${tip:0:12} recorded row $row in $pf"
     else
       row_recorded "$base" ||
         die "Row $row is missing from the row branch plan, and there is no completion commit with Row: $row. Check the plan edits on the row branch."
@@ -455,18 +450,39 @@ case "$cmd" in
     if git -C "$wt" merge-base --is-ancestor "$ot" HEAD; then say "Row $row already contains origin/$target"; exit 0; fi
     git -C "$wt" merge -q --no-ff --no-commit "$ot" >/dev/null 2>&1 || true
     git -C "$wt" rev-parse -q --verify MERGE_HEAD >/dev/null || die "Could not start the merge from origin/$target"
-    # Start with the target-side plan and remove only this row and its dependencies if it was already submitted.
-    for f in $( { git -C "$wt" ls-tree -r --name-only "$ot"; git -C "$wt" diff --name-only --diff-filter=U; } | sort -u); do
-      is_plan_path "$f" || continue
-      if git -C "$wt" cat-file -e "$ot:$f" 2>/dev/null; then
-        if ! (set -o pipefail; git -C "$wt" show "$ot:$f" | if [ "$recorded" -eq 1 ]; then "$here/plan-row.sh" record "$row"; else cat; fi > "$wt/$f.pr-row.tmp" &&
-              mv "$wt/$f.pr-row.tmp" "$wt/$f" && git -C "$wt" add -- "$f"); then
-          rm -f "$wt/$f.pr-row.tmp"
-          git -C "$wt" merge --abort
-          die "Could not apply the completion record to target file $f"
+    # Replay the completion on the latest plans, including a plan deleted on the row branch.
+    if ! (
+      cd "$wt" || exit 1
+      plans=$(tree_plans "$ot" "$pglob") || exit 1
+      while IFS= read -r f; do
+        [ -n "$f" ] && [ "$f" != "$roadmap" ] || continue
+        git checkout -q "$ot" -- "$f" || exit 1
+      done <<< "$plans"
+      if [ "$recorded" = 1 ]; then
+        tmp=$(mktemp) || exit 1
+        trap 'rm -f "$tmp" "$tmp.base"' EXIT
+        # Undo only an exact prior roadmap completion before replaying on a newer plan.
+        prev=$(git merge-base HEAD "$ot") || exit 1
+        if git cat-file -e "$ot:$roadmap" 2>/dev/null && git show "$prev:$roadmap" > "$tmp.base" 2>/dev/null; then
+          while IFS= read -r f; do
+            [ -n "$f" ] || continue
+            git show "$prev:$f" | "$here/plan-row.sh" record "$row" >/dev/null
+            [ "$?" = 4 ] || continue
+            "$here/plan-row.sh" roadmap "$f" < "$tmp.base" > "$tmp" || exit 1
+            if git show "HEAD:$roadmap" | cmp -s - "$tmp"; then
+              git checkout -q "$ot" -- "$roadmap" || exit 1
+            fi
+          done < <(git diff --no-renames --diff-filter=D --name-only "$prev" HEAD | gfilter match "$pglob")
         fi
+        if [ -n "$(git ls-files -u -- "$roadmap")" ]; then exit 0; fi
+        changed=()
+        record_plans "$ot" "$pglob" "$row" "$tmp" || exit 1
+        [ "${#changed[@]}" = 0 ] || git add -A -- "${changed[@]}"
       fi
-    done
+    ); then
+      git -C "$wt" merge --abort
+      die "Could not replay completion on the target plans"
+    fi
     left=$(git -C "$wt" diff --name-only --diff-filter=U)
     if [ -n "$left" ]; then
       git -C "$wt" merge --abort

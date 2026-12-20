@@ -30,6 +30,13 @@ local IFS=
 shopt -s nullglob
 for f in $glob; do [ -f "$f" ] && local_files+=("$f"); done
 shopt -u nullglob
+roadmap=docs/autopilot/roadmap.md
+if [ -f "$roadmap" ]; then
+  links=$("$here/plan-row.sh" roadmap - < "$roadmap") || exit 2
+  while IFS= read -r path; do
+    [ -z "$path" ] || printf '%s\n' "${local_files[@]}" | grep -Fxq -- "$path" || { echo "$roadmap: Missing plan file $path" >&2; exit 1; }
+  done <<< "$links"
+fi
 [ "${#local_files[@]}" -gt 0 ] || { echo "plan-lint: No plan files match $glob in $dir. Nothing to check." >&2; exit 0; }
 check=$("$here/ap-config.sh" --root "$root" --optional check) || exit 2
 prmode=$("$here/ap-config.sh" --root "$root" --optional "review env") || exit 2

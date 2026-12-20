@@ -553,6 +553,7 @@ brief() { env HOME="$sandbox/home" "$here/brief.sh" --root "$sandbox" "$@"; }
 t_brief() {
   local out="$sandbox/out.md"
   brief_box
+  expect "Skip completed rows in briefs" 2 "" brief R4
   expect "Assemble the brief for R5" 0 "" brief R5
   brief R5 > "$out" 2>&1
   expect "Header contains the row and plan" 0 "" grep -qF "<!-- brief.sh 행=R5 계획=docs/plans/plan_a.md -->" "$out"
@@ -642,7 +643,8 @@ t_brief-sources() {
   brief R5 > "$sandbox/out.md" 2>&1
   expect "Omit the baseline test line when its key is absent" 1 "" grep -qF "Always run these before finishing" "$sandbox/out.md"
   # Prefer a checklist row over an example table row with the same ID.
-  printf -- '| R5 Example | R9 |\n| R7 Table-only row | Open |\n' >> "$sandbox/docs/plans/plan_b.md"
+  printf -- '| R4 Example | Closed |\n| R5 Example | R9 |\n| R7 Table-only row | Open |\n' >> "$sandbox/docs/plans/plan_b.md"
+  expect "A table example cannot reopen a checked row" 2 "" brief R4
   expect "Prefer checklist rows over table rows from another file" 0 "R5 Restore missing paths" brief R5
   expect "Fall back to a table row when there is no checklist row" 0 "R7 Table-only row" brief R7
   # Match ap-status.sh and plan-row.sh by ignoring fences and sections outside Rows.
@@ -813,6 +815,11 @@ t_status() {
   base=$(git -C "$d" rev-parse HEAD); tgt=$(git -C "$d" symbolic-ref --short HEAD)
   rs() { "$rsh" --state-dir "$sd" "$@"; }
   expect "No state records means no mismatch" 0 "Plan rows:" "$as" --root "$d" --state-dir "$sd"
+
+  printf '%s\n' '- [x] Finished Old task' '- [ ] Ready Next task — depends: Finished' > "$d/docs/plans/plan_checked.md"
+  expect "Checked dependencies allow the next row" 0 "Ready" "$as" --root "$d" --state-dir "$sd" --next
+  expect "Checked rows cannot start" 1 "" "$as" --root "$d" --state-dir "$sd" --can-start Finished
+  rm "$d/docs/plans/plan_checked.md"
 
   # A merge-pending row is missing its branch.
   rs set R3 status="merge-pending" branch=srd-R3 worktree="$sandbox/nowhere" base="$base" head="$base" executor=codex started_at=2026-12-08T00:00:00Z
@@ -3030,8 +3037,8 @@ t_merge-record() {
     trailers=$(git -C "$1" log -1 --format="%(trailers:key=Accept-Red)" main) && [ -z "$trailers" ]
   ' _ "$d"
   expect "Put the decision detail in the Decision trailer" 0 "Choice A / Reason B / Rollback C" git -C "$d" log -1 --format='%(trailers:key=Decision,valueonly)' main
-  if plan_has "$d" R1; then echo "FAIL R1 remained in the merged tree"; fails=$((fails+1)); else echo "ok   R1 was removed from the merged tree"; fi
-  if git -C "$d" show main:docs/plans/plan_x.md | grep -q '왜: fixture rationale'; then echo "FAIL R1 detail lines remained"; fails=$((fails+1)); else echo "ok   R1 detail lines were removed"; fi
+  expect "Check R1 in the merge commit" 0 "- [x] R1 Goal" git -C "$d" show main:docs/plans/plan_x.md
+  expect "Keep R1 details after recording" 0 "왜: fixture rationale" git -C "$d" show main:docs/plans/plan_x.md
   if plan_has "$d" R2; then echo "ok   Other rows remain"; else echo "FAIL R2 disappeared"; fails=$((fails+1)); fi
   expect "No separate status commit in the last three commits" 1 "0" sh -c "git -C '$d' log --oneline -3 main | grep -c '기록'"
   expect "Run all three commit hooks for the merge" 0 "commit-msg" sh -c "grep -x pre-merge-commit '$calls' >/dev/null && grep -x pre-commit '$calls' >/dev/null && cat '$calls'"
@@ -3091,6 +3098,15 @@ t_merge-record() {
   expect "Preserve MERGE_HEAD for another row" 0 "" git -C "$d" rev-parse -q --verify MERGE_HEAD
   git -C "$d" merge --abort
 
+  mkdir -p "$d/docs/autopilot"
+  printf '%s\n' '- [ ] Final — plan: docs/plans/plan_x.md' > "$d/docs/autopilot/roadmap.md"
+  printf '%s\n' '- [ ] Final Finish — accept: true — depends: none' > "$d/docs/plans/plan_x.md"
+  sed -i.bak 's/--ignore-unmatch docs\/plans/--ignore-unmatch docs\/plans docs\/autopilot\/roadmap.md/' "$d/key.sh"
+  git -C "$d" add docs key.sh && git -C "$d" commit -q --no-verify -m "Final plan"
+  mr_row "$d" "$sd" Final || { echo "FAIL Could not set up Final"; fails=$((fails+1)); return; }
+  expect "Record final row at merge" 0 "contains the status record" "$mr" --root "$d" --state-dir "$sd" Final
+  expect "Remove finished plan at merge" 1 "" test -e "$d/docs/plans/plan_x.md"
+  expect "Check roadmap in merge commit" 0 "- [x] Final" git -C "$d" show main:docs/autopilot/roadmap.md
 }
 
 # t_merge-record-2 covers signals, worktree changes, commands, hooks, and settings in a separate sandbox.
@@ -3212,7 +3228,7 @@ Row: R20"
   mr_row "$d" "$sd" R10 || { echo "FAIL Could not set up R10"; fails=$((fails+1)); return; }
   mr_cfg "$d" -e '/^- `record status`/d' -e 's/^- `merge`: .*/- `merge`: `--no-ff`/'
   rm -f "$calls"
-  expect "Merge without status recording" 0 "Remove row" "$mr" --root "$d" --state-dir "$sd" R10
+  expect "Merge without status recording" 0 "Check row" "$mr" --root "$d" --state-dir "$sd" R10
   expect "Run pre-merge-commit without status recording" 0 "pre-merge-commit" grep -x pre-merge-commit "$calls"
   if plan_has "$d" R10; then echo "ok   Without status recording, the plan is untouched"; else echo "FAIL R10 disappeared without status recording"; fails=$((fails+1)); fi
   if [ "$(git -C "$d" log -1 --format='%(trailers:key=Row,valueonly)' main | head -n 1)" = R10 ]; then echo "ok   The merge has a Row trailer without status recording"; else echo "FAIL Row trailer without status recording: $(git -C "$d" log -1 --format=%B main)"; fails=$((fails+1)); fi
@@ -3318,7 +3334,7 @@ t_merge-shrink() {
   expect "Baseline-only merging leaves the main worktree clean" 0 "" sh -c "$clean"
   mr_cfg "$d" -e '/^- `shrink baselines`/d'
   ms_row "$d" "$sd" R7 del || { echo "FAIL Could not set up R7"; fails=$((fails+1)); return; }
-  expect "Merge without shrinking when the setting is absent" 0 "Remove row" "$mr" --root "$d" --state-dir "$sd" R7
+  expect "Merge without shrinking when the setting is absent" 0 "Check row" "$mr" --root "$d" --state-dir "$sd" R7
   expect "Keep the baseline without the shrink setting" 0 "1" git -C "$d" show main:base/count.txt
   expect "Create no shrink output when the setting is absent" 1 "" sh -c "ls -d '$sandbox/mrsst/runs/R7/'*-merge-shrink >/dev/null 2>&1 || exit 1"
 }
@@ -3364,6 +3380,11 @@ t_doc-check() {
   expect "The duplicate-acceptance warning says the PR runs it in PR mode" 0 "duplicates the configured check (the PR runs it)" lint_row ./check.sh "src/**"
   git -C "$d" checkout -q -- CLAUDE.md
   expect "Lint a valid plan" 0 "Plan files passed: 1" "$pl" --root "$d"
+  mkdir -p "$sandbox/dc-bad/docs/autopilot"
+  printf '%s\n' '- [ ] Active — plan: plan_one.md' > "$sandbox/dc-bad/docs/autopilot/roadmap.md"
+  expect "Reject missing roadmap plans even with no plan files" 1 "plan_one.md" "$pl" --root "$d" --dir "$sandbox/dc-bad"
+  printf '%s\n' '- [x] Finished — plan: plan_one.md' > "$sandbox/dc-bad/docs/autopilot/roadmap.md"
+  expect "Completed roadmap items survive plan deletion" 0 "" "$pl" --root "$d" --dir "$sandbox/dc-bad"
   mkdir -p "$sandbox/dc-bad/docs/plans"
   printf '## Rows\n- [ ] RW1 duplicate — accept: x — depends: none\n- [ ] Z1 missing fields\n- [ ] hold- Z2 x — accept: x — depends: none\n- [ ] Z3 x — accept: x — depends: a b\n\140\140\140\n- [ ] inside-fence\n\140\140\140\n## Other section\n- [ ] outside-section\n' > "$sandbox/dc-bad/docs/plans/plan_bad.md"
   cp "$d/docs/plans/plan_rv.md" "$sandbox/dc-bad/docs/plans/"
@@ -3781,7 +3802,13 @@ t_plan-row() {
   expect "Preserve dependencies inside fences and outside Rows" 0 "" sh -c '"$1" dropdep b < "$2" | cmp -s - "$2"' _ "$pr" "$f"
   printf '%s\n' '## Rows' '- [ ] 1.8 Parent — accept: x — depends: 1.8-3, 1.10-2 — area: d' '- [ ] 1.8-3 Child — accept: x — depends: none — area: d' > "$f"
   expect "Drop dependency IDs containing dots" 0 "depends: 1.10-2 — area: d" "$pr" dropdep 1.8-3 < "$f"
-  expect "Record completion by removing the dotted row and its dependencies" 0 "" sh -c '! "$1" record 1.8-3 < "$2" | grep -qF "1.8-3"' _ "$pr" "$f"
+  expect "Check the dotted row" 0 "- [x] 1.8-3 Child" "$pr" record 1.8-3 < "$f"
+  expect "Drop the checked dependency" 0 "depends: 1.10-2 — area: d" "$pr" record 1.8-3 < "$f"
+  printf '## Rows\n- [ ] Last One\n```\n- [ ] Example\n```\n## Notes\n- [ ] Other\n' > "$f"
+  expect "Only real open rows keep a plan alive" 4 "" "$pr" record Last < "$f"
+  printf '%s\n' '- [ ] One — plan: plan_one.md' '- [ ] More — plan: plan_more.md' > "$f"
+  expect "Check the finished plan" 0 "- [x] One" "$pr" roadmap docs/autopilot/plan_one.md < "$f"
+  expect "Keep unrelated plans open" 0 "- [ ] More" "$pr" roadmap docs/autopilot/plan_one.md < "$f"
 }
 
 # pr_box <main> <remote>: Create a PR-mode fixture repository and bare origin.
@@ -3882,7 +3909,8 @@ SH
   expect "The remote row branch points to the exact tip" 0 "$tip" git -C "$o" rev-parse ap-P1
   expect "Submission leaves remote main unchanged" 0 "$om" git -C "$o" rev-parse main
   expect "The tip is a completion commit with a Row trailer" 0 "P1" git -C "$d" log -1 --format='%(trailers:key=Row,valueonly)' ap-P1
-  expect "P1 is removed from the row-branch plan" 0 "" sh -c '! git -C "$1" show ap-P1:docs/plans/plan_p.md | grep -qE "P1 First|왜: fixture rationale"' _ "$d"
+  expect "Check P1 in the row branch" 0 "- [x] P1 First" git -C "$d" show ap-P1:docs/plans/plan_p.md
+  expect "Preserve the checked row rationale" 0 "왜: fixture rationale" git -C "$d" show ap-P1:docs/plans/plan_p.md
   expect "Other row-branch plan entries remain" 0 "P2 Second" git -C "$d" show ap-P1:docs/plans/plan_p.md
   expect "Submission also drops the last dependency from the other plan" 0 "depends: none — area: Q1.txt" git -C "$d" show ap-P1:docs/plans/plan_q.md
   expect "A plan with only a removed dependency is in scope" 0 "docs/plans/plan_q.md" "$here/changeset.sh" P1 --root "$d" --base "$om" --head "$tip"
@@ -3952,7 +3980,7 @@ SH
   expect "Sync records a human merge" 0 "newly completed rows: 1" "$p" --root "$d" --state-dir "$sd" sync
   expect "Fast-forward main to the remote merge" 0 "$m" git -C "$d" rev-parse main
   expect "Mark P2 done and record its merge" 0 "done $m" sh -c "$rsh get P2 status | tr '\n' ' '; $rsh get P2 pr_merged"
-  expect "The target plan no longer contains P2" 0 "" sh -c '! grep -q "P2 Second" "$1/docs/plans/plan_p.md"' _ "$d"
+  expect "Check P2 on target" 0 "- [x] P2 Second" cat "$d/docs/plans/plan_p.md"
   expect "Remove the P2 worktree and branch" 0 "" sh -c '[ ! -d "$1-P2" ] && ! git -C "$1" rev-parse -q --verify refs/heads/ap-P2' _ "$d"
   expect "P2's Row trailer closes the dependency for P3" 0 "" "$here/ap-status.sh" --root "$d" --state-dir "$sd" --can-start P3
   expect "Preserve the open P1 PR" 0 "pr-pending" $rsh get P1 status
@@ -4012,7 +4040,7 @@ SH
   pr_view OPEN "$tip" "[$(vc C8 PASS "$tip" held-base)]"
   expect "PASS held by a stale base exits 4 and requests update" 4 "update P6" "$p" --root "$d" --state-dir "$sd" wait P6 --interval 0
   expect "Update merges the target into the row branch" 0 "Merged origin/main" sh -c 'mkdir -p "$4/docs/plans" && touch "$4/docs/plans/plan_other.md" && cd "$4" && "$1" --root "$2" --state-dir "$3" update P6' _ "$p" "$d" "$sd" "$sandbox/cwd-plan"
-  expect "Update keeps the target plan except for the P6 block" 0 "" sh -c 'git -C "$1" show origin/main:docs/plans/plan_p.md | "$2" strip P6 | cmp -s - "$1-P6/docs/plans/plan_p.md"' _ "$d" "$here/plan-row.sh"
+  expect "Update checks only P6 on the target plan" 0 "" sh -c 'git -C "$1" show origin/main:docs/plans/plan_p.md | sed "s/^- \[ \] P6 /- [x] P6 /" | cmp -s - "$1-P6/docs/plans/plan_p.md"' _ "$d"
   expect "Update preserves dependency removals on both branches" 0 "depends: none — area: Q2.txt" cat "$d-P6/docs/plans/plan_q.md"
   expect "Update merges and keeps the previous tip as an ancestor" 0 "" git -C "$d-P6" merge-base --is-ancestor "$tip" HEAD
   expect "Update returns the row to in-progress" 0 "in-progress" $rsh get P6 status
@@ -4132,6 +4160,23 @@ SH
   echo x > "$d/stray.txt"; git -C "$d" add stray.txt; git -C "$d" commit -qm stray
   expect "Reject a plan PR with changes outside plan files" 2 "outside plan files" "$p" --root "$d" --state-dir "$sd" plan
   git -C "$d" reset -q --hard "$m"
+
+  mkdir -p "$d/docs/autopilot"
+  printf '%s\n' '- [ ] Final — plan: docs/plans/plan_last.md' > "$d/docs/autopilot/roadmap.md"
+  printf '%s\n' '- [ ] Last Finish — accept: test -f Last.txt — depends: none — area: Last.txt' > "$d/docs/plans/plan_last.md"
+  git -C "$d" add docs && git -C "$d" commit -qm "Final plan" && git -C "$d" push -q origin main
+  pr_row "$d" "$sd" Last || { echo "FAIL Could not set up Last"; fails=$((fails+1)); return; }
+  echo 18 > "$FAKE_GH/next-pr"
+  expect "Submit the last row" 0 "Opened PR #18" "$p" --root "$d" --state-dir "$sd" submit Last --report "$rep"
+  expect "Delete the completed plan" 1 "" test -e "$d-Last/docs/plans/plan_last.md"
+  expect "Keep the checked roadmap" 0 "- [x] Final" git -C "$d" show ap-Last:docs/autopilot/roadmap.md
+  expect "Both completion paths are in scope" 0 "" sh -c '"$1" Last --root "$2" --base main --head ap-Last | jq -e "(.row_record | length) == 2 and .outside_area == []"' _ "$here/changeset.sh" "$d"
+  printf '%s\n' '- [ ] Extra Added later — accept: test -f Extra.txt — depends: Last — area: Extra.txt' >> "$d/docs/plans/plan_last.md"
+  git -C "$d" commit -qam "Extend plan" && git -C "$d" push -q origin main
+  expect "Replay completion after the plan grows" 0 "Merged origin/main" "$p" --root "$d" --state-dir "$sd" update Last
+  expect "Reopen the roadmap item" 0 "- [ ] Final" cat "$d-Last/docs/autopilot/roadmap.md"
+  expect "Restore checked work" 0 "- [x] Last" cat "$d-Last/docs/plans/plan_last.md"
+  expect "Preserve new work" 0 "- [ ] Extra" cat "$d-Last/docs/plans/plan_last.md"
   unset FAKE_GH
 }
 

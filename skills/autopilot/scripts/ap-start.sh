@@ -209,7 +209,7 @@ if [ "$renv" = github-pr ]; then
       pg=$("$here/ap-config.sh" --root "$root" --optional "plan files" 2>/dev/null) || pg=""
       nonplan=""
       while IFS= read -r f; do
-        m=0; set -f; for g in $pg; do case "$f" in $g) m=1 ;; esac; done; set +f
+        m=0; set -f; for g in $pg docs/autopilot/roadmap.md; do case "$f" in $g) m=1 ;; esac; done; set +f
         [ "$m" = 1 ] || nonplan="$nonplan$f "
       done < <(git -C "$root" -c core.quotepath=off diff --no-renames --name-only "refs/remotes/origin/$tb...HEAD")
       if [ -n "$pg" ] && [ -z "$nonplan" ]; then

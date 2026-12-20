@@ -29,7 +29,7 @@ branch	required	Branch pattern with {row} for the row ID.	srd-{row}
 merge	optional	Merge options (default --no-ff).	--no-ff
 stamp check	optional	Command with <commit> and <target> to verify the tip before merge.	scripts/verify-stamp.sh verified <commit> <target>
 shrink baselines	optional	Space-separated root-relative globs, then `: ` and a command. Changes outside these paths or new untracked files abort the merge. Shrink only, after recording, requires --no-ff.	baseline/a.txt baseline/b.txt: scripts/shrink-baselines.sh
-record status	optional	Command to remove a completed row before merge. Only plan files may change. Requires <row> and --no-ff. Optional <trailers> and <tip>. Exit 3 for pending approval.	make accept ROW=<row> ARGS="--record <trailers>"
+record status	optional	Command to record completion before merge. Only plan files may change. Requires <row> and --no-ff. Optional <trailers> and <tip>. Exit 3 for pending approval.	make accept ROW=<row> ARGS="--record <trailers>"
 guardrails	required	CLAUDE.md heading for rules included in every brief.	Agent rules
 cautions	optional	Root-relative cautions file. Only active entries go into briefs.	docs/plans/cautions.md
 intent diff	optional	Command taking <base> and optionally a head commit. Output flags changes to intent checks.	scripts/intent-diff.sh <base>
