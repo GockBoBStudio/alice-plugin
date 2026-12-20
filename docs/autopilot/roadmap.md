@@ -7,6 +7,6 @@
 - [x] P1 검수 시험 (review-split) — plan: plan_p1.md
 - [x] checked plan rows, plan tree and progress pane — plan: plan_plan-tree.md
 - [x] PR mode leaves full checks to the PR — plan: plan_pr-light.md
-- [ ] hands-on AI QA reaches projects through init and plan rows — plan: plan_qa-adoption.md
+- [x] hands-on AI QA reaches projects through init and plan rows — plan: plan_qa-adoption.md
 - [x] AI 실사용 QA 실제 시험 (review-split 13g) — plan: plan_qa.md
 - [x] remove report collection and retro — plan: plan_reports-remove.md
