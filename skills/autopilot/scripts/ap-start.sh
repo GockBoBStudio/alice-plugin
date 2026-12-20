@@ -199,9 +199,12 @@ if [ "$renv" = github-pr ]; then
   command -v gh >/dev/null || { echo "PR mode requires the gh CLI and an active login"; rc=10; }
   git -C "$root" remote get-url origin >/dev/null 2>&1 || { echo "Remote origin is missing"; rc=10; }
   wf=$(grep -l 'gh-review\.sh' "$root"/.github/workflows/*.yml "$root"/.github/workflows/*.yaml 2>/dev/null | head -1)
+  auto_wf=$(python3 -I "$proot/skills/init/scripts/review-protection.py" "$root")
   if [ -z "$wf" ]; then echo "No PR review workflow calls gh-review.sh. Install review/github/alice-review.yml under .github/workflows/."; rc=10
-  elif ! grep -q -- '--merge-on-pass' "$wf"; then echo "${wf#"$root"/} lacks --merge-on-pass. PASS rows will wait for a human merge (hold-decision)."
-  else echo "workflow ${wf#"$root"/}(--merge-on-pass)"; fi
+  elif [ -z "$auto_wf" ]; then echo "${wf#"$root"/} lacks --merge-on-pass. PASS rows will wait for a human merge (hold-decision)."
+  else
+    while IFS= read -r file; do echo "workflow $file (--merge-on-pass)"; done <<< "$auto_wf"
+  fi
   tb=$(git -C "$root" symbolic-ref --short -q HEAD || true)
   if [ -n "$tb" ] && git -C "$root" rev-parse -q --verify "refs/remotes/origin/$tb" >/dev/null; then
     if ! git -C "$root" merge-base --is-ancestor HEAD "refs/remotes/origin/$tb"; then
