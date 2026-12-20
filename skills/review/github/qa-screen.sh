@@ -1,6 +1,7 @@
 #!/bin/bash
 # Linux X/Xvfb screen tool for Claude during QA (qa.sh). The Bash allowlist permits only this script.
 #   qa-screen.sh shot <name>          Save a full-screen capture to $ALICE_QA_SHOTS/<name>.png and print the path (ASCII letters, digits, - or _, up to 40).
+#                                     Save the window list beside it as <name>.txt. qa.sh withholds the capture when that text holds a secret.
 #   qa-screen.sh click <x> <y> [1|2|3] Click the coordinates (left button by default).
 #   qa-screen.sh double <x> <y>       Double-click.
 #   qa-screen.sh type <text>          Type text.
@@ -13,6 +14,12 @@ main() {
 set -u
 die() { echo "qa-screen: $*" >&2; exit 2; }
 [ -n "${DISPLAY:-}" ] || die "DISPLAY is missing. Run through qa.sh."
+windows() {
+  for w in $(xdotool search --onlyvisible --name '.' 2>/dev/null); do
+    g=$(xdotool getwindowgeometry "$w" 2>/dev/null | awk '/Position/ { p = $2 } /Geometry/ { s = $2 } END { print p " " s }')
+    printf '%s\t%s\t%s\n' "$w" "$g" "$(xdotool getwindowname "$w" 2>/dev/null)"
+  done
+}
 num() { case "$1" in ''|*[!0-9]*) die "Expected an integer: $1" ;; esac; }
 cmd="${1:-}"; [ $# -gt 0 ] && shift
 case "$cmd" in
@@ -23,6 +30,7 @@ case "$cmd" in
     [ -n "${ALICE_QA_SHOTS:-}" ] && [ -d "$ALICE_QA_SHOTS" ] || die "ALICE_QA_SHOTS directory is missing"
     f="$ALICE_QA_SHOTS/$1.png"
     import -window root "$f" || exit 1
+    windows > "$ALICE_QA_SHOTS/$1.txt"
     echo "$f" ;;
   click|double)
     [ $# -ge 2 ] && [ $# -le 3 ] || die "$cmd <x> <y>"
@@ -41,11 +49,7 @@ case "$cmd" in
     n="${2:-3}"; num "$n"; [ "$n" -le 50 ] || die "At most 50 scroll steps"
     case "$1" in up) b=4 ;; down) b=5 ;; *) die "Choose up or down" ;; esac
     xdotool click --repeat "$n" --delay 50 "$b" ;;
-  windows)
-    for w in $(xdotool search --onlyvisible --name '.' 2>/dev/null); do
-      g=$(xdotool getwindowgeometry "$w" 2>/dev/null | awk '/Position/ { p = $2 } /Geometry/ { s = $2 } END { print p " " s }')
-      printf '%s\t%s\t%s\n' "$w" "$g" "$(xdotool getwindowname "$w" 2>/dev/null)"
-    done ;;
+  windows) windows ;;
   focus)
     [ $# -eq 1 ] || die "focus <window ID>"; num "$1"
     xdotool windowactivate --sync "$1" 2>/dev/null || xdotool windowraise "$1" ;;

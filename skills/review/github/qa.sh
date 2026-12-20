@@ -14,7 +14,9 @@
 #      Allow MCP browser controls and block code execution, uploads and repository writes. Treat PR-controlled screen text as data.
 #      Expect JSON {result: ok|defect|blocked, summary, findings[{claim, screenshot}], shots[{file, caption}]}.
 #   4. Save up to 12 PNG or JPEG screenshots at 3 MB each under qa/shots, and write the result into gate.json:
-#      {state: "ran", platform, scenario, url, result, summary, findings, shots[{file: "qa/shots/…", caption}]}. On app, tool or Claude failure, write {state: "error", error} for the judge.
+#      {state: "ran", platform, scenario, url, result, summary, findings, shots[{file: "qa/shots/…", caption}], withheld[file]}. On app, tool or Claude failure, write {state: "error", error} for the judge.
+#   5. Mask secrets with redact.sh in gate.json and every text file under qa/. Withhold (delete) a screenshot when its screen text holds a secret:
+#      <name>.txt and <name>.*.txt (screen tool text, browser snapshot and console) plus the captions and findings naming it. withheld lists those files.
 # Only this step receives CLAUDE_CODE_OAUTH_TOKEN and only Claude gets it. The gate, app, Xvfb and browser installer run without it or a GitHub token.
 # --claude-cmd replaces Claude in tests. It takes the prompt on stdin, emits the same JSON, and receives ALICE_QA_SHOTS and DISPLAY.
 # ALICE_QA_NO_X=1 tests without Xvfb or a browser, using a fake DISPLAY.
@@ -22,9 +24,11 @@
 main() {
 set -u
 here=$(cd "$(dirname "$0")" && pwd -P)
-die() { echo "qa: $*" >&2; exit 2; }
-say() { echo "qa: $*" >&2; }
+red="$here/../../autopilot/scripts/redact.sh"
+die() { echo "qa: $*" | { "$red" 2>/dev/null || cat; } >&2; exit 2; }
+say() { echo "qa: $*" | { "$red" 2>/dev/null || cat; } >&2; }
 command -v jq >/dev/null || die "jq is required"
+[ -x "$red" ] || die "redact.sh is missing"
 dir=""; gate=""; ccmd=""
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -51,10 +55,39 @@ cleanup() {
   if [ -n "$udid" ]; then limited 60 xcrun simctl shutdown "$udid" >/dev/null 2>&1; limited 60 xcrun simctl delete "$udid" >/dev/null 2>&1 || say "Could not delete simulator $udid"; fi
   if [ -n "$apid" ]; then kill -TERM -- "-$apid" 2>/dev/null || kill -TERM "$apid" 2>/dev/null; sleep 1; kill -KILL -- "-$apid" 2>/dev/null; fi
   [ -z "$xpid" ] || kill "$xpid" 2>/dev/null
+  scrub
   return 0
 }
+# is_image needs both an image extension and image magic. scrub masks every other file.
+is_image() {
+  case "$1" in *.png|*.jpg|*.jpeg) ;; *) return 1 ;; esac
+  case "$(head -c 4 "$1" | od -An -tx1 | tr -d ' \n')" in 89504e47|ffd8ff*) return 0 ;; esac; return 1
+}
+# withhold deletes each screenshot whose screen text holds a secret pattern and lists it in withheld.list.
+withhold() {
+  local p f
+  while IFS= read -r p; do
+    is_image "$p" || continue
+    f=${p##*/}
+    { find "$qd" -type f \( -name "${f%.*}.txt" -o -name "${f%.*}.*.txt" \) -exec cat {} + 2>/dev/null
+      [ ! -s "$qd/report.json" ] || jq -r --arg f "$f" '[(.shots // [])[]?, (.findings // [])[]?] | .[] | objects
+        | select((.file // .screenshot // "" | tostring | split("/") | last) == $f) | (.caption // ""), (.claim // "") | tostring' "$qd/report.json" 2>/dev/null
+    } > "$qd/screen.txt"
+    "$red" < "$qd/screen.txt" | cmp -s - "$qd/screen.txt" || { rm -f "$p"; printf '%s\n' "$f" >> "$qd/withheld.list"; }
+  done < <(find "$qd" -type f \( -name '*.png' -o -name '*.jpg' -o -name '*.jpeg' \) | LC_ALL=C sort)
+  rm -f "$qd/screen.txt"
+}
+# scrub runs on every exit, after the app stops: withhold screenshots, then mask every other file under qa/ in place.
+scrub() {
+  local p
+  withhold
+  while IFS= read -r p; do
+    is_image "$p" || { "$red" < "$p" > "$p.r" && mv "$p.r" "$p"; } || rm -f "$p" "$p.r"
+  done < <(find "$qd" -type f | LC_ALL=C sort)
+}
 trap cleanup EXIT
-put() { local f="$1"; shift; jq "$@" ".qa = ($f)" "$gj" > "$gj.t" && mv "$gj.t" "$gj" || die "Could not write QA results to gate.json"; }
+trap 'exit 130' INT; trap 'exit 143' TERM
+put() { local f="$1"; shift; jq "$@" ".qa = ($f)" "$gj" | "$red" --json > "$gj.t" && mv "$gj.t" "$gj" || die "Could not write QA results to gate.json"; }
 fail() {
   say "QA error: $*"
   put '{state: "error", platform: $p, scenario: $s, url: (if $u == "" then null else $u end), error: $e, log: (if $l then "qa/app.log" else null end)}' \
@@ -98,13 +131,13 @@ if [ "$platform" = macos ]; then
     [ -n "$rt" ] && [ -n "$dt" ] || fail "Could not find an iOS runtime and device type(runtime '${rt}', type '${dt}')"
     # Read a bounded amount of randomness. If the runner ignores SIGPIPE, BSD tr can read /dev/urandom forever after head exits (PRs #32 and #33).
     sim="alice-e2e-qa-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
-    udid=$(limited 120 xcrun simctl create "$sim" "$dt" "$rt" 2>"$qd/sim.log") || { udid=""; fail "Could not create the simulator: $(tail -c 300 "$qd/sim.log")"; }
-    limited 60 xcrun simctl boot "$udid" >>"$qd/sim.log" 2>&1 || fail "Could not boot the simulator: $(tail -c 300 "$qd/sim.log")"
-    limited "${ALICE_QA_BOOT_WAIT:-300}" xcrun simctl bootstatus "$udid" -b >>"$qd/sim.log" 2>&1 || fail "Simulator did not finish booting: $(tail -c 300 "$qd/sim.log")"
+    udid=$(limited 120 xcrun simctl create "$sim" "$dt" "$rt" 2>"$qd/sim.log") || { udid=""; fail "Could not create the simulator: $("$red" < "$qd/sim.log" | tail -c 300)"; }
+    limited 60 xcrun simctl boot "$udid" >>"$qd/sim.log" 2>&1 || fail "Could not boot the simulator: $("$red" < "$qd/sim.log" | tail -c 300)"
+    limited "${ALICE_QA_BOOT_WAIT:-300}" xcrun simctl bootstatus "$udid" -b >>"$qd/sim.log" 2>&1 || fail "Simulator did not finish booting: $("$red" < "$qd/sim.log" | tail -c 300)"
     # The display and automation session can lag behind bootstatus. Wait until AXe can read the UI tree.
     t0=$(date +%s)
     until limited 60 axe describe-ui --udid "$udid" > /dev/null 2>>"$qd/sim.log"; do
-      [ $(( $(date +%s) - t0 )) -lt "${ALICE_QA_AXE_WAIT:-180}" ] || fail "AXe could not read the simulator screen: $(tail -c 300 "$qd/sim.log")"
+      [ $(( $(date +%s) - t0 )) -lt "${ALICE_QA_AXE_WAIT:-180}" ] || fail "AXe could not read the simulator screen: $("$red" < "$qd/sim.log" | tail -c 300)"
       sleep 3
     done
     rm -f "$qd/sim.log"
@@ -123,7 +156,7 @@ else
   env -u CLAUDE_CODE_OAUTH_TOKEN -u ANTHROPIC_API_KEY Xvfb -displayfd 3 -screen 0 1440x900x24 -nolisten tcp > "$qd/xvfb.log" 2>&1 &
   xpid=$!; exec 3>&-
   for _ in $(seq 1 50); do [ -s "$qd/display" ] && break; sleep 0.2; done
-  [ -s "$qd/display" ] || fail "Xvfb did not return a display number: $(tail -c 300 "$qd/xvfb.log")"
+  [ -s "$qd/display" ] || fail "Xvfb did not return a display number: $("$red" < "$qd/xvfb.log" | tail -c 300)"
   export DISPLAY=":$(head -1 "$qd/display" | tr -cd '0-9')"
   rm -f "$qd/display" "$qd/xvfb.log"
 fi
@@ -145,20 +178,20 @@ if [ "$platform" = macos ]; then
   while kill -0 "$apid" 2>/dev/null && [ $(( $(date +%s) - t0 )) -lt "$wait_s" ]; do sleep 2; done
   if ! kill -0 "$apid" 2>/dev/null; then
     arc=0; wait "$apid" || arc=$?; apid=""
-    [ "$arc" -eq 0 ] || fail "QA setup failed (exit $arc): $(tail -n 5 "$qd/app.log" | tr '\n' ' ' | cut -c1-300)"
+    [ "$arc" -eq 0 ] || fail "QA setup failed (exit $arc): $("$red" < "$qd/app.log" | tail -n 5 | tr '\n' ' ' | cut -c1-300)"
   fi
   [ "${ALICE_QA_NO_SIM:-}" = 1 ] || "$screen" shot 00-start > /dev/null 2>&1 || true
 elif [ -n "$url" ]; then
   ok=0; t0=$(date +%s)
   while [ $(( $(date +%s) - t0 )) -lt "$wait_s" ]; do
     if curl -fsS -o /dev/null --max-time 5 "$url" 2>/dev/null; then ok=1; break; fi
-    kill -0 "$apid" 2>/dev/null || fail "App exited before responding at $url: $(tail -n 5 "$qd/app.log" | tr '\n' ' ' | cut -c1-300)"
+    kill -0 "$apid" 2>/dev/null || fail "App exited before responding at $url: $("$red" < "$qd/app.log" | tail -n 5 | tr '\n' ' ' | cut -c1-300)"
     sleep 2
   done
   [ "$ok" -eq 1 ] || fail "App did not respond at $url within ${wait_s} seconds"
 else
   sleep "${ALICE_QA_DESKTOP_WAIT:-5}"
-  kill -0 "$apid" 2>/dev/null || fail "App exited immediately: $(tail -n 5 "$qd/app.log" | tr '\n' ' ' | cut -c1-300)"
+  kill -0 "$apid" 2>/dev/null || fail "App exited immediately: $("$red" < "$qd/app.log" | tail -n 5 | tr '\n' ' ' | cut -c1-300)"
   [ "${ALICE_QA_NO_X:-}" = 1 ] || "$screen" shot 00-start > /dev/null 2>&1 || true
 fi
 
@@ -167,7 +200,7 @@ if [ "$platform" = linux ] && [ -n "$url" ] && [ -z "$ccmd" ]; then
   ver="${ALICE_QA_PLAYWRIGHT_MCP:-0.0.87}"
   pwv=$(npm view "@playwright/mcp@$ver" dependencies.playwright 2>/dev/null | tail -1) || pwv=""
   [ -n "$pwv" ] || fail "npm could not read the Playwright version for @playwright/mcp@$ver"
-  inst=$(cd "$qd" && env -u CLAUDE_CODE_OAUTH_TOKEN -u ANTHROPIC_API_KEY npx -y "playwright@$pwv" install chromium 2>&1) || fail "Could not install Chromium: $(printf '%s' "$inst" | tail -n 3 | tr '\n' ' ' | cut -c1-300)"
+  inst=$(cd "$qd" && env -u CLAUDE_CODE_OAUTH_TOKEN -u ANTHROPIC_API_KEY npx -y "playwright@$pwv" install chromium 2>&1) || fail "Could not install Chromium: $(printf '%s' "$inst" | "$red" | tail -n 3 | tr '\n' ' ' | cut -c1-300)"
   loc=$(cd "$qd" && npx -y "playwright@$pwv" install --dry-run chromium 2>/dev/null | awk '/Install location:/ { print $3; exit }')
   exe=$(find "$loc" -maxdepth 2 -type f -name chrome -perm -u+x 2>/dev/null | head -1)
   [ -n "$exe" ] || fail "Could not find the installed Chromium executable ($loc)"
@@ -200,6 +233,7 @@ schema='{"type":"object","properties":{"result":{"type":"string","enum":["ok","d
     printf -- '- Use browser tools (mcp__playwright__browser_*) for the web app at %s. Start with browser_navigate to this URL.\n' "$url"
     printf -- '- Read structure with browser_snapshot and use snapshot refs for clicks and typing.\n'
     printf -- '- Call browser_take_screenshot with filename "shots/<name>.png" (ASCII letters, digits, - and _).\n'
+    printf -- '- Right before each screenshot, call browser_snapshot with filename "shots/<name>.txt" and browser_console_messages with filename "shots/<name>.console.txt", using the same name.\n'
   else
     printf -- '- The desktop app runs on a virtual display (1440x900). Use only the screen tool.\n'
   fi
@@ -231,32 +265,35 @@ else
      < "$qd/prompt.md" > "$qd/reply.raw" 2> "$qd/claude.err" || rc=$?
 fi
 [ "$rc" -ne 124 ] || fail "Claude exceeded the time limit (${limit}s)"
-[ "$rc" -eq 0 ] || fail "Claude failed (exit $rc): $(tail -c 300 "$qd/claude.err" | tr '\n' ' ')"
+[ "$rc" -eq 0 ] || fail "Claude failed (exit $rc): $("$red" < "$qd/claude.err" | tail -c 300 | tr '\n' ' ')"
 jq -e 'if (.structured_output | type) == "object" then .structured_output
        elif (.result | type) == "string" and (.result | IN("ok", "defect", "blocked") | not) then (.result | capture("(?s)(?<j>\\{.*\\})").j | fromjson)
        else . end
        | select(type == "object" and (.result | IN("ok", "defect", "blocked")) and (.summary | type) == "string")' \
-  "$qd/reply.raw" > "$qd/report.json" 2>/dev/null || fail "Could not parse the Claude response as a QA report: $(tail -c 300 "$qd/reply.raw" | tr '\n' ' ')"
+  "$qd/reply.raw" > "$qd/report.json" 2>/dev/null || fail "Could not parse the Claude response as a QA report: $("$red" < "$qd/reply.raw" | tail -c 300 | tr '\n' ' ')"
 
 # Collect screenshots from qa/ under shots, applying type, size and count limits.
 find "$qd" -type f \( -name '*.png' -o -name '*.jpg' -o -name '*.jpeg' \) ! -path "$qd/shots/*" -exec mv -n {} "$qd/shots/" \; 2>/dev/null || true
+: > "$qd/withheld.list"; withhold
+"$red" --json < "$qd/report.json" > "$qd/report.t" && mv "$qd/report.t" "$qd/report.json" || fail "Could not mask the QA report"
 n=0; : > "$qd/shots.list"
 for f in $(cd "$qd/shots" && ls -1 2>/dev/null | LC_ALL=C sort); do
   p="$qd/shots/$f"
   case "$f" in *[!A-Za-z0-9._-]*) rm -f "$p"; continue ;; esac
-  sz=$(wc -c < "$p" | tr -d ' '); magic=$(head -c 4 "$p" | od -An -tx1 | tr -d ' \n')
-  case "$magic" in 89504e47|ffd8ff*) ;; *) rm -f "$p"; continue ;; esac
+  sz=$(wc -c < "$p" | tr -d ' ')
+  is_image "$p" || { rm -f "$p"; continue; }
   if [ "$sz" -gt 3145728 ] || [ "$n" -ge 12 ]; then rm -f "$p"; continue; fi
   printf '%s\n' "$f" >> "$qd/shots.list"; n=$((n + 1))
 done
 put '$r[0] | {state: "ran", platform: $p, scenario: $s, url: (if $u == "" then null else $u end),
         result, summary: (.summary | .[0:2000]),
         findings: [(.findings // [])[] | {claim: (.claim // "" | tostring | .[0:1000]), screenshot: (.screenshot // null)}][0:20],
-        shots: [$files[] as $f | {file: ("qa/shots/" + $f), caption: ([($r[0].shots // [])[] | select((.file // "" | tostring | split("/") | last) == $f) | .caption // ""] | first // "" | tostring | .[0:300])}]}' \
+        shots: [$files[] as $f | {file: ("qa/shots/" + $f), caption: ([($r[0].shots // [])[] | select((.file // "" | tostring | split("/") | last) == $f) | .caption // ""] | first // "" | tostring | .[0:300])}],
+        withheld: $held}' \
   --arg p "$platform" --arg s "$scenario" --arg u "$url" --slurpfile r "$qd/report.json" \
-  --argjson files "$(jq -R . "$qd/shots.list" | jq -s -c .)"
-rm -f "$qd/shots.list"
-say "QA $(jq -r '.qa.result' "$gj"): $(jq -r '.qa.summary' "$gj" | head -1 | cut -c1-200) (${n} screenshots)"
+  --argjson files "$(jq -R . "$qd/shots.list" | jq -s -c .)" --argjson held "$(jq -R . "$qd/withheld.list" | jq -s -c .)"
+rm -f "$qd/shots.list" "$qd/withheld.list"
+say "QA $(jq -r '.qa.result' "$gj"): $(jq -r '.qa.summary' "$gj" | head -1 | cut -c1-200) (${n} screenshots, $(jq '.qa.withheld | length' "$gj") withheld)"
 exit 0
 }
 main "$@"; exit

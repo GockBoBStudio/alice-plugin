@@ -2,6 +2,7 @@
 # iOS simulator screen tool for Claude during macOS QA (qa.sh). The Bash allowlist permits only this script.
 #   qa-screen-ios.sh ui                       List AXe elements, one per line, with type, name, value, ID, center x,y and size.
 #   qa-screen-ios.sh shot <name>              Save a capture under $ALICE_QA_SHOTS/<name>.png and print its path (ASCII letters, digits, - or _, up to 40).
+#                                             Save the AXe UI tree beside it as <name>.txt. qa.sh withholds the capture when that text holds a secret.
 #   qa-screen-ios.sh tap <x> <y>              Tap those coordinates in points.
 #   qa-screen-ios.sh tap-label <name>         Tap the element with that accessibility name.
 #   qa-screen-ios.sh type <text>              Type into a focused field. Convert Hangul syllables to compatibility jamo for 2SetHangul.
@@ -46,6 +47,7 @@ case "$cmd" in
     [ -n "${ALICE_QA_SHOTS:-}" ] && [ -d "$ALICE_QA_SHOTS" ] || die "ALICE_QA_SHOTS directory is missing"
     f="$ALICE_QA_SHOTS/$1.png"
     xcrun simctl io "$u" screenshot --type=png "$f" >/dev/null 2>&1 || exit 1
+    axe describe-ui --udid "$u" > "$ALICE_QA_SHOTS/$1.txt" 2>/dev/null || { rm -f "$f" "$ALICE_QA_SHOTS/$1.txt"; exit 1; }
     echo "$f" ;;
   tap)
     [ $# -eq 2 ] || die "tap <x> <y>"
