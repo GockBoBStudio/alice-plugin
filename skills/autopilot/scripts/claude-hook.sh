@@ -1,7 +1,7 @@
 #!/bin/bash
 # Claude Code PreToolUse helper (third layer). Git hooks remain the primary enforcement. This hook gives early feedback.
-# Read a PreToolUse JSON object from stdin. Print deny JSON on rejection and nothing on success. Always exit 0.
-# Decision errors or timeouts fail open. The eight-second deadline stays below Claude Code's ten-second hook limit.
+# Read a PreToolUse JSON object from stdin. Print deny or warning JSON when needed. Always exit 0.
+# Decision errors or timeouts warn when a row is in progress. The eight-second decision and one-second warning budgets fit the hook's ten-second limit.
 # cmdscan.pl tokenizes commands once, respecting quotes, escapes, comments, redirections and here-docs, and emits one fact per simple command.
 # Strip leading reserved words and command wrappers using an option table. Rescan command text supplied to bash, sh or zsh -c,
 # eval and env -S, and track cd through command segments. Quoted strings remain one word.
@@ -33,31 +33,93 @@
 # When there is no pending dispatch, prompts without a brief header pass without warning.
 # The alice plugin registers PreToolUse with Bash|Agent|SendMessage. Keep the REPL call outside the matcher.
 # Evaluate only when the main worktree for CLAUDE_PROJECT_DIR or hook cwd has ## autopilot in CLAUDE.md.
-# After a complete decision, write the timestamp to ${XDG_CACHE_HOME:-~/.cache}/alice/hook-seen.
+# After a complete decision in an enabled project, write the timestamp to ${XDG_CACHE_HOME:-~/.cache}/alice/hook-seen.
 main() {
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 
-ap_on() {
+ap_root() {
   local c m
   for c in "$@"; do
     [ -n "$c" ] && [ -d "$c" ] || continue
     m=$(git -C "$c" worktree list --porcelain 2>/dev/null | awk '/^worktree /{ print substr($0, 10); exit }')
     [ -n "$m" ] || m="$c"
-    tr -d '\r' < "$m/CLAUDE.md" 2>/dev/null | grep -qx '## autopilot' && return 0
+    if grep -Eq $'^## autopilot\r?$' "$m/CLAUDE.md" 2>/dev/null; then
+      printf '%s\n' "$m"
+      return 0
+    fi
   done
   return 1
 }
 
-# Outer wrapper bounds decision time. If row state reads are incomplete (exit 2), forward any decision but omit the readiness marker.
+# Inspect state independently of the decision so a failed or timed-out jq can still be reported.
+decision_warning() {
+  local cwd root c
+  cwd=$(perl -MJSON::PP -MEncode=encode_utf8 -0777 -ne '
+    my $v = eval { decode_json($_)->{cwd} };
+    print encode_utf8($v) if defined $v && !ref $v;
+  ')
+  for c in "${CLAUDE_PROJECT_DIR:-}" "$cwd"; do
+    root=$(ap_root "$c") || continue
+    perl -MJSON::PP -e '
+      my ($prior, $reason, @files) = @ARGV;
+      for my $file (@files) {
+        next unless -f $file;
+        open my $fh, "<", $file or next;
+        my $row = eval { local $/; decode_json(<$fh>) };
+        next unless ref($row) eq "HASH" && ($row->{status} // "") eq "in-progress";
+        my $msg = length($prior) ? decode_json($prior) : {hookSpecificOutput => {hookEventName => "PreToolUse"}};
+        my $out = $msg->{hookSpecificOutput};
+        my $warning = "Autopilot hook $reason while a row is in progress. Command checks may be incomplete.";
+        $out->{additionalContext} = join "\n", grep { length } ($out->{additionalContext} // "", $warning);
+        print encode_json($msg), "\n";
+        exit 0;
+      }
+      exit 1;
+    ' "$@" "$root/.autopilot/rows/"*.json && return 0
+  done
+  return 1
+}
+
+bounded() {
+  perl -e '
+    my $seconds = shift;
+    my $pid = fork;
+    exit 1 unless defined $pid;
+    if (!$pid) {
+      setpgrp(0, 0) or exit 1;
+      exec @ARGV or exit 1;
+    }
+    $SIG{ALRM} = sub { kill "KILL", -$pid; exit 142 };
+    alarm $seconds;
+    waitpid $pid, 0;
+    exit(($? & 127) ? 128 + ($? & 127) : $? >> 8);
+  ' "$@"
+}
+
+if [ "${1:-}" = --warn ]; then
+  decision_warning "$2" "$3"
+  exit $?
+fi
+
+# Only a complete decision in an enabled project writes the marker.
 if [ "${1:-}" != --inner ]; then
   in=$(cat) || exit 0
-  out=$(printf '%s' "$in" | perl -e 'alarm shift; exec @ARGV or exit 1' "${AP_HOOK_TIMEOUT:-8}" /bin/bash "$0" --inner 2>/dev/null)
+  out=$(printf '%s' "$in" | bounded "${AP_HOOK_TIMEOUT:-8}" /bin/bash "$0" --inner 2>/dev/null)
   rc=$?
   if [ "$rc" = 0 ]; then
     { mkdir -p "${XDG_CACHE_HOME:-$HOME/.cache}/alice" && date +%s > "${XDG_CACHE_HOME:-$HOME/.cache}/alice/hook-seen"; } 2>/dev/null
   fi
-  case "$rc" in 0|2) [ -z "$out" ] || printf '%s\n' "$out" ;; esac
+  case "$rc" in
+    0|3) ;;
+    *)
+      [ "$rc" = 2 ] || out=""
+      reason="decision failed"
+      [ "$rc" != 142 ] || reason="decision timed out"
+      warned=$(printf '%s' "$in" | bounded 1 /bin/bash "$0" --warn "$out" "$reason" 2>/dev/null) && out="$warned"
+      ;;
+  esac
+  [ -z "$out" ] || printf '%s\n' "$out"
   exit 0
 fi
 incomplete=0
@@ -315,7 +377,7 @@ hook_main() {
   in=$(cat) && [ -n "$in" ] || return 1
   tool=$(printf '%s' "$in" | jq -er '.tool_name | strings | select(length > 0)') || return 1
   cwd=$(printf '%s' "$in" | jq -r '.cwd // empty') || return 1
-  ap_on "${CLAUDE_PROJECT_DIR:-}" "$cwd" || return 0
+  ap_root "${CLAUDE_PROJECT_DIR:-}" "$cwd" >/dev/null || exit 3
   [ -n "$cwd" ] && [ -d "$cwd" ] || cwd="${CLAUDE_PROJECT_DIR:-$PWD}"
   case "$tool" in
     Bash)

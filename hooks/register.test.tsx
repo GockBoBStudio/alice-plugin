@@ -42,7 +42,7 @@ const TREE = {
 type Seen = { opened: string[]; status: string[] }
 
 // Stands for the engine: ap-status answers from `answers` (one per call, the last repeats); listings from `listing`.
-const engine = (on: On, answers: (object | null)[], listing: { name: string }) => {
+const engine = (on: On, answers: object[], listing: { name: string }, hasAutopilot = true) => {
   const seen: Seen = { opened: [], status: [] }
   const clock = mock.clock(on)
   let calls = 0
@@ -54,14 +54,18 @@ const engine = (on: On, answers: (object | null)[], listing: { name: string }) =
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('process.run', (_, e) => {
     if (e.argv[0] === 'git') return { value: { exitCode: 0, stdout: '/repo\n', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    if (e.argv[0] === 'grep') {
+      expect(e.argv[3]).toBe('/repo/CLAUDE.md')
+      return { value: { exitCode: hasAutopilot ? 0 : 1, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    }
     const name = String(e.argv[1]).split('/').pop()
     if (name === 'ap-status.sh') {
       const answer = answers[Math.min(calls++, answers.length - 1)]
       seen.status.push(name)
-      return { value: answer ? { exitCode: 0, stdout: JSON.stringify(answer), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } : { exitCode: 2, stdout: '', stderr: 'no autopilot', isStdoutTruncated: false, isStderrTruncated: false } }
+      return { value: { exitCode: 0, stdout: JSON.stringify(answer), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
     }
     const out = name === 'ap-config.sh' ? 'docs/autopilot/plan_*.md' : '/repo/.autopilot/rows'
-    return { value: { exitCode: answers[0] ? 0 : 2, stdout: out, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    return { value: { exitCode: 0, stdout: out, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   // The session may start below the top level: only paths from the repository root are answered.
   on('fs.list', (_, e) => {
@@ -74,9 +78,10 @@ const engine = (on: On, answers: (object | null)[], listing: { name: string }) =
 const texts = async (ui: { findAll: (q: { type: string }) => Promise<{ text: string }[]> }) =>
   (await ui.findAll({ type: 'Text' })).map(one => one.text)
 
-test('outside an autopilot repository nothing opens', async ($, on) => {
-  const seen = engine(on, [null], { name: 'a' })
+test('outside an autopilot repository the status script is skipped and nothing opens', async ($, on) => {
+  const seen = engine(on, [TREE], { name: 'a' }, false)
   await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+  expect(seen.status).toEqual([])
   expect(seen.opened).toEqual([])
   const ran = await $.command.run({
     command: 'planpane',
@@ -84,6 +89,7 @@ test('outside an autopilot repository nothing opens', async ($, on) => {
     origin: { kind: 'composer' },
     presentation: { isFullscreen: true, columns: 160 },
   })
+  expect(seen.status).toEqual([])
   expect(seen.opened).toEqual([])
   expect(JSON.stringify(ran)).toContain('Not an autopilot repository')
 })
@@ -91,6 +97,7 @@ test('outside an autopilot repository nothing opens', async ($, on) => {
 test('the plan with the live row is expanded and the rest folded, on every surface', async ($, on) => {
   const seen = engine(on, [TREE], { name: 'a' })
   await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+  expect(seen.status).toEqual(['ap-status.sh'])
   expect(seen.opened).toEqual(['alice-plans'])
   for (const surface of ['terminal', 'desktop', 'vscode', 'mobile'] as const) {
     const ui = await $.ui.mount({ ...PANE, surface })
