@@ -6,6 +6,7 @@
 #   plan-row.sh dropdep <row> removes that ID from every dependency list. Empty lists become "none".
 #   plan-row.sh record <row> checks the row and drops open dependencies. Exit 4 means delete the finished plan.
 #   plan-row.sh roadmap <path> checks the matching roadmap item. Use "-" to list open links.
+#   plan-row.sh roadmap --items lists all items as checkbox, normalized plan path and title (TSV).
 #   plan-row.sh approval <row> prints the "approved:" line for the human or cost acceptance. Only users write that line.
 # Exit 0 on success, 1 for no approval line, 3 for a missing row (strip or approval), or 2 for invalid usage.
 main() {
@@ -20,6 +21,7 @@ cat > "$tmp" || exit 2
 # Preserve an unterminated final line.
 newlines=$(wc -l < "$tmp") || exit 2
 awk -v newlines="$newlines" -v id="$row" -v cmd="$cmd" '
+  BEGIN { list_roadmap = cmd == "roadmap" && (id == "-" || id == "--items") }
   function dropdep(line, self,    mark,i,j,rest,n,d,k,left,removed,seen) {
     mark = " — depends: "
     i = index(line, mark)
@@ -50,15 +52,16 @@ awk -v newlines="$newlines" -v id="$row" -v cmd="$cmd" '
       }
       inblk = 0
     }
-    if (line ~ /^```/) { fence = !fence; if (cmd != "approval" && !(cmd == "roadmap" && id == "-")) print line; next }
+    if (line ~ /^```/) { fence = !fence; if (cmd != "approval" && !list_roadmap) print line; next }
     if (cmd == "roadmap") {
-      if (!fence && line ~ /^- \[ \] .* — plan:/) {
-        path = line; sub(/^.* — plan: */, "", path); sub(/[[:space:]]+$/, "", path)
+      if (!fence && match(line, /^- \[[ x]\] .* — plan:/) && (id == "--items" || substr(line, 4, 1) == " ")) {
+        path = substr(line, RLENGTH + 1); sub(/^ */, "", path); sub(/[[:space:]]+$/, "", path)
         if (!index(path, "/")) path = "docs/autopilot/" path
-        if (id == "-") print path
+        if (id == "--items") print substr(line, 4, 1) "\t" path "\t" substr(line, 7, RLENGTH - 6 - length(" — plan:"))
+        else if (id == "-") print path
         else if (path == id) sub(/^- \[ \]/, "- [x]", line)
       }
-      if (id != "-") print line
+      if (!list_roadmap) print line
       next
     }
     if (!fence && line ~ /^## /) { if (sect) insect = (line ~ /^## Rows( |$)/) }
