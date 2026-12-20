@@ -30,12 +30,13 @@ Put plan rows in the plan files glob (`plan files`, for example `docs/autopilot/
 
 ```markdown
 ## Rows
-- [ ] ex1 Add a health endpoint: GET /health returns 200 and {"status":"ok"}. — accept: npm test -- health — depends: none — area: src/server.js, test/health.test.js — grade: low
+- [ ] ex1 Add a health endpoint: GET /health returns 200 and {"status":"ok"}. — accept: npm test -- health — depends: none — area: src/server.js, test/health.test.js — grade: low — kind: feature
 - [ ] ex2 Log each request: write method, path and status to the log at info level. — accept: npm test -- request-log — depends: ex1 — area: src/logger.js, test/request-log.test.js — grade: mid
 - [ ] ex3 Document the endpoints in the README. — accept: grep -q "GET /health" README.md — depends: ex1, ex2 — area: README.md — grade: low
 ```
 
 `accept` is the command that proves the row, `depends` lists row IDs that must merge first (or `none`), and `area` limits the files the row may edit.
+The optional `kind` field selects the executor principles for the row. Use `feature`, `bug`, `refactor`, or `ops`, or omit the field to use the default principles.
 
 ### Run
 
