@@ -33,7 +33,7 @@ Both environments share work and review skills, core gates (`review-gates.sh`) a
 
 ## Model table
 
-Tool and model choices vary by person and machine. Configure claude, codex, agy, cursor-agent and others in `~/.config/alice/models.tsv` (columns `도구 high mid 자문`). Without a table only claude runs. Executors prefer the tool with the highest remaining weekly quota percentage, breaking ties by row order. `/alice:init` detects local CLIs and proposes a table. Only enabled tools participate. High and mid select executor models by row grade. The advisory column supplies models for [consult](skills/consult/SKILL.md), which combines independent opinions, and adversarial review.
+Tool and model choices vary by person and machine. Configure claude, codex, agy, cursor-agent and others in `~/.config/alice/models.tsv` (columns `tool high mid advisory`). Without a table only claude runs. Executors prefer the tool with the highest remaining weekly quota percentage, breaking ties by row order. `/alice:init` detects local CLIs and proposes a table. Only enabled tools participate. High and mid select executor models by row grade. The advisory column supplies models for [consult](skills/consult/SKILL.md), which combines independent opinions, and adversarial review.
 
 ## Versioning
 
