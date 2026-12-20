@@ -11,7 +11,7 @@ unset GITHUB_EVENT_PATH GITHUB_EVENT_NAME
 # Clear settings inherited from dispatch.sh before testing the main agent's behavior.
 unset GIT_CONFIG_PARAMETERS AUTOPILOT_GIT_COMMON_DIR AUTOPILOT_EXECUTOR AUTOPILOT_ROW XDG_CONFIG_HOME CLAUDE_PROJECT_DIR CODEX_HOME
 here=$(cd "$(dirname "$0")" && pwd)
-NAMES=(migrate-en environment row-commit ap-config changeset rowstate status status-json start review-protection brief brief-cautions brief-sources brief-check skill-text manifests ap-run executor-hooks exec-tests dispatch dispatch-run dispatch-start claude-hook claude-quota review light verdict verdict-sink selftest-fork-guard artifact-retention init-artifact-retention init-upgrade gh-review gh-review-pr gh-split gh-hosted plan-row pr-row merge merge-2 merge-record merge-record-2 merge-shrink doc-check row-check abort script-form script-live)
+NAMES=(migrate-en environment row-commit ap-config changeset rowstate status status-json start review-protection brief brief-cautions brief-sources brief-check skill-text manifests ap-run executor-hooks exec-tests dispatch dispatch-run dispatch-start claude-hook claude-quota review light verdict verdict-sink selftest-fork-guard artifact-retention init-artifact-retention init-upgrade redact gh-review gh-review-pr gh-split gh-hosted plan-row pr-row merge merge-2 merge-record merge-record-2 merge-shrink doc-check row-check abort script-form script-live)
 fails=0
 sandbox=""
 cleanup() { [ -n "$sandbox" ] && rm -rf "$sandbox"; }
@@ -2819,6 +2819,27 @@ t_init-artifact-retention() {
   expect "Init skips workflows outside the repository" 1 "" grep -q '^Warning:' "$sandbox/advice"
 }
 
+t_redact() {
+  local input="$sandbox/input" output="$sandbox/output"
+  cat > "$input" <<'EOF'
+safe ghp_plantedValue github_pat_plantedValue sk-ant-api03-plantedValue sk-proj-plantedValue AKIAFAKEPLANTEDVALUE
+KEY=plantedValue API_TOKEN="planted value" AWS_SECRET_ACCESS_KEY=plantedValue
+TOKEN=`planted value` KEY="planted value
+-----BEGIN RSA PRIVATE KEY-----
+plantedValue
+-----END RSA PRIVATE KEY-----
+safe
+EOF
+  "$here/redact.sh" < "$input" > "$output"
+  expect "Mask credentials and preserve surrounding text" 0 "" cmp -s "$output" - <<'EOF'
+safe [REDACTED] [REDACTED] [REDACTED] [REDACTED] [REDACTED]
+KEY=[REDACTED] API_TOKEN=[REDACTED] AWS_SECRET_ACCESS_KEY=[REDACTED]
+TOKEN=[REDACTED] KEY=[REDACTED]
+[REDACTED]
+safe
+EOF
+}
+
 t_gh-review() {
   local d="$sandbox/gh" pv="$sandbox/gh-pv" o="$sandbox/gh-out" g="$here/../../review/github/gh-review.sh" fk="$sandbox/fake-rev.sh" base head
   mr_box "$d" "$sandbox/ghst" || { echo "FAIL Could not set up gh"; fails=$((fails+1)); return; }
@@ -2833,6 +2854,7 @@ t_gh-review() {
   printf '#!/bin/bash\ncat > "$(dirname "$0")/fake-prompt.md"\necho "${CLAUDE_CODE_OAUTH_TOKEN:-unset}" > "$(dirname "$0")/fake-tok"\nprintf "%%s" "$FAKE_REPLY"\n' > "$fk"; chmod +x "$fk"
   gh() { env FAKE_REPLY="$1" "$g" --dir "$pv" --head "$head" --base "$base" --branch "${2:-srd-G1}" --dry-run --reviewer-cmd "$fk" --out "$o" ${3:+--body-file "$3"}; }
   expect "PASS when gates pass and the reviewer confirms reversibility" 0 "alice review: **PASS**" gh '{"value":"PASS","note":"looks good","reversible":true,"findings":[]}'
+  expect "Preserve the check log path in the published verdict" 0 "" test -f "$(jq -r '.gates.check.out' "$o"/*.final.json)/output"
   expect "Missing reversibility requires a human decision (exit 10)" 10 "Human decision required (irreversible)" gh '{"value":"PASS","note":"looks good","findings":[]}'
   expect "An irreversible PASS requires a human decision" 10 "Reviewer: schema removal" gh '{"value":"PASS","note":"looks good","reversible":false,"reversible_why":"schema removal","findings":[]}'
   expect "A human decision yields an irreversible ESCALATE verdict" 0 "ESCALATE true" sh -c 'ls -t "$1"/*.final.json | head -1 | xargs jq -r "\"\(.value) \(.irreversible)\""' _ "$o"
@@ -2842,6 +2864,9 @@ t_gh-review() {
   expect "Give the reviewer the original plan row" 0 "" grep -qF "G1 PR row" "$sandbox/fake-prompt.md"
   expect "Read settings from the target even without a row worktree" 1 "" test -d "$d/.autopilot/rows"
   expect "A blocking finding yields FAIL" 1 "| S1 | spec | 예 |" gh '{"value":"FAIL","note":"incorrect","findings":[{"id":"S1","axis":"spec","block":true,"claim":"Acceptance gap","where":"G1.txt:1","evidence":"x"}]}'
+  expect "Mask secrets in the verdict comment" 1 "TOKEN=[REDACTED]" gh '{"value":"FAIL","note":"TOKEN=plantedValue","findings":[{"id":"S2","block":true,"claim":"ghp_plantedValue","evidence":"before\n-----BEGIN PRIVATE KEY-----\nplantedValue\n-----END PRIVATE KEY-----\nafter"}]}'
+  expect "Keep readable masked evidence in the final verdict" 0 "" jq -e 'select(.findings[0].id == "S2") | .findings[0].evidence == "before\n[REDACTED]\nafter"' "$o"/*.final.json
+  expect "No planted secret in any uploaded review file" 1 "" grep -rq plantedValue "$o"
   expect "Unsupported FAIL becomes ERROR" 3 "Review rules rejected the FAIL recommendation" gh '{"value":"FAIL","note":"unsupported","findings":[]}'
   expect "A non-JSON reviewer reply becomes ERROR" 3 "Reviewer execution failed" gh 'not json'
   printf 'Row: G1\nChanged: G1.txt\n' > "$sandbox/gh-body.md"
@@ -4332,6 +4357,8 @@ SH
   expect "Reject submission if completion commit fails" 2 "Could not create the completion commit" "$p" --root "$d" --state-dir "$sd" submit P1 --report "$rep"
   rm -f "$d/.git/hooks/pre-commit"
   expect "Refused submission preserves both plans and the index" 0 "" git -C "$d-P1" diff --quiet HEAD --
+  cp "$rep" "$sandbox/clean-report"
+  echo "TOKEN=plantedValue" >> "$rep"
   expect "Open a PR after command acceptance without a legacy red record" 0 "Opened PR #7" "$p" --root "$d" --state-dir "$sd" submit P1 --report "$rep"
   tip=$(git -C "$d-P1" rev-parse HEAD)
   expect "The remote row branch points to the exact tip" 0 "$tip" git -C "$o" rev-parse ap-P1
@@ -4345,6 +4372,7 @@ SH
   expect "P1 remains in the main worktree plan before merging" 0 "P1 First" cat "$d/docs/plans/plan_p.md"
   expect "Create the PR with main as base and the row branch as head" 0 "pr create --base main --head ap-P1" cat "$FAKE_GH/calls"
   expect "Include the submission report in the PR body" 0 "Acceptance: passed" cat "$FAKE_GH/body"
+  expect "Mask credentials on PR creation" 0 "" grep -Fxq 'TOKEN=[REDACTED]' "$FAKE_GH/body"
   expect "Start the PR body with the Row line" 0 "Row: P1" head -1 "$FAKE_GH/body"
   expect "Use the row objective as the PR title" 0 "" sh -c '[ "$(cat "$1/title")" = "P1 First row" ]' _ "$FAKE_GH"
   expect "Record pr-pending and PR number 7" 0 "pr-pending 7 $tip" sh -c "$rsh get P1 status | tr '\n' ' '; $rsh get P1 pr | tr '\n' ' '; $rsh get P1 pr_head"
@@ -4366,7 +4394,11 @@ SH
   expect "Reject wait on a row that is not pr-pending" 2 "is not pr-pending" "$p" --root "$d" --state-dir "$sd" wait P1 --interval 0
   echo fix >> "$d-P1/P1.txt"; git -C "$d-P1" commit -qam "Fix P1"
   : > "$FAKE_GH/calls"
+  echo "KEY=plantedValue" >> "$rep"
   expect "Push rework to the existing PR" 0 "Pushed PR #7 head" "$p" --root "$d" --state-dir "$sd" submit P1 --report "$rep"
+  expect "Refresh the masked report" 0 "" grep -Fxq 'KEY=[REDACTED]' "$FAKE_GH/body"
+  expect "Mask credentials on PR update" 1 "" grep -q plantedValue "$FAKE_GH/body"
+  mv "$sandbox/clean-report" "$rep"
   expect "A rework submission uses the existing PR" 0 "" sh -c '! grep -q "pr create" "$1/calls"' _ "$FAKE_GH"
   expect "A rework submission keeps the completion commit" 0 "1" sh -c 'git -C "$1" log --format=%s main..ap-P1 | grep -c "^Record completion: P1$"' _ "$d"
   tip=$(git -C "$d-P1" rev-parse HEAD)
@@ -4618,6 +4650,7 @@ t_gh-split() {
   local d="$sandbox/ghs" g="$here/../../review/github/gh-review.sh" fk="$sandbox/fake-rev-s.sh" o="$sandbox/ghs-out" fb="$sandbox/ghs-bin" pv="$sandbox/ghs-pv" gs="$sandbox/ghs-gates" base head mb patch n0
   local pass='{"value":"PASS","note":"","reversible":true,"reversible_why":"","findings":[]}'
   mr_box "$d" "$sandbox/ghsst" || { echo "FAIL Could not set up ghs"; fails=$((fails+1)); return; }
+  echo 'echo TOKEN=plantedValue' >> "$d/check.sh"
   mkdir -p "$d/docs/plans" && printf '%s\n' '## Rows' '- [ ] L1 Linux row — accept: test -f L1.txt — depends: none — area: L1.txt' \
     '- [ ] M1 Mac row — accept: test -f M1.txt — depends: none — area: M1.txt — caps: ios' '- [ ] X1 Invalid capability — accept: true — depends: none — area: X1.txt — caps: windows' > "$d/docs/plans/plan_s.md"
   (cd "$d" && ./check.sh >/dev/null) && git -C "$d" add -A && git -C "$d" commit -qm "Plan S" || { echo "FAIL Could not create the split review plan"; fails=$((fails+1)); return; }
@@ -4673,6 +4706,8 @@ GHEOF
   expect "Route iOS rows to the macOS gate as well" 0 "caps=ios" env GITHUB_OUTPUT="$sandbox/ghs-gho" "$g" route --dir "$pv" --head "$head" --base "$base" --branch srd-M1
   expect "Write macos=true to GITHUB_OUTPUT" 0 "macos=true" cat "$sandbox/ghs-gho"
   expect "Linux gate exits 0 after writing results" 0 "linux gate exit" run gate --platform linux
+  expect "Publish a masked gate log" 0 "" grep -rqF 'TOKEN=[REDACTED]' "$o/gate-linux/runs"
+  expect "No planted secret in gate artifacts" 1 "" grep -rq plantedValue "$o/gate-linux"
   expect "Write a valid gate.json record" 0 "alice-gate/1 linux ios gate null" jq -r '"\(.schema) \(.platform) \(.caps) \(.check) \(.qa)"' "$o/gate-linux/gate.json"
   expect "Linux delegates acceptance for macOS rows to the macOS gate" 0 "true null" jq -r '"\(.gates.accept.elsewhere) \(.gates.accept.exit)"' "$o/gate-linux/draft.json"
   expect "Record paths relative to gate results" 0 "runs/" jq -r '.gates.check.out' "$o/gate-linux/draft.json"
