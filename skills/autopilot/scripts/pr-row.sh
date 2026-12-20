@@ -267,7 +267,8 @@ case "$cmd" in
     # ④ PR
     tmp=$(mktemp -d "${TMPDIR:-/tmp}/pr-row.XXXXXX") || die "Could not create a temporary directory"
     trap 'rm -rf "$tmp"; lock_release' EXIT
-    { printf 'Row: %s\n\n' "$row"; cat "$report"; } > "$tmp/body.md"
+    (set -o pipefail; { printf 'Row: %s\n\n' "$row"; cat "$report"; } | "$here/redact.sh" > "$tmp/body.md") ||
+      die "Could not redact the PR body"
     pr=$(rs get "$row" pr 2>/dev/null || true)
     [ -n "$pr" ] || pr=$(gh_ pr list --head "$branch" --state open --json number --jq '.[0].number // empty' 2>/dev/null || true)
     if [ -z "$pr" ]; then
