@@ -39,6 +39,9 @@ t1 paths	optional	Space-separated globs for potentially irreversible changes.	se
 review levels	optional	Nonnegative levels for code, test and docs (defaults shown). Any positive maximum requires a matching PASS verdict.	code=2 test=1 docs=0
 time limit	required	Positive timeout in seconds per executor or check.	7200
 parallel	optional	on or off (default on). When off, defer dispatch during active work or pending merges.	off
+max parallel	optional	Positive limit on rows active at once (in-progress, merge-pending or pr-pending). Dispatch defers new rows at the limit (exit 31). parallel off means 1.	2
+max rows	optional	Positive limit on new rows dispatched per autopilot run (dispatch.sh --new-run starts a run). At the limit dispatch exits 32: stop dispatching and report.	5
+quota unknown	optional	allow (default) or hold. With hold, executors without a quota reading are ineligible.	hold
 check target	optional	Positive check duration in seconds above which to warn.	600
 review accounts	optional	Space-separated trusted GitHub verdict authors (default github-actions).	github-actions
 serial prs	optional	on or off (default on). When on, defer submission while another PR is pending.	off
@@ -60,9 +63,10 @@ valid() {
   [ -n "$v" ] || return 1
   case "$k" in
     "qa url") case "$v" in http://?*|https://?*) case "$v" in *[[:space:]]*) return 1 ;; esac ;; *) return 1 ;; esac ;;
-    "time limit"|"check target"|"qa timeout") case "$v" in *[!0-9]*) return 1 ;; esac; [ "$v" -gt 0 ] ;;
+    "time limit"|"check target"|"qa timeout"|"max rows"|"max parallel") case "$v" in *[!0-9]*) return 1 ;; esac; [ "$v" -gt 0 ] ;;
     "codex rules"|"parallel"|"serial prs") [ "$v" = "on" ] || [ "$v" = "off" ] ;;
     "review env") [ "$v" = "local" ] || [ "$v" = "github-pr" ] ;;
+    "quota unknown") [ "$v" = "allow" ] || [ "$v" = "hold" ] ;;
     "check runs") printf '%s;' "$v" | awk 'BEGIN { RS = ";" } { gsub(/^[ \t\n]+|[ \t\n]+$/, "") } $0 == "" { bad = 1 } END { exit bad || NR == 0 }' ;;
     "caps") "$(dirname "$0")/caps.sh" norm "$v" >/dev/null 2>&1 ;;
     "branch")    case "$v" in *"{row}"*) return 0 ;; *) return 1 ;; esac ;;

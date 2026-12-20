@@ -195,7 +195,10 @@ if [ -n "$row" ] && ! "$lib/ap-status.sh" --root "$cfg_root" --accept-kind "$row
 fi
 label="${row:-pr-${pr:-local}}"
 [ -n "$out" ] || out="$tmp/out"; mkdir -p "$out" || die "Could not create $out"
-out=$(cd "$out" && pwd -P)
+publish=$(cd "$out" && pwd -P) || die "Could not resolve $out"
+out="$tmp/artifacts"
+mkdir -p "$out" || die "Could not stage review artifacts"
+out=$(cd "$out" && pwd -P) || die "Could not resolve $out"
 draft="$out/verdicts/$label/$(date -u +%Y%m%dT%H%M%SZ)-$$.json"
 # Read target-side capabilities for gate selection and CAPS during environment diagnosis.
 caps_err=""
@@ -234,7 +237,9 @@ fi
 if [ "$mode" = gate ]; then
   case "$platform" in linux|macos) ;; *) die "gate requires --platform linux or macos" ;; esac
   [ -z "$caps_err" ] || say "$caps_err"
-  gout="$out/gate-$platform"; rm -rf "$gout"; mkdir -p "$gout" || die "Could not create $gout"
+  gout="$out/gate-$platform"
+  rm -rf "$publish/gate-$platform" || die "Could not clear gate results"
+  mkdir -p "$gout" || die "Could not create $gout"
   gflags=()
   # CI-owned checks run on neither gate. Otherwise Linux runs checks and macOS covers platform-specific acceptance and QA.
   { [ -z "$ci_checks" ] && [ "$platform" = linux ]; } || gflags+=(--no-check)
@@ -258,6 +263,7 @@ if [ "$mode" = gate ]; then
     '{schema: "alice-gate/1", platform: $platform, head: $head, base: $base, rbase: $rbase, merge: $merge,
       row: (if $row == "" then null else $row end), caps: $caps, exit: $exit, check: $check, qa: $qa, plugin: $plugin}' \
     > "$gout/gate.json" || die "Could not write gate.json"
+  "$lib/redact.sh" "$out" "$publish" || die "Could not redact gate results"
   say "$platform gate exit $grc (${gflags[*]:-})"
   exit 0
 fi
@@ -538,13 +544,14 @@ fi
   jq -r 'if (.findings | length) > 0 then "\n| id | axis | blocking | finding | location |\n|---|---|---|---|---|\n" + ([.findings[] | "| \(.id) | \(.axis) | \(if .block then "예" else "" end) | \(.claim | gsub("\\|"; "\\\\|") | gsub("\n"; " ")) | \(.where // "" | gsub("\\|"; "\\\\|")) |"] | join("\n")) else "" end' "$final"
   [ -z "$qa_md" ] || printf '\n%s\n' "$qa_md"
   printf '\n<sub>This verdict applies to head %s. Pushing a new commit triggers another review.</sub>\n' "${head:0:12}"
-} > "$tmp/comment.md"
-cp "$final" "$tmp/comment.md" "$out/" 2>/dev/null || true
+} > "$out/comment.md" || die "Could not write verdict comment"
+cp "$final" "$out/" || die "Could not stage final verdict"
+"$lib/redact.sh" "$out" "$publish" || die "Could not redact review artifacts"
 if [ "$dry" -eq 1 ] || [ -z "$pr" ]; then
-  cat "$tmp/comment.md"
+  cat "$publish/comment.md"
 else
   # The comment carries the verdict. Unless the PR already merged, a posting failure must fail the job so wait does not run to its timeout.
-  gh pr comment "$pr" --body-file "$tmp/comment.md" >&2 || { say "Could not post the PR comment"; [ "$mstate" = merged ] || comment_failed=1; }
+  gh pr comment "$pr" --body-file "$publish/comment.md" >&2 || { say "Could not post the PR comment"; [ "$mstate" = merged ] || comment_failed=1; }
   if [ "$value" = ESCALATE ]; then
     gh label create "alice:decision-needed" --color D93F0B --description "Review requires a human decision (irreversible change, T1, or plan mismatch)" --force >/dev/null 2>&1 || true
     gh pr edit "$pr" --add-label "alice:decision-needed" >&2 || say "Could not apply the label"

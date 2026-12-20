@@ -19,8 +19,9 @@
 #        The main agent starts this in the background after submit and ends the turn. The exit status signals the result.
 #        Read "<!-- alice-verdict value=… head=<pr_head> … merge=… -->" from gh-review.sh's comment.
 #        Record the handled comment ID in pr_comment so another wait does not count it twice.
-#     wait <row> --until-merged [--interval <seconds>]   Wait for a human to merge a hold-decision or pr-pending PR.
-#        Poll PR state only, at 60s intervals by default and with no timeout. On merge, record completion and clean up, then exit 0.
+#     wait <row> --until-merged [--timeout <seconds>] [--interval <seconds>]   Wait for a human to merge a hold-decision or pr-pending PR.
+#        Poll PR state only, at 60s intervals by default. On merge, record completion and clean up, then exit 0.
+#        Without --timeout wait indefinitely. After the timeout exit 5 and leave the row state unchanged.
 #        A PR closed without merging yields exit 2. A completed row exits 0 immediately. sync records merges missed between sessions.
 #     update <row>   Fetch origin/<target> and merge --no-ff into the row worktree without rebase or force push.
 #        Resolve overlapping plan completions using the target plan with this completion applied. Abort on other conflicts (exit 3).
@@ -55,6 +56,7 @@
 #   13: Two consecutive ERROR results. Record hold-blocked and report the review environment issue.
 #   30: Reviewer quota ERROR. Leave the failure count alone and rerun once Claude quota is available.
 #   2: Rejection or environment error, such as a closed PR without a merge or a mismatched head.
+#   5: wait --until-merged reached its --timeout before a merge. Row state is unchanged. Report the open PR or wait again.
 main() {
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
@@ -267,7 +269,8 @@ case "$cmd" in
     # ④ PR
     tmp=$(mktemp -d "${TMPDIR:-/tmp}/pr-row.XXXXXX") || die "Could not create a temporary directory"
     trap 'rm -rf "$tmp"; lock_release' EXIT
-    { printf 'Row: %s\n\n' "$row"; cat "$report"; } > "$tmp/body.md"
+    (set -o pipefail; { printf 'Row: %s\n\n' "$row"; cat "$report"; } | "$here/redact.sh" > "$tmp/body.md") ||
+      die "Could not redact the PR body"
     pr=$(rs get "$row" pr 2>/dev/null || true)
     [ -n "$pr" ] || pr=$(gh_ pr list --head "$branch" --state open --json number --jq '.[0].number // empty' 2>/dev/null || true)
     if [ -z "$pr" ]; then
@@ -302,8 +305,9 @@ case "$cmd" in
       finish "$row" "$(jq -r '.mergeCommit.oid // empty' <<< "$j")"
     }
     if [ "$until_merged" -eq 1 ]; then
-      # A human will merge this PR. Poll state without rerunning review or applying a time limit.
-      [ -z "$timeout" ] || die "Omit --timeout with --until-merged, which waits indefinitely"
+      # A human will merge this PR. Poll state without rerunning review. The time limit applies only with --timeout.
+      case "$timeout" in *[!0-9]*) die "--timeout requires seconds" ;; esac
+      [ -z "$timeout" ] || deadline=$(( $(date +%s) + timeout ))
       st=$(rs get "$row" status 2>/dev/null || true)
       case "$st" in
         done) say "Row $row is already complete"; exit 0 ;;
@@ -322,6 +326,9 @@ case "$cmd" in
             MERGED) merged_wait; exit 0 ;;
             CLOSED) echo "pr-row: PR #$pr closed without merging. Notify the user. Row status remains $st." >&2; exit 2 ;;
           esac
+        fi
+        if [ -n "$timeout" ] && [ "$(date +%s)" -ge "$deadline" ]; then
+          say "PR #$pr was not merged within ${timeout}s. Row status remains $st. Report the open PR or wait again."; exit 5
         fi
         sleep "${interval:-60}"
       done

@@ -20,6 +20,7 @@ Parenthetical cases are examples. For other cases consider reversibility, intent
 3. Ask about remaining T1 candidates (§1) via `AskUserQuestion` in groups of four. Record answers under each row as `decision:`. If the user skips assessment, mark candidates `hold-decision(<question>)`. Identify unattended commands missing from the allowlist.
    In PR mode commit plan edits and submit a plan PR via `pr-row.sh plan` or have the user put them on the remote target. The main agent never pushes to target. Start new rows only after the plan PR merges and sync runs.
 4. Run `scripts/ap-start.sh` and show the table. Resolve inconsistencies first on exit 10. On exit 3 provide the Claude session via `--session-pid`.
+   Then run `scripts/dispatch.sh --new-run` to start this run's `max rows` count. Skip it when resuming the same run after compaction or restart.
 
 ## 1. Decision tiers
 
@@ -100,6 +101,7 @@ Keep §3 steps 1–2 (delegate, confirm changes, commit). Run no `check` or `ful
 - Avoid external effects (push, deploy, publish, pay, external transfers, destructive deletion). In PR mode only `pr-row.sh` actions are exceptions. Jobs or humans merge.
 - Trip the breaker after two failures for the same issue (`fail-sig.sh`) or five consecutive failures across issues. On exit 12 from `row-check.sh`, `verdict.sh` or `pr-row.sh wait`, set `hold-blocked(<cause>)`, run `abort-row.sh <row> --park` and proceed with an independent row.
 - If no rows can run, go to §6. On insufficient quota (dispatch exit 30) wait per [executor guidance](executors.md) and resume.
+- **Run budget**. Optional keys `max rows`, `max parallel` and `quota unknown` cap a run. On dispatch exit 32 (`max rows` reached) stop dispatching new rows, finish rows already in flight and report under §6, keeping row state and the plan. On exit 30 with only `quota unknown (quota unknown: hold)` reasons and no recheck time, stop and report instead of waiting. `max parallel` reached exits 31 like a busy executor. `pr-row.sh wait <row> --until-merged --timeout <seconds>` exits 5 when the PR is still open. Report it and keep its hold.
 - A busy executor (dispatch exit 31) also means wait. Preserve row and fix instructions. Retry the same dispatch on another completion notification. Rows under check or review, awaiting FAIL fixes or pr-pending release their executor. A fix dispatch (`--fix`) claims it again.
 - If dispatch dies during execution, `ap-status.sh` and `ap-start.sh` show the interrupted status `interrupted`. Background `dispatch.sh <row> --fix <file>` with instructions to inspect git status and diff and finish the interrupted work.
 - Never stop to reduce scope or cancel rows unilaterally.
