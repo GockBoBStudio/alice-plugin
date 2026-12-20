@@ -31,6 +31,8 @@ For planned work, use `/alice:init` to configure design intent, checks and plan 
 
 Both environments share work and review skills, core gates (`review-gates.sh`) and verdict format. They differ in triggers and recording. Use local review for non-GitHub remotes. `/alice:init` asks which environment to use. See [setup](skills/autopilot/SETUP.md) for status line and executor settings.
 
+Before using `--merge-on-pass`, protect the target branch and require the review job's status check. The hosted template merges on PASS by default. PR content can prompt-inject the reviewer into issuing an incorrect PASS, and a merge based on that verdict can land unsafe changes. See the [branch protection setup](skills/review/github/README.md#auto-merge-prerequisite).
+
 ## Model table
 
 Tool and model choices vary by person and machine. Configure claude, codex, agy, cursor-agent and others in `~/.config/alice/models.tsv` (columns `도구 high mid 자문`). Without a table only claude runs. Executors prefer the tool with the highest remaining weekly quota percentage, breaking ties by row order. `/alice:init` detects local CLIs and proposes a table. Only enabled tools participate. High and mid select executor models by row grade. The advisory column supplies models for [consult](skills/consult/SKILL.md), which combines independent opinions, and adversarial review.

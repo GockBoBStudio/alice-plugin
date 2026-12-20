@@ -91,6 +91,11 @@ def retention_advice():
         print(retention.stdout, end="", file=sys.stderr)
 
 
+def protection_advice():
+    subprocess.run([sys.executable, "-I", here / "review-protection.py", root],
+                   stdout=subprocess.DEVNULL)
+
+
 def review_template(content):
     jobs = set(re.findall(r"^  ([\w-]+):[ \t]*(?:#.*)?\r?$", content.partition("\njobs:")[2], re.M))
     runners = re.findall(r"^ +runs-on: +([^#\r\n]+)", content, re.M)
@@ -158,6 +163,7 @@ def review_upgrade():
 
 if args.upgrade:
     retention_advice()
+    protection_advice()
     review_upgrade()
     sys.exit(0)
 if args.template:
@@ -343,6 +349,7 @@ if args.apply:
         raise
 
 retention_advice()
+protection_advice()
 print(f"Plugin root: {plugin_root}", file=sys.stderr)
 print("Suggested Claude Code settings for this machine (the status line is optional)", file=sys.stderr)
 claude_settings = {
