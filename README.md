@@ -72,7 +72,13 @@ Before using `--merge-on-pass`, protect the target branch and require the review
 
 ## Model table
 
-Tool and model choices vary by person and machine. Configure claude, codex, agy, cursor-agent and others in `~/.config/alice/models.tsv` (columns `tool high mid advisory`). Without a table only claude runs. Executors prefer the tool with the highest remaining weekly quota percentage, breaking ties by row order. `/alice:init` detects local CLIs and proposes a table. Only enabled tools participate. High and mid select executor models by row grade. The advisory column supplies models for [consult](skills/consult/SKILL.md), which combines independent opinions, and adversarial review.
+Tool and model choices vary by person and machine. Configure `claude`, `codex`, `agy`, `grok` and others in `~/.config/alice/models.tsv` (columns `tool high mid advisory`). Executors prefer the tool with the highest remaining weekly quota percentage, breaking ties by row order. `/alice:init` detects local CLIs and proposes a table. Only enabled tools participate. High and mid select executor models by row grade. The advisory column supplies models for [consult](skills/consult/SKILL.md), which combines independent opinions, and adversarial review.
+
+## Data & privacy
+
+Alice uses Claude only by default. When enabled in the model table, Codex (`codex`), Antigravity (`agy`), Grok via Cursor (`grok`, run by `cursor-agent`), and custom tools can receive project data. The selected executor receives the row brief and can read files and Git diffs in its worktree. Enabled advisory tools receive the consultation or adversarial review prompt and can read repository files and diffs within their CLI permissions. The adversarial review prompt identifies the worktree and diff range.
+
+`/alice:init` asks for approval once before saving any non-Claude entries. The table applies to all projects using that local configuration. PR runners have their own settings.
 
 ## Versioning
 
