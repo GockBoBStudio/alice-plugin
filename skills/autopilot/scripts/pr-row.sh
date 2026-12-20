@@ -137,7 +137,7 @@ commit_record() (
   record_plans HEAD "$pglob" "$row" "$tmp" || exit 1
   [ "${#changed[@]}" -gt 0 ] || exit 1
   rm -f "$tmp" "$tmp.base"
-  git commit -q -m "완료 기록: $row" -m "Row: $row" -- "${changed[@]}" || exit 1
+  git commit -q -m "Record completion: $row" -m "Row: $row" -- "${changed[@]}" || exit 1
   trap - EXIT
 )
 is_plan_path() ( set -f; for g in $pglob; do case "$1" in $g) exit 0 ;; esac; done; exit 1 )
@@ -247,7 +247,7 @@ case "$cmd" in
     fi
     # Complete the staged target merge first so the commit hook sees the tree that was checked.
     if [ -n "$pending" ]; then
-      merge_commit "대상 반영: origin/$target" ||
+      merge_commit "Sync target: origin/$target" ||
         die "The commit hook rejected the target merge. The merge remains staged. Check that row-check.sh $row verified this tree."
       tip=$(git -C "$wt" rev-parse HEAD)
       say "Merge commit ${tip:0:12} completed the staged merge from origin/$target"
@@ -489,7 +489,7 @@ case "$cmd" in
       echo "pr-row: Merge from origin/$target conflicted and was aborted: $(echo $left). The main agent decides whether to try dispatch.sh --fix once or place the row on hold-blocked." >&2
       exit 3
     fi
-    if ! merge_commit "대상 반영: origin/$target"; then
+    if ! merge_commit "Sync target: origin/$target"; then
       # A hook can reject an unchecked tree. Leave the merge staged for submit after the check passes.
       if git -C "$wt" rev-parse -q --verify MERGE_HEAD >/dev/null && [ -z "$(git -C "$wt" diff --name-only)" ]; then
         rs set "$row" status=in-progress || exit 2

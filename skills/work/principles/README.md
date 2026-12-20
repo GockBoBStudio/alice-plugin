@@ -8,7 +8,7 @@ The original 13 principles come from [pstack in cursor/plugins](https://github.c
 
 ## How briefs include principles
 
-- [principles.tsv](../principles.tsv) selects a bundle by row `kind:` (feature `기능`, bug `버그`, refactor `리팩터`, operations `운영`, default `기본`). The common bundle (`공통`) comes first. Each principle appears once.
+- [principles.tsv](../principles.tsv) selects a bundle by row `kind:` (`feature`, `bug`, `refactor`, `ops`, `default`). The `common` bundle comes first. Each principle appears once.
 - `brief.sh` strips frontmatter and converts each `# Title` to `### Title`.
 - Briefs record source hashes. Editing a file changes its hash so dispatch rebuilds briefs that include it.
 

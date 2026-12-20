@@ -21,7 +21,7 @@ Write reports and questions in the user's language. If unknown, match the plan r
 
 ## Principle bundles
 
-[principles.tsv](principles.tsv) maps `kind:` values to [principles](principles/README.md). The common bundle (`공통`) always includes laziness-protocol, sequence-verifiable-units and prove-it-works. Missing kinds use the default bundle.
+[principles.tsv](principles.tsv) maps `kind:` values to [principles](principles/README.md). The `common` bundle always includes laziness-protocol, sequence-verifiable-units and prove-it-works. Missing kinds use the default bundle.
 
 ## Self-review and independent review
 

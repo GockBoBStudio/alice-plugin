@@ -19,7 +19,7 @@
 # Exit 0 on success.
 #      1 on check failure that can be retried after rework.
 #      3 for environment setup or diagnosis errors. Do not increment check_fails.
-#      10 for a project prerequisite marker, "alice: 전제 없음: <reason>". Do not increment check_fails.
+#      10 for a project prerequisite marker, "alice: missing prerequisite: <reason>". Do not increment check_fails.
 #      12 when the same issue fails twice or consecutive failures reach the cap (default 5).
 #         Park the row with abort-row.sh <row> --park and proceed to an independent row.
 #      2 for usage, configuration, state or launch errors. Do not increment check_fails.

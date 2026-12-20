@@ -96,7 +96,7 @@ Keep §3 steps 1–2 (delegate, confirm changes, commit). Run no `check` or `ful
 ## 4. Stops and circuit breakers
 
 - **Environment ERROR**. For failed setup or diagnostics relay the output tail reason verbatim. Ask humans to supply machine prerequisites such as SDKs or hardware. For repository tools advise fixing the install command called by `env setup` on the row branch (configuration keys come from target). Restore the environment and retry from the failed step without code rework (`--fix`). Leave FAIL counts unchanged. Use hold-blocked after two consecutive ERRORs.
-- **Missing prerequisite ESCALATE**. Relay `alice: 전제 없음: <reason>` verbatim and ask whether to supply the machine prerequisite or change acceptance. Set hold-decision and exclude from rework and FAIL counts. See [verdict rules](../review/verdict.md#environment-errors-and-missing-prerequisites).
+- **Missing prerequisite ESCALATE**. Relay `alice: missing prerequisite: <reason>` verbatim and ask whether to supply the machine prerequisite or change acceptance. Set hold-decision and exclude from rework and FAIL counts. See [verdict rules](../review/verdict.md#environment-errors-and-missing-prerequisites).
 - Avoid external effects (push, deploy, publish, pay, external transfers, destructive deletion). In PR mode only `pr-row.sh` actions are exceptions. Jobs or humans merge.
 - Trip the breaker after two failures for the same issue (`fail-sig.sh`) or five consecutive failures across issues. On exit 12 from `row-check.sh`, `verdict.sh` or `pr-row.sh wait`, set `hold-blocked(<cause>)`, run `abort-row.sh <row> --park` and proceed with an independent row.
 - If no rows can run, go to §6. On insufficient quota (dispatch exit 30) wait per [executor guidance](executors.md) and resume.
@@ -109,7 +109,7 @@ Keep §3 steps 1–2 (delegate, confirm changes, commit). Run no `check` or `ful
 - Use only `dispatch.sh` for new work, resumes, fixes and handoffs. See its header and `executors.md` for exit handling.
 - Supply row-specific instructions via `--fix <file>` for repairs or `--brief <file>` to append to the initial `brief.sh` output. Create a fresh `mktemp -d` directory each time.
 - Non-Claude executors lack CLAUDE.md, memory and conversation context. Include applicable instructions verbatim in cautions for recurring rules or `--brief` for one row.
-- Immediately add user cautions to the `cautions` file as `- [유효] <date> <original text>`. Describe the desired outcome and procedure.
+- Immediately add user cautions to the `cautions` file as `- [active] <date> <original text>`. Describe the desired outcome and procedure.
 
 ## 6. Completion and reporting
 
