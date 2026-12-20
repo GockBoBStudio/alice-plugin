@@ -258,9 +258,10 @@ remove_hit() {
   while IFS= read -r p; do [ -n "$p" ] && under "$xl" "$p" && { echo "$p"; return; }; done <<< "$PROT_AP"
 }
 
-# git_verdict <subcommand> <hooksPath> <no-verify> <branch -D> <subagent 0|1> prints a denial reason or nothing.
+# git_verdict <subagent 0|1> <directory> <git facts...> prints a denial reason or nothing.
 git_verdict() {
-  local sc="$1"
+  local sub="$1" dir="$2" sc="$3" action="${7:-}" target current dest
+  shift 2
   if [ "$2" = 1 ]; then
     case "$sc" in
       commit|merge|push|am|rebase|cherry-pick|revert|pull) echo "git -c core.hooksPath is blocked for writes. Keep verification hooks enabled and run make verify for a stamp before committing."; return 0 ;;
@@ -268,9 +269,32 @@ git_verdict() {
   fi
   if [ "$3" = 1 ]; then echo "--no-verify is blocked. Run make verify for a stamp and commit with hooks enabled."; return 0; fi
   if [ "$4" = 1 ]; then echo "git branch -D is blocked. Confirm the branch merged and use git branch -d. Ask the user before deleting an unmerged branch."; return 0; fi
-  if [ "$5" = 1 ]; then
+  if [ "$sub" = 1 ]; then
     case "$sc" in commit|push|merge) echo "Subagent git $sc is blocked. The main session runs checks and review before committing, pushing or merging. Leave the changes in the worktree and report them."; return 0 ;; esac
   fi
+  case "$action" in
+    force|delete|all) echo "Unsafe git push ($action) is blocked. Push only the row branch with pr-row.sh."; return ;;
+    dest|hard) ;;
+    *) return 0 ;;
+  esac
+  target=$(git -C "$dir" worktree list --porcelain 2>/dev/null | awk '/^$/{exit} /^branch /{print substr($0, 8); exit}')
+  [ -n "$target" ] || return 0
+  current=$(git -C "$dir" symbolic-ref -q HEAD 2>/dev/null)
+  if [ "$action" = hard ]; then
+    if [ "$current" = "$target" ]; then echo "git reset --hard is blocked on $target."; fi
+    return 0
+  fi
+  shift 5
+  for dest in "$@"; do
+    if [ "$dest" = HEAD ]; then
+      git -C "$dir" rev-parse --verify -q HEAD >/dev/null 2>&1 || continue
+      dest="$current"
+    fi
+    if [[ "$target" == $dest || "${target#refs/heads/}" == $dest ]]; then
+      echo "Direct git push to $target is blocked. Use pr-row.sh or merge-row.sh."
+      return 0
+    fi
+  done
   return 0
 }
 
@@ -303,9 +327,10 @@ hook_main() {
       fs=$(printf '%s\n' "$cmd" | facts "$dir") || return 1
       while IFS="$RS" read -r kind dir full core extra; do
         [ -n "$kind" ] || continue
+        if [ "$kind" = admin ]; then emit_deny "gh pr merge --admin is blocked. Use the normal PR review path."; return $?; fi
         if [ "$kind" = git ]; then
           IFS="$US" read -r -a g <<< "$extra"
-          why=$(git_verdict "${g[0]:-}" "${g[1]:-0}" "${g[2]:-0}" "${g[3]:-0}" "$sub")
+          why=$(git_verdict "$sub" "$dir" "${g[@]}")
           [ -z "$why" ] || { emit_deny "$why"; return $?; }
           continue
         fi
