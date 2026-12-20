@@ -7,17 +7,18 @@
 # Validate hold prefixes and row IDs using the same requirements as init.sh.
 # Detect duplicate IDs across plan files and missing accept or depends fields.
 # Check dependency IDs, caps vocabulary and optional grade (high, mid or low). dispatch.sh can supply an omitted grade.
-# Print file:line: reason per invalid row. Missing plan matches are allowed for projects that keep plans outside the repository.
+# Print file:line: reason per invalid row. Missing plan matches are allowed without --dir, or when --dir is a Git top level, for projects that keep plans outside the repository.
+# An explicit --dir falls back to plan_*.md files directly in that directory when the glob matches nothing. A non-top-level --dir with no plan file fails.
 # Exit 0 on success, 1 for format errors or 2 for configuration errors.
 main() {
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
 die() { echo "plan-lint: $*" >&2; exit 2; }
-root=""; dir=""
+root=""; dir=""; dir_set=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --root) [ $# -ge 2 ] || die "--root requires a directory"; root="$2"; shift 2 ;;
-    --dir) [ $# -ge 2 ] || die "--dir requires a directory"; dir="$2"; shift 2 ;;
+    --dir) [ $# -ge 2 ] || die "--dir requires a directory"; dir="$2"; dir_set=1; shift 2 ;;
     *) die "Unknown argument $1" ;;
   esac
 done
@@ -29,6 +30,9 @@ local_files=()
 local IFS=
 shopt -s nullglob
 for f in $glob; do [ -f "$f" ] && local_files+=("$f"); done
+if [ "${#local_files[@]}" -eq 0 ] && [ -n "$dir_set" ]; then
+  for f in plan_*.md; do [ -f "$f" ] && local_files+=("$f"); done
+fi
 shopt -u nullglob
 roadmap=docs/autopilot/roadmap.md
 if [ -f "$roadmap" ]; then
@@ -37,7 +41,17 @@ if [ -f "$roadmap" ]; then
     [ -z "$path" ] || printf '%s\n' "${local_files[@]}" | grep -Fxq -- "$path" || { echo "$roadmap: Missing plan file $path" >&2; exit 1; }
   done <<< "$links"
 fi
-[ "${#local_files[@]}" -gt 0 ] || { echo "plan-lint: No plan files match $glob in $dir. Nothing to check." >&2; exit 0; }
+if [ "${#local_files[@]}" -eq 0 ]; then
+  if [ -n "$dir_set" ]; then
+    top=$(git rev-parse --show-toplevel 2>/dev/null) || top=""
+    if [ -z "$top" ] || [ "$(pwd -P)" != "$(cd "$top" && pwd -P)" ]; then
+      echo "plan-lint: No plan files in $dir" >&2
+      exit 1
+    fi
+  fi
+  echo "plan-lint: No plan files match $glob in $dir. Nothing to check." >&2
+  exit 0
+fi
 check=$("$here/ap-config.sh" --root "$root" --optional check) || exit 2
 prmode=$("$here/ap-config.sh" --root "$root" --optional "review env") || exit 2
 suspects=$(CHECK="$check" PRMODE="$prmode" awk -v vocab="$("$here/caps.sh" vocab)" '
