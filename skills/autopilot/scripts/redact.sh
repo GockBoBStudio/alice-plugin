@@ -1,5 +1,5 @@
 #!/bin/bash
-# Filter stdin, or publish a sanitized copy of a review directory.
+# Filter stdin (--json: parse stdin as JSON and mask its strings), or publish a sanitized copy of a review directory.
 main() {
 exec python3 -I - "$@" 3<&0 <<'PY'
 import json
@@ -19,9 +19,11 @@ def redact(text):
     text = assignment.sub(r"\1[REDACTED]", text)
     return token.sub("[REDACTED]", text)
 
+root = dest = None
+
 def sanitize(value):
     if isinstance(value, str):
-        if value.startswith(str(root) + "/"):
+        if root and value.startswith(str(root) + "/"):
             value = str(dest) + value[len(str(root)):]
         return redact(value)
     if isinstance(value, list):
@@ -30,9 +32,14 @@ def sanitize(value):
         return {redact(k): sanitize(v) for k, v in value.items()}
     return value
 
-if len(sys.argv) == 1:
+if sys.argv[1:] in ([], ["--json"]):
     with open(3, encoding="utf-8", errors="replace") as source:
-        sys.stdout.buffer.write(redact(source.read()).encode())
+        data = source.read()
+    if len(sys.argv) == 2:
+        data = json.dumps(sanitize(json.loads(data)), ensure_ascii=False) + "\n"
+    else:
+        data = redact(data)
+    sys.stdout.buffer.write(data.encode(errors="replace"))
 else:
     root, dest = map(Path, sys.argv[1:])
     for path in root.rglob("*"):

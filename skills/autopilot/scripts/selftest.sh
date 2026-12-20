@@ -4898,6 +4898,44 @@ EOF
   jq '.qa.shots += [{"file":"qa/shots/../../../etc/passwd","caption":"x"},{"file":"qa/shots/none.png","caption":"y"}]' "$gs/linux/gate.json" > "$gs/q.t" && mv "$gs/q.t" "$gs/linux/gate.json"
   run judge --gates "$gs" >/dev/null 2>&1
   expect "Discard missing screenshots and paths outside qa/shots" 0 "" sh -c '! grep -q "passwd\|none.png" "$1"' _ "$o/prompt-Q1.md"
+  # Plant secrets in a QA run. Neither the gate artifact nor the comment carries them. A screenshot whose screen text holds one is withheld.
+  local fx="$sandbox/fake-x" fs="$sandbox/fake-qa-secret.sh"
+  mkdir -p "$fx"
+  printf '#!/bin/bash\nprintf "\\211PNG\\r\\n\\032\\nfake" > "${@: -1}"\n' > "$fx/import"
+  printf '#!/bin/bash\ncase "$1" in search) echo 7 ;; getwindowname) echo "Login KEY=plantedValue" ;; esac\n' > "$fx/xdotool"
+  # The url run waits for curl. Fake a ready app so the test does not depend on the runner having curl.
+  printf '#!/bin/bash\nexit 0\n' > "$fx/curl"
+  cat > "$fs" <<'EOF'
+#!/bin/bash
+cat > "$ALICE_QA_SHOTS/../prompt-seen"
+printf '\211PNG\r\n\032\nfake' > "$ALICE_QA_SHOTS/01-start.png"
+printf '\211PNG\r\n\032\nfake' > "$ALICE_QA_SHOTS/04-note.png"
+printf '\211PNG\r\n\032\nfake' > "$ALICE_QA_SHOTS/06-page.png"
+echo "- heading \"Welcome\"" > "$ALICE_QA_SHOTS/06-page.txt"
+echo "[ERROR] request failed AWS_SECRET_ACCESS_KEY=plantedValue" > "$ALICE_QA_SHOTS/06-page.console.txt"
+"$QA_SCREEN" shot 03-login > /dev/null
+echo "warning TOKEN=plantedValue" >&2
+printf '%s' "$FAKE_QA"
+EOF
+  chmod +x "$fx/import" "$fx/xdotool" "$fx/curl" "$fs"
+  run gate --platform linux >/dev/null 2>&1
+  jq --arg u "file://$o/gate-linux/gate.json" '.qa.setup = "echo API_TOKEN=plantedValue; sleep 30" | .qa.url = $u' "$o/gate-linux/gate.json" > "$o/q.t" && mv "$o/q.t" "$o/gate-linux/gate.json"
+  env PATH="$fx:$PATH" QA_SCREEN="$here/../../review/github/qa-screen.sh" ALICE_QA_NO_X=1 ALICE_QA_DESKTOP_WAIT=0 \
+    FAKE_QA='{"result":"defect","summary":"Login shows ghp_plantedValue1 -----BEGIN PRIVATE KEY----- plantedValue","findings":[{"claim":"KEY=plantedValue is visible"}],"shots":[{"file":"01-start.png","caption":"Initial screen"},{"file":"03-login.png","caption":"Login"},{"file":"04-note.png","caption":"Note sk-plantedValue2"},{"file":"06-page.png","caption":"Page"}]}' \
+    "$qa" --dir "$pv" --gate "$o/gate-linux" --claude-cmd "$fs" > "$sandbox/qa-secret.log" 2>&1
+  expect "qa.sh: a QA run with planted secrets still records its report" 0 "QA defect" cat "$sandbox/qa-secret.log"
+  expect "Withhold screenshots whose screen text or caption holds a secret and keep the clean one" 0 '["qa/shots/01-start.png"] ["03-login.png","04-note.png","06-page.png"] 01-start.png.' \
+    sh -c 'jq -r -c ".qa | \"\([.shots[].file]) \(.withheld)\"" "$1" | tr -d "\n"; printf " "; printf "%s." "$(ls "$2" | paste -sd, -)"' _ "$o/gate-linux/gate.json" "$o/gate-linux/qa/shots"
+  expect "Ask Claude to save page and console text beside each browser screenshot" 0 'browser_console_messages with filename "shots/<name>.console.txt"' cat "$o/gate-linux/qa/prompt-seen"
+  expect "Mask the report in gate.json and keep it valid JSON" 0 "Login shows [REDACTED] [REDACTED]|KEY=[REDACTED] is visible" jq -r '.qa | "\(.summary)|\(.findings[0].claim)"' "$o/gate-linux/gate.json"
+  expect "Mask the app log in the gate artifact" 0 "API_TOKEN=[REDACTED]" cat "$o/gate-linux/qa/app.log"
+  expect "No planted secret remains in the gate artifact or the step log" 1 "" grep -rl plantedValue "$o/gate-linux" "$sandbox/qa-secret.log"
+  gates linux; rm -f "$sandbox/ghs-api-x"
+  run judge --gates "$gs" >/dev/null 2>&1
+  expect "The comment says the screenshot was withheld" 0 'Screenshot `03-login.png` withheld' cat "$o/comment.md"
+  expect "Tell the reviewer the screenshot was withheld" 0 "- Screenshot 04-note.png: withheld" cat "$o/prompt-Q1.md"
+  expect "No planted secret reaches the comment or the reviewer prompt" 1 "" grep -l plantedValue "$o/comment.md" "$o/prompt-Q1.md"
+  expect "Upload only the clean screenshot" 0 "linux-01-start.png|" sh -c 'grep -o "linux-01-start.png" -m1 "$1" | head -1 | tr -d "\n"; printf "|"; ! grep -q "linux-0[34]-" "$1"' _ "$sandbox/ghs-api-x"
   run gate --platform linux >/dev/null 2>&1
   qrun '{"result":"defect","summary":"The saved confirmation did not appear","findings":[{"claim":"Clicking Save leaves the screen unchanged","screenshot":"01-start.png"}],"shots":[]}' >/dev/null 2>&1
   gates linux
@@ -4923,6 +4961,10 @@ EOF
   jq '.qa.setup = "exit 3"' "$o/gate-linux/gate.json" > "$o/q.t" && mv "$o/q.t" "$o/gate-linux/gate.json"
   ALICE_QA_DESKTOP_WAIT=1 qrun x >/dev/null 2>&1
   expect "qa.sh: record a QA error if the app exits immediately" 0 "App exited immediately" jq -r '.qa.error' "$o/gate-linux/gate.json"
+  run gate --platform linux >/dev/null 2>&1
+  jq '.qa.setup = "echo TOKEN=plantedValue; exit 3"' "$o/gate-linux/gate.json" > "$o/q.t" && mv "$o/q.t" "$o/gate-linux/gate.json"
+  ALICE_QA_DESKTOP_WAIT=1 qrun x >/dev/null 2>&1
+  expect "qa.sh: mask a secret quoted in a QA error" 0 "TOKEN=[REDACTED]" sh -c 'jq -r ".qa.error" "$1" | grep -o "TOKEN=\[REDACTED\]"; ! grep -rl plantedValue "$2"' _ "$o/gate-linux/gate.json" "$o/gate-linux"
   mkpr Q2 || { echo "FAIL Q2 PR"; fails=$((fails+1)); return; }
   expect "Route QA for macOS rows to macOS" 0 "qa=macos" run route
   run gate --platform linux >/dev/null 2>&1
@@ -4958,6 +5000,13 @@ EOF
   expect "qa-screen-ios.sh: preserve English, expand Hangul to compatibility jamo and send HID key codes" 0 "type General --udid ABC-123|type ㅇㅣㄹㅂㅏㄴ --udid ABC-123|key 40 --udid ABC-123" sh -c 'paste -sd "|" "$1"' _ "$fax/calls"
   rm -f "$fax/calls"; PATH="$fax:$PATH" ALICE_QA_SIM_UDID=ABC-123 "$here/../../review/github/qa-screen-ios.sh" type "괜찮은 닭" >/dev/null 2>&1
   expect "Check the decomposed job result" 0 "type ㄱㅗㅐㄴㅊㅏㄴㅎㅇㅡㄴ ㄷㅏㄹㄱ --udid ABC-123" cat "$fax/calls"
+  local fsim="$sandbox/fake-sim"; mkdir -p "$fsim/shots"
+  printf '#!/bin/bash\nprintf "\\211PNG\\r\\n\\032\\nfake" > "${@: -1}"\n' > "$fsim/xcrun"
+  printf '#!/bin/bash\necho "{\\"AXValue\\": \\"ghp_plantedValue3\\"}"\n' > "$fsim/axe"; chmod +x "$fsim/xcrun" "$fsim/axe"
+  expect "qa-screen-ios.sh: save the screen's UI text beside the screenshot for qa.sh to check" 0 "ghp_plantedValue3" \
+    sh -c 'PATH="$1:$PATH" ALICE_QA_SIM_UDID=ABC-123 ALICE_QA_SHOTS="$2" "$3" shot 05-x >/dev/null && cat "$2/05-x.txt"' _ "$fsim" "$fsim/shots" "$here/../../review/github/qa-screen-ios.sh"
+  printf '#!/bin/bash\nexit 1\n' > "$fsim/axe"
+  expect "qa-screen-ios.sh: fail the shot and keep no image when the UI text cannot be read" 1 "" sh -c 'PATH="$1:$PATH" ALICE_QA_SIM_UDID=ABC-123 ALICE_QA_SHOTS="$2" "$3" shot 06-y >/dev/null 2>&1; rc=$?; ls "$2" | grep -q 06-y && exit 9; exit $rc' _ "$fsim" "$fsim/shots" "$here/../../review/github/qa-screen-ios.sh"
   printf '#!/bin/bash\necho "Error: still starting" >&2; exit 1\n' > "$fax/axe"
   expect "qa-screen-ios.sh: ui exits 1 when AXe fails" 1 "" sh -c 'PATH="$1:$PATH" ALICE_QA_SIM_UDID=ABC-123 "$2" ui 2>/dev/null' _ "$fax" "$here/../../review/github/qa-screen-ios.sh"
   expect "qa-screen-ios.sh: reject unknown key names" 2 "" sh -c 'ALICE_QA_SIM_UDID=ABC-123 "$1" key 99 2>/dev/null' _ "$here/../../review/github/qa-screen-ios.sh"
