@@ -658,8 +658,15 @@ t_brief-sources() {
 
 t_skill-text() {
   local skill="$here/../../review/SKILL.md" ap="$here/../SKILL.md"
+  local work="$here/../../work/SKILL.md" qa_readme="$here/../../review/github/README.md"
+  local verify_rule='When the project has `qa setup`, every row that changes what users see must include `— verify: <scenario>` with concrete steps and an observable expected result.'
   expect "Autopilot links to the review skill" 0 "" grep -qF '../review/SKILL.md' "$ap"
   expect "Autopilot links to the work skill" 0 "" grep -qF '../work/SKILL.md' "$ap"
+  expect "Autopilot tells planners when and how to write a verify scenario" 0 "" grep -qF "$verify_rule" "$ap"
+  expect "Work tells executors when and how to write a verify scenario" 0 "" grep -qF "$verify_rule" "$work"
+  expect "The review README gives a good verify scenario" 0 "" grep -qF -- '- Good scenario — `— verify: ' "$qa_readme"
+  expect "The review README gives a bad verify scenario" 0 "" grep -qF -- '- Bad scenario — `— verify: ' "$qa_readme"
+  expect "The review README explains the verdict for a vague scenario" 0 "" grep -qF 'QA reports `blocked` and the review ends in `ERROR`' "$qa_readme"
   expect "Review starts without the executor conversation" 0 "" grep -qF 'Exclude the work session conversation' "$skill"
   expect "Review does not edit the code" 0 "" grep -qF 'Never edit code, commit or push' "$skill"
   expect "Include the comment review instruction" 0 "" grep -qF 'comment-audit.md' "$skill"
