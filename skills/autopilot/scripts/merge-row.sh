@@ -521,7 +521,7 @@ $left" >&2
       mg add -u -- "${plan_in[@]}" || fail4 "④ Could not stage the plan files written by status recording"
       if [ "$rc" -ne 0 ]; then
         # The legacy status command can request approval with exit 3 or a marker when make masks the exit.
-        if [ "$rc" -eq 3 ] || grep -qsE '^([^ :]+: )?사용자 승인 필요:' "$out_dir/output"; then
+        if [ "$rc" -eq 3 ] || grep -qsE '^([^ :]+: )?User approval required:' "$out_dir/output"; then
           fail4 "④ User approval required: add an approval line under row $row and retry the merge. Output: $out_dir"
         fi
         fail4 "④ Status recording exited $rc. Output: $out_dir"
