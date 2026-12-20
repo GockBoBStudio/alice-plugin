@@ -1,6 +1,6 @@
 ---
 name: init
-description: Set up autopilot and checks protecting design intent in a new project. Use for "/alice:init", "set up alice" or "apply autopilot to this project".
+description: Set up autopilot and checks protecting design intent or upgrade an existing review workflow. Use for "/alice:init", "set up alice" or "apply autopilot to this project".
 ---
 
 # Project setup
@@ -8,6 +8,9 @@ description: Set up autopilot and checks protecting design intent in a new proje
 Write review reports, PR verdict comments, final reports and questions in the user's language. If unknown, match the language of the plan rows.
 
 1. Run `scripts/detect.sh` in the project and work from `git_root`. Confirm the target repository if outside Git. Read `languages`, `build_tools`, `check_cmd`, `executor_tests`, `candidates` and `claude_sections`. For non-root modules combine manifest and CI commands into commands runnable from the root. Read existing `## autopilot` values with the sibling autopilot skill's `scripts/ap-config.sh`. Never source detection output in a shell.
+   - If `## autopilot` exists, skip first-time setup. Run `scripts/init.sh --upgrade` and relay retention advice and warnings. If no review workflow exists, go to step 6 only. For multiple matches, resolve which workflow to keep first.
+   - Compare legacy single-job with split. For unknown, ask which template to use and rerun with `--template split` or `--template hosted`. Show the diff with secrets redacted. Propose replacing the installed file in place, preserving required customizations. Verify split runner prerequisites per step 6 before switching. The user merges workflow changes.
+   - Follow **QA** for the target template even when current, then stop.
 2. Look for design rules in code, existing checks and documentation. Include detected module or data examples for each candidate.
    - Which layers must remain unaware of another layer's types or packages?
    - What should be extensible through data alone?
@@ -43,8 +46,13 @@ Write review reports, PR verdict comments, final reports and questions in the us
    - Suggest `t1 paths` for costly-to-reverse changes.
    - Make [PR CI](../review/github/README.md#creating-pr-ci) authoritative. Propose an existing job running `check` on every PR for `check runs`. Otherwise propose a PR CI workflow diff and job name using the selected Linux runner type with workflow-installed tools and no workflow-level path filters. Omit `check runs` if declined.
    - Reserve macOS runners for macOS-only jobs. Suggest `— caps: ios` or `gui-macos` only for those rows. Exclude deployment-only runners.
-   - For self-hosted UI apps describe optional [hands-on AI QA](../review/github/README.md#hands-on-ai-qa). If requested propose `qa setup` (launch a running app) and `qa url`. Add `— verify: <scenario>` only to rows requiring visual verification. Mention self-hosted if existing rows require hands-on AI QA.
-   - Add `--review-env github-pr` to step 5's init command (autopilot §3b). Repeating the same arguments on a configured project adds only that line.
+   - Follow **QA** below.
+   - Set `review env` to `github-pr` (autopilot §3b). For new projects repeat step 5 with `--review-env github-pr`.
    - Explain that human or paid acceptance requires a user `approved:` line even on PASS. Without branch protection instruct humans to merge only with a PASS check.
    - Explain `gh secret set CLAUDE_CODE_OAUTH_TOKEN -R <repo>` and [branch protection](../review/github/README.md#preparation). Hosted uses the default plugin commit. Set repository variable `ALICE_PLUGIN_REF` for a user-selected ref. For self-hosted verify runner registration, labels and installed plugin. Leave secret entry, remote registration and push to the user.
 7. From project root run `autopilot/scripts/ap-config.sh --check` and `autopilot/scripts/ap-start.sh`. Show the table and exit codes. Resolve configuration errors (2), missing session PID (3) or hook and state issues (10) per output. For new rows verify guardrails, cautions and acceptance via `brief.sh <row-id>`. Startup requires an initial commit. Record the setup diff on target using the project's commit procedure and recheck. New worktrees start there. Identify the first runnable row and suggest `/alice:autopilot`.
+
+## QA
+
+- Hosted: only explain that hands-on AI QA requires your own runners and the self-hosted split template.
+- Split UI apps: ask whether to enable [hands-on AI QA](../review/github/README.md#hands-on-ai-qa). If accepted, propose project-specific `## autopilot` settings: `qa setup` to launch the app, `qa url` for web, and `qa setup ios` to build, install and launch on the supplied simulator for iOS. Add `— verify: <scenario>` only to rows requiring visual verification.

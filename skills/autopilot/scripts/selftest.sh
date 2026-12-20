@@ -11,7 +11,7 @@ unset GITHUB_EVENT_PATH GITHUB_EVENT_NAME
 # Clear settings inherited from dispatch.sh before testing the main agent's behavior.
 unset GIT_CONFIG_PARAMETERS AUTOPILOT_GIT_COMMON_DIR AUTOPILOT_EXECUTOR AUTOPILOT_ROW XDG_CONFIG_HOME CLAUDE_PROJECT_DIR CODEX_HOME
 here=$(cd "$(dirname "$0")" && pwd)
-NAMES=(migrate-en environment row-commit ap-config changeset rowstate status status-json start brief brief-cautions brief-sources brief-check skill-text ap-run executor-hooks exec-tests dispatch dispatch-run dispatch-start claude-hook claude-quota review light verdict verdict-sink artifact-retention init-artifact-retention gh-review gh-review-pr gh-split gh-hosted plan-row pr-row merge merge-2 merge-record merge-record-2 merge-shrink doc-check row-check abort script-form script-live)
+NAMES=(migrate-en environment row-commit ap-config changeset rowstate status status-json start brief brief-cautions brief-sources brief-check skill-text ap-run executor-hooks exec-tests dispatch dispatch-run dispatch-start claude-hook claude-quota review light verdict verdict-sink artifact-retention init-artifact-retention init-upgrade gh-review gh-review-pr gh-split gh-hosted plan-row pr-row merge merge-2 merge-record merge-record-2 merge-shrink doc-check row-check abort script-form script-live)
 fails=0
 sandbox=""
 cleanup() { [ -n "$sandbox" ] && rm -rf "$sandbox"; }
@@ -2496,6 +2496,37 @@ YAML
   printf '%s\n' 'runs:' '  steps: [{uses: actions/upload-artifact@v4, with: {retention-days: 30}}]' > "$d/$a"
   git -C "$d" commit -qam flow
   expect "An inline step list cannot bypass retention" 1 "$a" "$check" "$d" HEAD~1 HEAD
+}
+
+t_init-upgrade() {
+  local d="$sandbox/project" templates="$here/../../review/github" preview="$sandbox/diff" kind
+  local file="$d/.github/workflows/alice-review.yml"
+  git init -q "$d"
+  mkdir -p "$d/.github/workflows"
+  good_md > "$d/CLAUDE.md"
+  upgrade() { "$here/../../init/scripts/init.sh" --root "$d" --upgrade "$@" > "$preview" 2> "$sandbox/advice"; }
+  cp "$templates/alice-review.yml" "$file"
+  expect "Preview legacy upgrade without setup" 0 "" upgrade
+  expect "Identify the single job" 0 "" grep -qx '.github/workflows/alice-review.yml: legacy' "$preview"
+  expect "Remove the old job" 0 "" grep -qx -- '-  review:' "$preview"
+  expect "Offer split QA" 0 "" grep -q '^+ *"[^"]*/qa[.]sh" --dir ' "$preview"
+  expect "Leave the installed workflow untouched" 0 "" cmp "$file" "$templates/alice-review.yml"
+  expect "Keep retention advice on upgrade" 0 "" grep -q 'artifact and log retention limit' "$sandbox/advice"
+  for kind in split hosted; do
+    cp "$templates/alice-review-$kind.yml" "$file"
+    echo '# project customization' >> "$file"
+    expect "Preview customized $kind" 0 "" upgrade
+    expect "Identify $kind regardless of filename" 0 "" grep -qx ".github/workflows/alice-review.yml: $kind" "$preview"
+    expect "Compare with current $kind" 0 "" grep -qxF "+++ skills/review/github/alice-review-$kind.yml" "$preview"
+    expect "Show local changes" 0 "" grep -qx -- '-# project customization' "$preview"
+  done
+  printf '%s\n' 'env:' '  API_TOKEN: private-placeholder' 'jobs: {}' > "$file"
+  expect "Inspect an unfamiliar workflow" 0 "" upgrade
+  expect "Report unknown" 0 "" grep -qx '.github/workflows/alice-review.yml: unknown' "$preview"
+  expect "Avoid guessing a replacement" 1 "" grep -q '^+++' "$preview"
+  expect "Compare unknown after selection" 0 "" upgrade --template hosted
+  expect "Hide literal credentials in the preview" 1 "" grep -qF 'private-placeholder' "$preview"
+  expect "Use selected template" 0 "" grep -qxF '+++ skills/review/github/alice-review-hosted.yml' "$preview"
 }
 
 t_init-artifact-retention() {

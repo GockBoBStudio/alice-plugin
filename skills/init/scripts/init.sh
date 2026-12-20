@@ -1,4 +1,5 @@
 #!/bin/sh
+# init.sh [--root DIR] --upgrade [--template split|hosted]
 # init.sh [--root DIR] [--apply] [--name NAME] [--check-cmd CMD] [--env-prep CMD] [--env-doctor CMD] [--executor-tests PREFIXES] [--review-env local|github-pr]
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
@@ -18,7 +19,10 @@ from pathlib import Path
 here, stage = map(Path, sys.argv[1:3])
 parser = argparse.ArgumentParser()
 parser.add_argument("--root", default=".")
-parser.add_argument("--apply", action="store_true")
+mode = parser.add_mutually_exclusive_group()
+mode.add_argument("--apply", action="store_true")
+mode.add_argument("--upgrade", action="store_true")
+parser.add_argument("--template", choices=["split", "hosted"])
 parser.add_argument("--name", default="setup")
 parser.add_argument("--plan-file")
 parser.add_argument("--check-cmd")
@@ -74,6 +78,90 @@ def section(doc, title, addition):
         return doc[:match.end()] + separator + extra + newline + doc[match.end():]
     return doc + (newline * 2 if doc else "") + heading + newline + extra
 
+
+def retention_advice():
+    print("Set the GitHub Actions artifact and log retention limit to 7 days or less in repository or organization settings.", file=sys.stderr)
+    retention = subprocess.run([sys.executable, "-I", scripts / "artifact-retention.py", root],
+                               stdout=subprocess.PIPE, text=True, errors="replace")
+    if retention.returncode == 1:
+        print("Warning: Existing Actions uploads need shorter retention.", file=sys.stderr)
+    elif retention.returncode:
+        print("Warning: Could not scan Actions artifact retention.", file=sys.stderr)
+    if retention.stdout:
+        print(retention.stdout, end="", file=sys.stderr)
+
+
+def review_template(content):
+    jobs = set(re.findall(r"^  ([\w-]+):[ \t]*(?:#.*)?\r?$", content.partition("\njobs:")[2], re.M))
+    runners = re.findall(r"^ +runs-on: +([^#\r\n]+)", content, re.M)
+    if "gh-review.sh" in content and runners:
+        if all("self-hosted" in runner for runner in runners):
+            if {"route", "judge"} <= jobs:
+                return "split"
+            if jobs == {"review"}:
+                return "legacy"
+        if {"route", "judge"} <= jobs and all(re.match(r"(ubuntu|macos)-", r) for r in runners):
+            return "hosted"
+    return "unknown"
+
+
+def preview_lines(diff):
+    sensitive = re.compile(r"""(?i)(?:token|key|secret|password|authorization|credential)s?["']?\s*[:=]|\bbearer\s|\b(?:gh[pousr]_|github_pat_|sk-)""")
+    private_key = False
+    for line in diff:
+        if not line.startswith("-"):
+            yield line
+            continue
+        if "-----BEGIN " in line and "PRIVATE KEY-----" in line:
+            private_key = True
+        if private_key or sensitive.search(line):
+            yield "-[redacted]\n"
+        else:
+            yield line
+        if "-----END " in line and "PRIVATE KEY-----" in line:
+            private_key = False
+
+
+def review_upgrade():
+    workflows = project_file(".github/workflows")
+    candidates = {}
+    for path in sorted(workflows.glob("*.y*ml")):
+        if path.suffix not in (".yaml", ".yml"):
+            continue
+        content = read(project_file(path.relative_to(root)))
+        if path.stem.startswith("alice-review") or "gh-review.sh" in content:
+            candidates[path.relative_to(root)] = content
+    if not candidates:
+        print("No alice review workflow installed")
+        return
+    if len(candidates) > 1:
+        parser.error("Multiple review workflows: " + ", ".join(map(str, candidates)))
+    path, content = candidates.popitem()
+    source = review_template(content)
+    print(f"{path}: {source}")
+    target = "split" if source == "legacy" else source
+    if source == "unknown":
+        if not args.template:
+            print("Choose --template split or --template hosted to compare")
+            return
+        target = args.template
+    template = Path(f"skills/review/github/alice-review-{target}.yml")
+    current = (plugin_root / template).read_bytes().decode()
+    print(f"Compare with {template}")
+    if content == current:
+        print("Already current")
+    else:
+        diff = difflib.unified_diff(content.splitlines(True), current.splitlines(True),
+                                    fromfile=str(path), tofile=str(template))
+        sys.stdout.writelines(preview_lines(diff))
+
+
+if args.upgrade:
+    retention_advice()
+    review_upgrade()
+    sys.exit(0)
+if args.template:
+    parser.error("--template requires --upgrade")
 
 md = project_file("CLAUDE.md")
 original = read(md)
@@ -254,16 +342,7 @@ if args.apply:
             directory.rmdir()
         raise
 
-print("Set the GitHub Actions artifact and log retention limit to 7 days or less in repository or organization settings.", file=sys.stderr)
-retention = subprocess.run([sys.executable, "-I", scripts / "artifact-retention.py", root],
-                           stdout=subprocess.PIPE, text=True, errors="replace")
-if retention.returncode == 1:
-    print("Warning: Existing Actions uploads need shorter retention.", file=sys.stderr)
-elif retention.returncode:
-    print("Warning: Could not scan Actions artifact retention.", file=sys.stderr)
-if retention.stdout:
-    print(retention.stdout, end="", file=sys.stderr)
-
+retention_advice()
 print(f"Plugin root: {plugin_root}", file=sys.stderr)
 print("Suggested Claude Code settings for this machine (the status line is optional)", file=sys.stderr)
 claude_settings = {
