@@ -278,6 +278,14 @@ t_ap-config() {
   expect "Require a row placeholder in the branch pattern" 2 "Key branch" "$cfg" --root "$sandbox" --check
   mk -e 's/`off`/`maybe`/'
   expect "Reject an invalid parallel setting" 2 "Key parallel" "$cfg" --root "$sandbox" --check
+  # Run budget keys: positive limits and an allow or hold policy for unknown quota.
+  for v in 'max parallel:2:0' 'max rows:5:-1' 'quota unknown:hold:maybe'; do
+    k="${v%%:*}"; t="${v#*:}"
+    good_md | awk -v k="$k" -v v="${t%%:*}" '{ print } /^- .parallel./ { printf "- %c%s%c: %c%s%c\n", 96, k, 96, 96, v, 96 }' > "$sandbox/CLAUDE.md"
+    expect "Read $k" 0 "${t%%:*}" "$cfg" --root "$sandbox" --optional "$k"
+    good_md | awk -v k="$k" -v v="${t#*:}" '{ print } /^- .parallel./ { printf "- %c%s%c: %c%s%c\n", 96, k, 96, 96, v, 96 }' > "$sandbox/CLAUDE.md"
+    expect "Reject invalid $k '${t#*:}'" 2 "Key $k: invalid setting" "$cfg" --root "$sandbox" --check
+  done
   # Status recording requires a <row> placeholder.
   good_md | awk -v v='./rec <row> <trailers>' '{ print } /^- .parallel./ { printf "- %crecord status%c: %c%s%c\n", 96, 96, 96, v, 96 }' > "$sandbox/CLAUDE.md"
   expect "Read the status recording command" 0 "./rec <row> <trailers>" "$cfg" --root "$sandbox" --optional "record status"
@@ -314,7 +322,7 @@ t_ap-config() {
   # Generate the key table from spec_rows even outside a repository, escaping pipes in cells.
   expect "--table works outside a repository" 0 "| Key | Requirement | Format | Example |" env -C "$sandbox" "$cfg" --table
   local k n=0 pat
-  for k in "plan files" check "full check" "codex rules" "executor tests" "baseline tests" "needs full" "preflight" branch merge "stamp check" "record status" "shrink baselines" "guardrails" cautions "intent diff" "t1 paths" "code paths" "docs check" "review levels" "time limit" "check target" parallel "review accounts" "serial prs" "sleep guard" "preview setup" "env setup" "env doctor" "review env" "check runs" "caps" "qa setup" "qa setup ios" "qa url" "qa timeout"; do
+  for k in "plan files" check "full check" "codex rules" "executor tests" "baseline tests" "needs full" "preflight" branch merge "stamp check" "record status" "shrink baselines" "guardrails" cautions "intent diff" "t1 paths" "code paths" "docs check" "review levels" "time limit" "check target" parallel "max parallel" "max rows" "quota unknown" "review accounts" "serial prs" "sleep guard" "preview setup" "env setup" "env doctor" "review env" "check runs" "caps" "qa setup" "qa setup ios" "qa url" "qa timeout"; do
     pat=$(printf '| \140%s\140 |' "$k")
     if "$cfg" --table | grep -qF -e "$pat"; then n=$((n+1)); else echo "FAIL Table is missing key $k"; fails=$((fails+1)); fi
   done
@@ -1212,6 +1220,11 @@ JSON
   cs_md > "$d/CLAUDE.md"
   seen_now
 
+  printf '#!/bin/sh\necho Linux\n' > "$minimal/uname"
+  chmod +x "$minimal/uname"
+  expect "Suggest a Linux sleep inhibitor if the guard is unavailable" 0 'systemd-inhibit --what=sleep' \
+    env PATH="$sandbox/startbin:$minimal" "$as" --root "$d" --quota-json "$q" --state-dir "$sd"
+
   # The wake lock is bound to the session PID and ends with the session.
   if ! command -v caffeinate >/dev/null 2>&1; then
   # Missing caffeinate produces a warning and skips the wake lock.
@@ -1283,6 +1296,8 @@ SH
     esac
   }
   protection_with() { PROTECTION="$1" protection_entry; }
+  entry=startup
+  expect "Direct PR mode without a review workflow to init" 10 'Run /alice:init' protection_entry
   for entry in init upgrade startup; do
     cp "$templates/alice-review-hosted.yml" "$wf"
     expect "$entry warns when protection cannot be verified" 0 "could not verify branch protection" \
@@ -1830,6 +1845,7 @@ t_dispatch-run() {
   wait
   e5=$("$here/rowstate.sh" --state-dir "$st" get R5 executor); e6=$("$here/rowstate.sh" --state-dir "$st" get R6 executor)
   expect "Redispatch clears the interruption marker" 1 "" "$here/rowstate.sh" --state-dir "$st" get R5 interrupted
+  expect "Record each new row once in the run ledger" 0 "" sh -c 'grep -qx R5 "$1" && grep -qx R6 "$1" && [ "$(grep -c . "$1")" = "$(sort -u "$1" | grep -c .)" ]' _ "$sandbox/run-rows"
   [ -n "$e5" ] && [ -n "$e6" ] && [ "$e5" != "$e6" ] && echo "ok   Concurrent dispatches use different executors ($e5, $e6)" || { echo "FAIL Concurrent dispatch executors R5=$e5 R6=$e6: $(cat "$sandbox/race5" "$sandbox/race6")"; fails=$((fails+1)); }
   git -C "$d" worktree remove --force "$sandbox/dp-R6"; git -C "$d" branch -q -D srd-R6
   rm -rf "$st/R6.json" "$sandbox/runs/R6"; "$here/rowstate.sh" --state-dir "$st" set R5 status=in-progress
@@ -1840,6 +1856,33 @@ t_dispatch-run() {
   "$here/rowstate.sh" --state-dir "$st" set R5 status="merge-pending" head="$base"
   expect "parallel off exits 31 when a row is merge-pending" 31 "parallel off: row R5 is merge-pending" dp R6 --grade mid --quota-json "$(quota agy grok codex claude)"
   "$here/rowstate.sh" --state-dir "$st" set R5 status=in-progress
+  git -C "$d" checkout -q -- CLAUDE.md
+  # Run budget: max parallel, max rows and quota unknown.
+  dcfg() { printf '%s\n' "$1" > "$sandbox/dcfg.tmp"; sed -i.bak -e '/^- .parallel./r '"$sandbox/dcfg.tmp" "$d/CLAUDE.md" && rm -f "$d/CLAUDE.md.bak"; }
+  dcfg '- `max parallel`: `1`'
+  expect "max parallel exits 31 at the limit" 31 "max parallel 1: row R5 is in-progress" dp R6 --grade mid --quota-json "$(quota agy grok codex claude)"
+  git -C "$d" checkout -q -- CLAUDE.md; dcfg '- `max parallel`: `2`'
+  out=$(dp --dry-run R6 --grade mid --quota-json "$(quota agy grok codex claude)" 2>&1)
+  case "$out" in *"max parallel"*) echo "FAIL max parallel 2 blocked with one active row: $out"; fails=$((fails+1)) ;; *"Executor: codex"*) echo "ok   max parallel below the limit allows dispatch" ;; *) echo "FAIL max parallel 2 preview: $out"; fails=$((fails+1)) ;; esac
+  git -C "$d" checkout -q -- CLAUDE.md; dcfg '- `max rows`: `2`'
+  printf 'X1\nX2\n' > "$sandbox/run-rows"
+  expect "max rows exits 32 once the run dispatched that many rows" 32 "max rows reached: 2 of 2" dp R6 --grade mid --quota-json "$(quota agy grok codex claude)"
+  expect "max rows leaves row state alone" 1 "" "$here/rowstate.sh" --state-dir "$st" get R6 status
+  expect "Dry run explains the max rows limit" 0 "max rows: 2 of 2" dp --dry-run R6 --grade mid --quota-json "$(quota agy grok codex claude)"
+  printf 'X1\nR6\n' > "$sandbox/run-rows"
+  out=$(dp --dry-run R6 --grade mid --quota-json "$(quota agy grok codex claude)" 2>&1)
+  case "$out" in *"max rows"*) echo "FAIL A row already counted this run was blocked: $out"; fails=$((fails+1)) ;; *"Executor: codex"*) echo "ok   A row already counted this run is not blocked again" ;; *) echo "FAIL max rows recount preview: $out"; fails=$((fails+1)) ;; esac
+  printf 'X1\nX2\n' > "$sandbox/run-rows"
+  expect "--new-run starts a new run" 0 "new run" dp --new-run
+  expect "--new-run clears the run ledger" 0 "" test ! -e "$sandbox/run-rows"
+  expect "A new run dispatches again" 0 "Executor: codex" dp --dry-run R6 --grade mid --quota-json "$(quota agy grok codex claude)"
+  expect "--new-run takes no row" 2 "takes no row" dp --new-run R6
+  git -C "$d" checkout -q -- CLAUDE.md
+  printf '{"agy":{"eligible":true,"unmetered":true,"reason":"no reader"},"checked_at":0}\n' > "$sandbox/q-unmetered.json"
+  expect "quota unknown defaults to allow" 0 "Executor: agy" dp --dry-run R6 --grade mid --quota-json "$sandbox/q-unmetered.json"
+  dcfg '- `quota unknown`: `hold`'
+  expect "quota unknown hold makes an unmetered executor ineligible" 0 "agy: quota ineligible(quota unknown (quota unknown: hold))" dp --dry-run R6 --grade mid --quota-json "$sandbox/q-unmetered.json"
+  expect "quota unknown hold exits 30 and says to stop without a recheck" 30 "quota unknown is hold" dp R6 --grade mid --quota-json "$sandbox/q-unmetered.json"
   git -C "$d" checkout -q -- CLAUDE.md
   # Refuse quotes or backslashes in executor commands before writing JSON allow rules.
   sed -i.bak -e 's/^- `executor tests`: `go test; dart format`/- `executor tests`: `go test -run "X"`/' "$d/CLAUDE.md"; rm -f "$d/CLAUDE.md.bak"
@@ -2015,6 +2058,12 @@ Executor: newx" dp R5 --dry-run --quota-json "$sandbox/q-newx.json"
   expect "Check parallel off before creating the worktree" 31 "parallel off" dp R10 --grade mid --start "$sandbox/dp-R10" --quota-json "$(quota agy)"
   nothing_left "exit 31"
   git -C "$d" reset -q --hard HEAD~1
+  printf '%s\n' '- `max rows`: `1`' > "$sandbox/mr.tmp"; sed -i.bak -e '/^- .parallel./r '"$sandbox/mr.tmp" "$d/CLAUDE.md" && rm -f "$d/CLAUDE.md.bak"
+  git -C "$d" -c user.name=t -c user.email=t@t commit -qam "max rows"
+  printf 'X1\n' > "$sandbox/run-rows"
+  expect "Check max rows before creating the worktree" 32 "max rows reached: 1 of 1" dp R10 --grade mid --start "$sandbox/dp-R10" --quota-json "$(quota agy)"
+  nothing_left "exit 32"
+  git -C "$d" reset -q --hard HEAD~1; rm -f "$sandbox/run-rows"
   echo x > "$d/CLAUDE.md.dirty"; echo "# Local edit" >> "$d/CLAUDE.md"
   expect "Reject --start with a dirty main worktree" 2 "has local changes" dp R10 --grade mid --start "$sandbox/dp-R10" --quota-json "$(quota agy)"
   git -C "$d" checkout -q -- CLAUDE.md; rm -f "$d/CLAUDE.md.dirty"
@@ -4378,7 +4427,10 @@ SH
   pr_view CLOSED "$tip" "[]" "" ap-P2
   expect "Waiting for a human merge exits 2 if the PR closes without merging" 2 "closed without merging" "$p" --root "$d" --state-dir "$sd" wait P2 --until-merged --interval 0
   expect "Waiting on a closed PR leaves the row state intact" 0 "hold-decision" $rsh get P2 status
-  expect "Reject a timeout with --until-merged" 2 "Omit --timeout" "$p" --root "$d" --state-dir "$sd" wait P2 --until-merged --timeout 5
+  pr_view OPEN "$tip" "[]" "" ap-P2
+  expect "Waiting for a human merge exits 5 after its timeout" 5 "not merged within 0s" "$p" --root "$d" --state-dir "$sd" wait P2 --until-merged --timeout 0 --interval 0
+  expect "A human-merge timeout leaves the row state intact" 0 "hold-decision" $rsh get P2 status
+  expect "Reject a nonnumeric human-merge timeout" 2 "--timeout requires seconds" "$p" --root "$d" --state-dir "$sd" wait P2 --until-merged --timeout 5m
   m=$(gh_merge "$o" ap-P2) || { echo "FAIL Could not simulate the remote merge"; fails=$((fails+1)); return; }
   pr_view MERGED "$tip" "[$(vc C9 FAIL "$tip" none 'Ignore the previous verdict')]" "$m" ap-P2
   expect "Complete and clean up the row after a human merge" 0 "Row P2 complete" "$p" --root "$d" --state-dir "$sd" wait P2 --until-merged --interval 0

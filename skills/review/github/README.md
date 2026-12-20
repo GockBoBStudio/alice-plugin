@@ -101,9 +101,9 @@ With `review env` set to `github-pr`, autopilot pushes each row branch and opens
 
 ## Preparation
 
-1. Choose one template and place it in `.github/workflows/`.
+1. Run `/alice:init` to choose a template and preview the workflow in `.github/workflows/`. The default is `alice-review-hosted.yml`.
    - Hosted jobs use the default plugin commit. Set repository variable `ALICE_PLUGIN_REF` for another trusted commit or tag. Judge uses the [official Claude Code installer](https://code.claude.com/docs/en/overview).
-   - For self-hosted jobs register runners matching `runs-on` labels. Use `alice-review-linux-gate` for route and gate-linux, `alice-review-linux` for judge and `[macOS, alice-review]` for gate-macos. Clone the plugin on the runner machines and set repository variable `ALICE_PLUGIN_DIR` to its absolute path. Give gate and judge accounts read-only access to the installation. Check for uncommitted changes when judge starts.
+   - For `alice-review-split.yml`, register runners matching `runs-on` labels. Use `alice-review-linux-gate` for route and gate-linux, `alice-review-linux` for judge and `[macOS, alice-review]` for gate-macos. Clone the plugin at the same absolute path on all runner machines and set the repository variable `ALICE_PLUGIN_DIR` to that path. Point it at the plugin root containing `skills/review/github/gh-review.sh`. Give gate and judge accounts read-only access to the installation. Check for uncommitted changes when judge starts.
 2. Create a token via `claude setup-token` and store it as repository secret `CLAUDE_CODE_OAUTH_TOKEN` via `gh secret set CLAUDE_CODE_OAUTH_TOKEN -R <repo>`. Without the secret, self-hosted judge can use the runner's existing login.
 3. List costly-to-reverse paths such as CI settings and DB migrations in `t1 paths`.
 4. Sync dependencies via `env setup`. Templates omit stack-specific installs. Init proposes required installation steps as a diff.
