@@ -4903,6 +4903,8 @@ EOF
   mkdir -p "$fx"
   printf '#!/bin/bash\nprintf "\\211PNG\\r\\n\\032\\nfake" > "${@: -1}"\n' > "$fx/import"
   printf '#!/bin/bash\ncase "$1" in search) echo 7 ;; getwindowname) echo "Login KEY=plantedValue" ;; esac\n' > "$fx/xdotool"
+  # The url run waits for curl. Fake a ready app so the test does not depend on the runner having curl.
+  printf '#!/bin/bash\nexit 0\n' > "$fx/curl"
   cat > "$fs" <<'EOF'
 #!/bin/bash
 cat > "$ALICE_QA_SHOTS/../prompt-seen"
@@ -4915,7 +4917,7 @@ echo "[ERROR] request failed AWS_SECRET_ACCESS_KEY=plantedValue" > "$ALICE_QA_SH
 echo "warning TOKEN=plantedValue" >&2
 printf '%s' "$FAKE_QA"
 EOF
-  chmod +x "$fx/import" "$fx/xdotool" "$fs"
+  chmod +x "$fx/import" "$fx/xdotool" "$fx/curl" "$fs"
   run gate --platform linux >/dev/null 2>&1
   jq --arg u "file://$o/gate-linux/gate.json" '.qa.setup = "echo API_TOKEN=plantedValue; sleep 30" | .qa.url = $u' "$o/gate-linux/gate.json" > "$o/q.t" && mv "$o/q.t" "$o/gate-linux/gate.json"
   env PATH="$fx:$PATH" QA_SCREEN="$here/../../review/github/qa-screen.sh" ALICE_QA_NO_X=1 ALICE_QA_DESKTOP_WAIT=0 \
