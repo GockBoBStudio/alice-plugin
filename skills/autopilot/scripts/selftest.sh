@@ -11,7 +11,7 @@ unset GITHUB_EVENT_PATH GITHUB_EVENT_NAME
 # Clear settings inherited from dispatch.sh before testing the main agent's behavior.
 unset GIT_CONFIG_PARAMETERS AUTOPILOT_GIT_COMMON_DIR AUTOPILOT_EXECUTOR AUTOPILOT_ROW XDG_CONFIG_HOME CLAUDE_PROJECT_DIR CODEX_HOME
 here=$(cd "$(dirname "$0")" && pwd)
-NAMES=(migrate-en environment row-commit ap-config changeset rowstate status status-json start brief brief-cautions brief-sources brief-check skill-text ap-run executor-hooks exec-tests dispatch dispatch-run dispatch-start claude-hook claude-quota review light verdict verdict-sink artifact-retention gh-review gh-review-pr gh-split gh-hosted plan-row pr-row merge merge-2 merge-record merge-record-2 merge-shrink doc-check row-check abort script-form script-live)
+NAMES=(migrate-en environment row-commit ap-config changeset rowstate status status-json start brief brief-cautions brief-sources brief-check skill-text ap-run executor-hooks exec-tests dispatch dispatch-run dispatch-start claude-hook claude-quota review light verdict verdict-sink artifact-retention init-artifact-retention gh-review gh-review-pr gh-split gh-hosted plan-row pr-row merge merge-2 merge-record merge-record-2 merge-shrink doc-check row-check abort script-form script-live)
 fails=0
 sandbox=""
 cleanup() { [ -n "$sandbox" ] && rm -rf "$sandbox"; }
@@ -2496,6 +2496,29 @@ YAML
   printf '%s\n' 'runs:' '  steps: [{uses: actions/upload-artifact@v4, with: {retention-days: 30}}]' > "$d/$a"
   git -C "$d" commit -qam flow
   expect "An inline step list cannot bypass retention" 1 "$a" "$check" "$d" HEAD~1 HEAD
+}
+
+t_init-artifact-retention() {
+  local d="$sandbox/project" init="$here/../../init/scripts/init.sh" f=.github/workflows/build.yml a=.github/actions/save/action.yaml
+  git init -q "$d"
+  mkdir -p "$d/.github/workflows" "$d/.github/actions/save"
+  printf '%s\n' 'jobs:' '  build:' '    runs-on: self-hosted' '    steps:' '      - uses: actions/upload-artifact@v4' > "$d/$f"
+  git -C "$d" add "$f"
+  printf '%s\n' 'runs:' '  using: composite' '  steps:' '    - uses: actions/upload-artifact@v4' '      with:' '        retention-days: 8' > "$d/$a"
+  init_advice() { "$init" --root "$d" --check-cmd true "$@" >/dev/null 2> "$sandbox/advice"; }
+  expect "Init applies setup with existing retention violations" 0 "" init_advice --apply
+  expect "Init advises a seven-day artifact and log limit" 0 "" grep -Fq 'artifact and log retention limit to 7 days or less in repository or organization settings' "$sandbox/advice"
+  expect "Init warns about a tracked workflow" 0 "" grep -Fq "$f:5: actions/upload-artifact" "$sandbox/advice"
+  expect "Init warns about an untracked action" 0 "" grep -Fq "$a:4: actions/upload-artifact" "$sandbox/advice"
+  printf '%s\n' '        with: {retention-days: 7}' >> "$d/$f"
+  sed 's/retention-days: 8/retention-days: 7/' "$d/$a" > "$d/action.tmp" && mv "$d/action.tmp" "$d/$a"
+  expect "Init succeeds after working-tree corrections" 0 "" init_advice
+  expect "Init emits no warning for short retention" 1 "" grep -q '^Warning:' "$sandbox/advice"
+  mv "$d/.github/workflows" "$sandbox/outside"
+  sed -i.bak '/retention-days/d' "$sandbox/outside/build.yml"
+  ln -s "$sandbox/outside" "$d/.github/workflows"
+  expect "Init succeeds when a tracked path has a symlink ancestor" 0 "" init_advice
+  expect "Init skips workflows outside the repository" 1 "" grep -q '^Warning:' "$sandbox/advice"
 }
 
 t_gh-review() {

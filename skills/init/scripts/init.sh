@@ -254,6 +254,16 @@ if args.apply:
             directory.rmdir()
         raise
 
+print("Set the GitHub Actions artifact and log retention limit to 7 days or less in repository or organization settings.", file=sys.stderr)
+retention = subprocess.run([sys.executable, "-I", scripts / "artifact-retention.py", root],
+                           stdout=subprocess.PIPE, text=True, errors="replace")
+if retention.returncode == 1:
+    print("Warning: Existing Actions uploads need shorter retention.", file=sys.stderr)
+elif retention.returncode:
+    print("Warning: Could not scan Actions artifact retention.", file=sys.stderr)
+if retention.stdout:
+    print(retention.stdout, end="", file=sys.stderr)
+
 print(f"Plugin root: {plugin_root}", file=sys.stderr)
 print("Suggested Claude Code settings for this machine (the status line is optional)", file=sys.stderr)
 claude_settings = {

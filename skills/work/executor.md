@@ -2,6 +2,7 @@
 - Restate the goal, acceptance criteria, decisions and area in one paragraph. If it conflicts with the row, report the discrepancy and stop before implementation.
 - Split the work into independently verifiable units. Test each before proceeding.
 - Follow the principles during implementation. When cheap, reproduce bugs before fixing them.
+- Keep build outputs in GitHub Releases. Use Actions artifacts only to pass files between jobs in the same run and set `retention-days` to 1–7.
 - Self-review in two fresh subagents if available. Spec checks the goal, acceptance, decisions and scope. Standards checks guardrails, cautions and repository conventions. Otherwise run both checklists yourself. Fix or report findings.
 - Use fake clocks or condition waits instead of sleeps. Isolate files, ports and globals so tests can run in parallel. Test behavior at the lowest layer. Reserve expensive integration tests (ports, browsers, external processes) for essential paths. The main agent receives a warning if check time increases substantially.
 - Rehearse review by running executor tests and the acceptance command in your worktree. Record results. Review handles the merge preview and full check.

@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """artifact-retention.py ROOT [BASE] HEAD. Without BASE scan all committed uploads.
+With only ROOT scan workflows and actions in the working tree.
 
 Compare list items by indentation, discounting each unchanged step once per file.
 Recognize block steps and block or inline with mappings, not arbitrary YAML aliases.
-Require a literal 1..7 (0 uses the repository default). Exit 1 for violations, 2 for Git errors.
+Require a literal 1..7 (0 uses the repository default). Exit 1 for violations, 2 for scan errors.
 """
 from collections import Counter
+from pathlib import Path
 import re
 import subprocess
 import sys
@@ -16,8 +18,7 @@ def git(*args):
     return subprocess.check_output(["git", "-C", sys.argv[1], *args]).decode(errors="surrogateescape")
 
 
-def uploads(blob):
-    lines = git("cat-file", "blob", blob).splitlines()
+def uploads(lines):
     literal = None
     for i, line in enumerate(lines):
         if literal is not None and (not line.strip() or line.startswith(" " * (literal + 1))):
@@ -70,22 +71,44 @@ def short_retention(step):
     return re.search("^" + key + r" *(?:#.*)?$", dedent("\n".join(block)), re.M) is not None
 
 
-def main():
+def revision_uploads():
     head = sys.argv[-1]
     base = sys.argv[2] if len(sys.argv) == 4 else git("hash-object", "-t", "tree", "/dev/null").strip()
     diff = git("diff", "--raw", "--no-abbrev", "--no-renames", "--diff-filter=AMT", "-z",
                base, head, "--", ".github/workflows", ".github/actions").split("\0")
-    failed = False
     for meta, path in zip(diff[::2], diff[1::2]):
         if not path.lower().endswith((".yml", ".yaml")):
             continue
         _, _, before, after, status = meta.split()
-        old = Counter(step for _, step in uploads(before)) if status != "A" else Counter()
-        for number, step in uploads(after):
+        old = Counter()
+        if status != "A":
+            old.update(step for _, step in uploads(git("cat-file", "blob", before).splitlines()))
+        for number, step in uploads(git("cat-file", "blob", after).splitlines()):
             old[step] -= 1
-            if old[step] < 0 and not short_retention(step):
-                print(f"{path}:{number}: actions/upload-artifact requires retention-days: 1..7")
-                failed = True
+            if old[step] < 0:
+                yield path, number, step
+
+
+def worktree_uploads():
+    root = Path(sys.argv[1])
+    paths = git("ls-files", "--cached", "--others", "-z", "--", ".github/workflows", ".github/actions")
+    for path in sorted(set(paths.split("\0"))):
+        if not path.lower().endswith((".yml", ".yaml")):
+            continue
+        source = root / path
+        if any(p.is_symlink() for p in (source, *source.parents) if root in p.parents) or not source.is_file():
+            continue
+        for number, step in uploads(source.read_text(encoding="utf-8", errors="surrogateescape").splitlines()):
+            yield path, number, step
+
+
+def main():
+    steps = worktree_uploads() if len(sys.argv) == 2 else revision_uploads()
+    failed = False
+    for path, number, step in steps:
+        if not short_retention(step):
+            print(f"{path}:{number}: actions/upload-artifact requires retention-days: 1..7")
+            failed = True
     return int(failed)
 
 
@@ -93,4 +116,7 @@ if __name__ == "__main__":
     try:
         sys.exit(main())
     except subprocess.CalledProcessError:
+        sys.exit(2)
+    except OSError as error:
+        print(error, file=sys.stderr)
         sys.exit(2)
