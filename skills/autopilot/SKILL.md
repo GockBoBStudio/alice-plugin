@@ -42,6 +42,7 @@ Classify each executor proposal, review finding and main agent choice. Raise unc
 - Keep live state outside the plan. Only holds get `hold-decision(…)` or `hold-blocked(…)` prefixes. In PR mode keep holds in row state.
 - Record completion with `[x]` and a `Row: <row>` trailer. When no open rows remain, delete the plan and check its item in `docs/autopilot/roadmap.md` if present. Keep the roadmap.
 - Cancel a row by deleting it only with user approval.
+- The plugin's plan pane (`/planpane`) shows `ap-status.sh --json` as a roadmap → plan → row tree with progress. It opens by itself in an autopilot repository.
 
 ## 3. Row loop for the coordinating main agent
 
