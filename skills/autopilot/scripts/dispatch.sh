@@ -21,16 +21,21 @@
 #   --grade high|mid|low Use only if the row has no grade. An omitted low model falls back to mid.
 #   --quota-json <file>  Read test quota JSON instead of running python3 -I scripts/agent-quota.py.
 #   --dry-run            Print dispatch mode, executor, model, command and full prompt. Launch and write nothing, then exit 0.
+#   --new-run            Start a new autopilot run: clear the ledger of rows dispatched this run (run-rows beside the state directory) and exit 0.
+#                        "max rows" counts new rows in that ledger. Handovers and resumes neither count nor wait for it.
 #   --sent <run directory> [--session <id>]
 #                        After Claude's exit 20 handoff, record that the main agent sent the prompt and optionally store the agent ID.
 #                        Save the brief for caution diffs at resume. Shell dispatch records this automatically after launch.
 # New assignments and handovers require an open, unheld row whose dependencies are recorded as closed (ap-status.sh --can-start).
-#   With "parallel" off, defer new assignments while another row is in-progress, merge-pending or pr-pending (exit 31).
+#   With "parallel" off or "max parallel" reached, defer new assignments while that many other rows are in-progress,
+#   merge-pending or pr-pending (exit 31). "parallel" off means a limit of 1.
+#   With "max rows" reached, refuse a new row not yet in the run ledger (exit 32).
 #   A resumed attempt bypasses these eligibility checks. A configured preflight runs in the worktree (main worktree for --start), except for previews.
 # Send the full brief. On resume, add a reread notice and active cautions added since the last send. Append --fix instructions when supplied.
 #   The prompt must pass brief.sh --check before send.
 # Consider model-table tools with high and mid enabled. Prefer higher weekly_remaining_pct and pick the first eligible, unoccupied executor.
 #   Break ties by model table order. Tools without a quota reading go last.
+#   With "quota unknown" hold, a tool whose reading is unmetered (no reader or no quota data) is ineligible.
 # An executor is occupied when another row has a live dispatch.sh or ap-run.sh PID,
 #   or when an in-progress Claude row has a pending send or agent_at marker within "time limit".
 #   A Claude send older than the time limit counts as interrupted and releases the slot.
@@ -61,6 +66,8 @@
 #      30 when no executor passes the quota gate. Print recheck_at for later eligibility.
 #      31 when eligible executors or the saved executor are busy, or when serial execution is already occupied.
 #         Retry the same command after another row finishes.
+#      32 when "max rows" new rows were already dispatched this run. Stop dispatching, let active rows finish and report.
+#         Row state and the ledger are unchanged.
 #      128 + signal number when dispatch stops the execution in response to a signal.
 main() {
 set -u
@@ -69,7 +76,7 @@ skill=$(cd "$here/.." && pwd -P)
 die() { echo "dispatch: $*" >&2; exit 2; }
 command -v jq >/dev/null || die "jq is required"
 
-root=""; state_dir=""; brief_in=""; fix=""; resume=""; skips=" "; grade=""; quota_json=""; dry=0; row=""; sent=""; sent_sess=""; start_dir=""
+root=""; state_dir=""; brief_in=""; fix=""; resume=""; skips=" "; grade=""; quota_json=""; dry=0; row=""; sent=""; sent_sess=""; start_dir=""; new_run=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --root|--state-dir|--brief|--fix|--resume|--skip|--grade|--quota-json|--sent|--session|--start)
@@ -81,11 +88,13 @@ while [ $# -gt 0 ]; do
       esac
       shift 2 ;;
     --dry-run) dry=1; shift ;;
+    --new-run) new_run=1; shift ;;
     -*) die "Unknown option $1" ;;
     *) [ -z "$row" ] || die "Specify one row"; row="$1"; shift ;;
   esac
 done
-[ -n "$row" ] || die "Usage: dispatch.sh [options] <row> [--resume <session>] [--fix <instructions file>]"
+[ "$new_run" -eq 0 ] || [ -z "$row" ] || die "--new-run takes no row"
+[ -n "$row" ] || [ "$new_run" -eq 1 ] || die "Usage: dispatch.sh [options] <row> [--resume <session>] [--fix <instructions file>] | --new-run"
 case "$row" in */*|.*) die "Invalid row ID: '$row'" ;; esac
 case "$grade" in ""|high|mid|low) ;; *) die "--grade requires high, mid or low" ;; esac
 [ -z "$resume" ] || [ "$skips" = " " ] || die "--resume cannot be combined with --skip"
@@ -105,6 +114,12 @@ main_wt=$(git -C "$root" worktree list --porcelain | awk '/^worktree /{ print su
 runs="$(dirname "$state_dir")/runs/$row"
 hooks="$skill/executor-githooks"
 lock="$(dirname "$state_dir")/dispatch.lock"
+ledger="$(dirname "$state_dir")/run-rows"
+if [ "$new_run" -eq 1 ]; then
+  rm -f "$ledger" || die "Could not clear $ledger"
+  echo "dispatch: Started a new run. max rows counts rows dispatched from now on."
+  exit 0
+fi
 
 if [ -n "$sent" ]; then
   sent_dir=$(cd "$sent" 2>/dev/null && pwd -P) || die "Run directory $sent is missing"
@@ -319,22 +334,42 @@ if [ "$mode" = new ]; then
   if [ -n "$quota_json" ]; then q=$(cat "$quota_json") || die "Could not read quota file $quota_json"
   else q=$(python3 -I "$here/agent-quota.py" 2>/dev/null) || q="{}"; fi
   printf '%s' "$q" | jq -e 'type == "object"' >/dev/null 2>&1 || q="{}"
+  qu=$(cfg --optional "quota unknown") || exit 2
+  if [ "$qu" = hold ]; then
+    q=$(printf '%s' "$q" | jq -c 'with_entries(if (.value | type) == "object" and .value.unmetered == true then .value += {eligible: false, reason: "quota unknown (quota unknown: hold)"} else . end)')
+  fi
 fi
 # Hold the lock from here through reservation. Previews do not write and need no lock.
 if [ "$dry" -eq 0 ]; then take_lock; read_state; fi
 alive "$st_pid" && die "Row $row is already running (PID $st_pid, executor $st_exec)"
 why=""
-# Defer a new assignment in serial mode while another row is active.
-if [ "$mode" = new ] && [ "$(cfg --optional "parallel")" = off ]; then
-  for r in $(rs rows); do
-    [ "$r" != "$row" ] || continue
-    s=$(rs get "$r" status 2>/dev/null || true)
-    case "$s" in
-      in-progress|"merge-pending"|"pr-pending")
-        if [ "$dry" -eq 1 ]; then why="${why}parallel off: row $r is $s"$'\n'
-        else echo "dispatch: parallel off: row $r is $s. Retry after that row finishes."; exit 31; fi ;;
-    esac
-  done
+# Defer a new assignment while "max parallel" other rows are active ("parallel" off means 1).
+if [ "$mode" = new ]; then
+  lim=$(cfg --optional "max parallel") || exit 2; label="max parallel $lim"
+  if [ "$(cfg --optional "parallel")" = off ]; then lim=1; label="parallel off"; fi
+  if [ -n "$lim" ]; then
+    active=""
+    for r in $(rs rows); do
+      [ "$r" != "$row" ] || continue
+      s=$(rs get "$r" status 2>/dev/null || true)
+      case "$s" in in-progress|"merge-pending"|"pr-pending") active="${active}$label: row $r is $s"$'\n' ;; esac
+    done
+    if [ "$(printf '%s' "$active" | grep -c .)" -ge "$lim" ]; then
+      if [ "$dry" -eq 1 ]; then why="$why$active"
+      else printf '%s' "$active" | sed 's/^/dispatch: /'; echo "dispatch: Retry after a row finishes."; exit 31; fi
+    fi
+  fi
+fi
+# Refuse a new row once "max rows" rows were dispatched this run. Handovers continue an earlier assignment.
+if [ "$mode" = new ] && [ "$handover" = 0 ]; then
+  maxr=$(cfg --optional "max rows") || exit 2
+  if [ -n "$maxr" ] && ! grep -qxF "$row" "$ledger" 2>/dev/null; then
+    n=$(grep -c . "$ledger" 2>/dev/null || true); n=${n:-0}
+    if [ "$n" -ge "$maxr" ]; then
+      if [ "$dry" -eq 1 ]; then why="${why}max rows: $n of $maxr rows dispatched this run"$'\n'
+      else echo "dispatch: max rows reached: $n of $maxr rows dispatched this run ($(tr '\n' ' ' < "$ledger")). Stop dispatching, let active rows finish and report. Row state is unchanged. dispatch.sh --new-run starts the next run."; exit 32; fi
+    fi
+  fi
 fi
 if [ "$mode" = new ]; then
   any_ok=0
@@ -356,6 +391,7 @@ if [ "$mode" = new ]; then
     printf '%s' "$why" | sed 's/^/- /'
     if [ "$any_ok" -eq 1 ]; then echo "dispatch: All quota-eligible executors are busy. Retry when one is free."; exit 31; fi
     echo "dispatch: No executor passed the quota gate. Wait until the next recheck:"
+    if [ "$qu" = hold ]; then echo "dispatch: quota unknown is hold. Held executors have no recheck time. If none is listed below, stop dispatching and report."; fi
     printf '%s' "$q" | jq -r 'to_entries[] | select((.value | type) == "object" and .value.recheck_at != null) | "- \(.key).recheck_at \(.value.recheck_at) (\(.value.recheck_at | todate))"'
     exit 30
   fi
@@ -534,6 +570,7 @@ fi
 if [ "$mode" = new ]; then
   # Start a new attempt without inheriting head, red, reviews, check_fails, session or pending.
   rs begin "$row" status=in-progress branch="$branch" worktree="$root" base="$base" executor="$executor" grade="$grade" model="$model" rework_count="$reworks" started_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)" || exit 2
+  [ "$handover" = 1 ] || grep -qxF "$row" "$ledger" 2>/dev/null || printf '%s\n' "$row" >> "$ledger" || die "Could not record row $row in $ledger"
   created_wt=""; created_branch=""
 else
   rs set "$row" grade="$grade" model="$model" rework_count="$reworks" || exit 2
