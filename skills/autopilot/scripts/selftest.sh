@@ -2070,6 +2070,31 @@ MD
   chk "Allow make verify outside the configured repository" '' "$(HKCWD=/ hk Bash sub1 'make verify')"
   # Resolve equivalent script paths in other worktrees.
   git -C "$d" add -A >/dev/null && git -C "$d" -c user.name=t -c user.email=t@t commit -qm hk && git -C "$d" worktree add -q -b hkw "$d-wt"
+  local target deny='"permissionDecision": "deny"' opt
+  target=$(git -C "$d" symbolic-ref --short HEAD)
+  for opt in --force -f --force-with-lease --force-with-lease=row:abc --delete -uf; do
+    chk "Refuse push $opt" "$deny" "$(hk Bash - "git push origin $opt row")"
+    chk "Allow push option data $opt" '' "$(hk Bash - "git push -o $opt origin row")"
+  done
+  chk "Refuse a forced refspec" "$deny" "$(hk Bash - 'git push origin row +HEAD:other')"
+  chk "Refuse force with an unresolved destination" "$deny" "$(HKCWD="$d-wt" hk Bash - 'git push origin "+HEAD:$(branch)"')"
+  chk "Allow a normal refspec" '' "$(hk Bash - 'git push origin HEAD:other')"
+  chk "Refuse a deletion refspec" "$deny" "$(hk Bash - 'git push origin :refs/heads/row')"
+  chk "Allow a remote containing a colon" '' "$(hk Bash - 'git push host:repo row')"
+  chk "Refuse a target push from a row" "$deny" "$(HKCWD="$d-wt" hk Bash - "git push origin $target")"
+  chk "Refuse a qualified target destination" "$deny" "$(hk Bash - "git push origin row HEAD:refs/heads/$target")"
+  chk "Refuse a wildcard covering the target" "$deny" "$(hk Bash - "git push origin 'refs/heads/*:refs/heads/*'")"
+  chk "Allow pushing tags only" '' "$(hk Bash - 'git push origin --tags')"
+  chk "Allow the target as a source" '' "$(hk Bash - "git push origin $target:row")"
+  chk "Refuse implicit push on target" "$deny" "$(hk Bash - 'git push origin')"
+  chk "Allow HEAD push on row" '' "$(HKCWD="$d-wt" hk Bash - 'git push origin HEAD')"
+  chk "Refuse hard reset on target" "$deny" "$(HKCWD="$d-wt" hk Bash - "git -C '$d' reset --hard")"
+  chk "Allow hard reset on row" '' "$(hk Bash - "cd '$d-wt' && git reset --hard")"
+  chk "Allow soft reset on target" '' "$(hk Bash - 'git reset --soft HEAD')"
+  chk "Refuse admin merge" "$deny" "$(hk Bash - 'gh pr merge 42 --admin')"
+  chk "Allow admin text in PR body" '' "$(hk Bash - 'gh pr merge 42 --body --admin')"
+  chk "Allow regular PR merge" '' "$(hk Bash - 'gh pr merge 42 --merge')"
+  chk "Allow PR and merge scripts" '' "$(hk Bash - "'$here/pr-row.sh' submit row && '$here/merge-row.sh' row")"
   chk "Refuse the full check script in another worktree" 'full check (scripts/verify.sh)' "$(hk Bash sub1 "$d-wt/scripts/verify.sh")"
   chk "Refuse make -C verify in another worktree" 'full check (make verify)' "$(hk Bash sub1 "make -C $d-wt verify")"
   # Allow a script with the same basename in an unrelated directory.
