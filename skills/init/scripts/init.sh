@@ -301,7 +301,7 @@ elif probe.returncode:
 
 files = {md: doc, plan: plan_doc, ignore: ignore_doc}
 if not cautions.exists():
-    files[cautions] = "# Cautions\n\n## General\n\n- [유효] Executors run tests for the changed scope and row acceptance. The main agent runs the full check.\n"
+    files[cautions] = "# Cautions\n\n## General\n\n- [active] Executors run tests for the changed scope and row acceptance. The main agent runs the full check.\n"
 else:
     read(cautions)
 

@@ -1,13 +1,16 @@
 {
   "name": "alice-plugin",
-  "description": "계획 행의 구현과 검수를 자동화하는 Claude Code 플러그인",
+  "description": "Claude Code plugin that automates implementation and review of plan rows",
   "owner": {
     "name": "GockBoBStudio"
   },
   "plugins": [
     {
       "name": "alice",
-      "source": "./"
+      "source": "./",
+      "version": "0.9.0",
+      "description": "Work skill that advances plan rows, review skill that judges in a separate context, autopilot skill that runs both in sequence to complete a plan file, and the guard hook",
+      "keywords": ["claude-code", "autopilot", "code-review", "planning"]
     }
   ]
 }

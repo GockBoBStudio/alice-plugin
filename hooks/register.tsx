@@ -29,6 +29,8 @@ const run = async ($: EngineInterface, name: string, ...args: string[]) => {
 
 // Reads the tree again; false outside an autopilot repository.
 const refresh = async ($: EngineInterface) => {
+  const config = await $.process.run(['grep', '-Eq', '^## autopilot\r?$', `${root}/CLAUDE.md`], { cwd: root })
+  if (config.exitCode !== 0) return false
   const json = await run($, 'ap-status.sh', '--json')
   if (json === undefined) return false
   if (json !== last) {

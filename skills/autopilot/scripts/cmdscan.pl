@@ -2,7 +2,7 @@
 # cmdscan.pl tokenizes shell text once and emits one fact record per simple command for claude-hook.sh.
 #   perl cmdscan.pl <cwd>   (stdin: shell command text)
 #   Each record contains kind \x1e directory \x1e full words \x1e core words \x1e details. Word lists use \x1f.
-#     git records give subcommand \x1f hooksPath override \x1f --no-verify \x1f branch -D (flags are 0 or 1).
+#     git records give subcommand \x1f hooksPath override \x1f --no-verify \x1f branch -D (flags are 0 or 1), then push or reset facts.
 #     make records give the repository lookup directory and targets. script records give the resolved absolute script path.
 #     remove records give resolved absolute paths tagged to indicate which files are removed or moved.
 #       "=path" includes the path and its entire subtree. This covers rm, rmdir, unlink and trash operands, mv sources,
@@ -237,6 +237,21 @@ sub command {
   if ($b eq 'eval') { scan(join(' ', @core[1 .. $#core]), $dir, $depth + 1); return }
   if (($core[0] eq 'source' || $core[0] eq '.') && @core > 1) { script($dir, $full, \@core, $core[1]); return }
   if ($b eq 'make' || $b eq 'gmake') { make($dir, $full, \@core); return }
+  if ($b eq 'gh') {
+    my @args = @core[1 .. $#core];
+    while (@args && $args[0] =~ /^-/) {
+      my $flag = shift @args;
+      shift @args if $flag eq '-R' || $flag eq '--repo';
+    }
+    if (@args >= 2 && $args[0] eq 'pr' && $args[1] eq 'merge') {
+      while (@args) {
+        my $arg = shift @args;
+        if ($arg =~ /^(?:-[RbtF]|--(?:repo|subject|body|body-file|author-email|match-head-commit))$/) { shift @args; next }
+        last if $arg eq '--';
+        if ($arg =~ /^--admin(?:=(?:true|t|1))?$/i) { emit('admin', $dir, $full, \@core); return }
+      }
+    }
+  }
   if ($b eq 'git') { git($dir, $full, \@core); return }
   if ($REMOVE{$b}) { emit('remove', $dir, $full, \@core, targets($dir, '=', operands([@core[1 .. $#core]], {}))); return }
   if ($b eq 'trap') { scan($core[1], $dir, $depth + 1) if @core > 1 && $core[1] !~ /^-/; return }
@@ -448,6 +463,36 @@ sub make {
   emit('make', $mfdir // $dir, $full, $core, @targets);
 }
 
+sub push_facts {
+  my ($repo, $options, @refs) = (0, 1);
+  while (@_) {
+    my $arg = shift;
+    if ($options && $arg =~ /^-/) {
+      if ($arg eq '--') { $options = 0; next }
+      if ($arg =~ /^--repo(?:=|$)/) { shift if $arg eq '--repo'; $repo = 1; next }
+      return 'force' if $arg =~ /^--force(?:-with-lease(?:=.*)?)?$/;
+      return 'delete' if $arg eq '--delete';
+      return 'all' if $arg =~ /^--(?:all|branches|mirror)$/;
+      push @refs, 'refs/tags/' if $arg eq '--tags';
+      shift if $arg =~ /^--(?:push-option|receive-pack|exec)$/;
+      return 'force' if $arg =~ /^-[^-o]*f/;
+      return 'delete' if $arg =~ /^-[^-o]*d/;
+      shift if $arg =~ /^-[^-o]*o$/;
+      next;
+    }
+    if (!$repo) { $repo = 1; next }
+    if ($arg eq 'tag') { shift; push @refs, 'refs/tags/'; next }
+    for my $ref (expand($arg)) {
+      $ref //= $arg;
+      return 'force' if $ref =~ /^\+/;
+      return 'delete' if $ref =~ /^:./;
+      return 'all' if $ref eq ':';
+      push @refs, $ref =~ /:(.+)$/ ? $1 : $ref;
+    }
+  }
+  return ('dest', @refs ? @refs : ('HEAD'));
+}
+
 sub git {
   my ($dir, $full, $core) = @_;
   my @c = @$core;
@@ -482,5 +527,10 @@ sub git {
     emit('remove', $dir, $full, $core, targets($dir, '=', @ops ? @ops : ('.')));
     return;
   }
-  emit('git', $dir, $full, $core, $sc, $hooks, $nv, $bD);
+  my @facts;
+  @facts = push_facts(@rest) if $sc eq 'push';
+  if ($sc eq 'reset') {
+    for (@rest) { last if $_ eq '--'; push @facts, 'hard' if $_ eq '--hard' }
+  }
+  emit('git', $dir, $full, $core, $sc, $hooks, $nv, $bD, @facts);
 }

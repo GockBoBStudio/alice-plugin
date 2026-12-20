@@ -37,6 +37,10 @@ Before using `--merge-on-pass`, protect the target branch and require the review
 
 Tool and model choices vary by person and machine. Configure claude, codex, agy, cursor-agent and others in `~/.config/alice/models.tsv` (columns `도구 high mid 자문`). Without a table only claude runs. Executors prefer the tool with the highest remaining weekly quota percentage, breaking ties by row order. `/alice:init` detects local CLIs and proposes a table. Only enabled tools participate. High and mid select executor models by row grade. The advisory column supplies models for [consult](skills/consult/SKILL.md), which combines independent opinions, and adversarial review.
 
+## Versioning
+
+alice uses semantic versioning. Breaking changes to config keys, row format or `.autopilot` state ship with a migrate script.
+
 ## Plugin development
 
 Keep local installations on main and run `git pull` after merges. Use branches and PRs in a separate development clone so active autopilot sessions never read scripts being edited. Run individual suites with `skills/autopilot/scripts/selftest.sh <name>`. PR selftest CI runs the full suite.
