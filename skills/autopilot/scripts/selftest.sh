@@ -3855,8 +3855,9 @@ t_doc-check() {
   printf '%s\n' '- [ ] Active — plan: plan_one.md' > "$sandbox/dc-bad/docs/autopilot/roadmap.md"
   expect "Reject missing roadmap plans even with no plan files" 1 "plan_one.md" "$pl" --root "$d" --dir "$sandbox/dc-bad"
   printf '%s\n' '- [x] Finished — plan: plan_one.md' > "$sandbox/dc-bad/docs/autopilot/roadmap.md"
-  expect "Completed roadmap items survive plan deletion" 0 "" "$pl" --root "$d" --dir "$sandbox/dc-bad"
   mkdir -p "$sandbox/dc-bad/docs/plans"
+  printf '## Rows\n- [ ] OK1 Keep a plan file — accept: test -f a — depends: none — area: a\n' > "$sandbox/dc-bad/docs/plans/plan_ok.md"
+  expect "Completed roadmap items survive plan deletion" 0 "" "$pl" --root "$d" --dir "$sandbox/dc-bad"
   printf '## Rows\n- [ ] RW1 duplicate — accept: x — depends: none\n- [ ] Z1 missing fields\n- [ ] hold- Z2 x — accept: x — depends: none\n- [ ] Z3 x — accept: x — depends: a b\n\140\140\140\n- [ ] inside-fence\n\140\140\140\n## Other section\n- [ ] outside-section\n' > "$sandbox/dc-bad/docs/plans/plan_bad.md"
   cp "$d/docs/plans/plan_rv.md" "$sandbox/dc-bad/docs/plans/"
   expect "Detect a duplicate row ID" 1 "Duplicate row ID RW1" "$pl" --root "$d" --dir "$sandbox/dc-bad"
@@ -3867,7 +3868,19 @@ t_doc-check() {
   printf -- '## Rows\n- [ ] Z4 x — accept: x — depends: none — grade: extreme\n' > "$sandbox/dc-bad/docs/plans/plan_grade.md"
   expect "Allow only high, mid, or low grades" 1 "Grade must be high, mid or low" "$pl" --root "$d" --dir "$sandbox/dc-bad"
   if "$pl" --root "$d" --dir "$sandbox/dc-bad" 2>&1 | grep -qE 'inside-fence|outside-section'; then echo "FAIL Linter considered rows in a fence or another section"; fails=$((fails+1)); else echo "ok   Linter ignores rows in fences and other sections"; fi
-  expect "Allow projects with plans outside the repository" 0 "No plan files match" "$pl" --root "$d" --dir "$sandbox/dc-bad/docs"
+  mkdir -p "$sandbox/dc-ex"
+  printf '%s\n' '## Rows' '- [ ] EX1 Example — accept: test -f a — depends: none — area: a' > "$sandbox/dc-ex/plan_example.md"
+  expect "Lint plan_*.md files in an explicit --dir when the plan glob matches nothing" 0 "Plan files passed: 1" "$pl" --root "$d" --dir "$sandbox/dc-ex"
+  printf '%s\n' '## Rows' '- [ ] EX1 broken example' > "$sandbox/dc-ex/plan_example.md"
+  expect "Reject a broken example plan in an explicit --dir" 1 "" "$pl" --root "$d" --dir "$sandbox/dc-ex"
+  mkdir -p "$sandbox/dc-empty"
+  expect "Reject an explicit --dir with no plan files" 1 "" "$pl" --root "$d" --dir "$sandbox/dc-empty"
+  git -C "$d" worktree add -q --detach "$sandbox/dc-wt" HEAD || { echo "FAIL Could not create the empty-plan worktree"; fails=$((fails+1)); return; }
+  rm -rf "$sandbox/dc-wt/docs/plans"
+  expect "Allow a worktree-root --dir with no plan files" 0 "Nothing to check" "$pl" --root "$d" --dir "$sandbox/dc-wt"
+  mkdir -p "$sandbox/dc-none"
+  cp "$d/CLAUDE.md" "$sandbox/dc-none/CLAUDE.md"
+  expect "Allow projects with plans outside the repository" 0 "Nothing to check" "$pl" --root "$sandbox/dc-none"
   # Disable stamp hooks for the docs cases. A later case covers the stamp check's precedence.
   git -C "$d" config --unset core.hooksPath
   sed -i.bak 's/accept: test -f RW1.txt/accept: test -f RW1.md/' "$d/docs/plans/plan_rv.md" && rm -f "$d/docs/plans/plan_rv.md.bak"
