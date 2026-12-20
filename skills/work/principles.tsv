@@ -1,8 +1,9 @@
-# kind<TAB>comma-separated principle names from principles/<name>.md. Unknown or missing kinds use the default bundle.
+# kind<TAB>comma-separated principle names from principles/<name>.md. A missing kind uses the default bundle; an unknown kind warns and uses it.
 # Include the common bundle first and deduplicate. See principles/README.md for attribution and licensing.
-공통	laziness-protocol,sequence-verifiable-units,prove-it-works
-기본	foundational-thinking,test-behavior-not-implementation
-기능	foundational-thinking,model-the-domain,test-behavior-not-implementation
-버그	fix-root-causes,attack-the-premise,test-behavior-not-implementation
-리팩터	subtract-before-you-add,minimize-reader-load,migrate-callers-then-delete-legacy-apis
-운영	make-operations-idempotent,prove-it-works
+# brief.sh also accepts the Korean kinds 기본, 기능, 버그, 리팩터 and 운영 as aliases.
+common	laziness-protocol,sequence-verifiable-units,prove-it-works
+default	foundational-thinking,test-behavior-not-implementation
+feature	foundational-thinking,model-the-domain,test-behavior-not-implementation
+bug	fix-root-causes,attack-the-premise,test-behavior-not-implementation
+refactor	subtract-before-you-add,minimize-reader-load,migrate-callers-then-delete-legacy-apis
+ops	make-operations-idempotent,prove-it-works

@@ -1,4 +1,4 @@
 # Use this default table only when alice/models.tsv is absent from XDG_CONFIG_HOME (default: ~/.config). See scripts/models.sh for the format and lookup rules.
 # Tool availability varies by user and machine. The default enables Claude, which is available in Claude Code.
-도구	high	mid	자문
+tool	high	mid	advisory
 claude	opus@medium	sonnet@medium	opus@high
