@@ -268,10 +268,11 @@ if [ "$mode" = judge ]; then
   gates=$(cd "$gates" && pwd -P)
   jerr="$caps_err"
   addr() { jerr="${jerr:+$jerr; }$*"; }
+  missing_gate=0
   : > "$tmp/drafts.jsonl"
   for p in $plats; do
     gd="$gates/$p"
-    if [ ! -f "$gd/gate.json" ] || [ ! -f "$gd/draft.json" ]; then addr "Missing $p gate results (job failed, was canceled or was skipped)"; continue; fi
+    if [ ! -f "$gd/gate.json" ] || [ ! -f "$gd/draft.json" ]; then missing_gate=1; addr "Missing $p gate results (job failed, was canceled or was skipped)"; continue; fi
     why=$(jq -r --arg p "$p" --arg h "$head" --arg b "$base" --arg rb "$rbase" --arg m "$merge" --arg c "$caps" \
       '[(if .schema != "alice-gate/1" then "schema \(.schema)" else empty end), (if .platform != $p then "platform \(.platform)" else empty end),
         (if .head != $h then "head" else empty end), (if .base != $b then "base" else empty end), (if .rbase != $rb then "rbase" else empty end),
@@ -327,6 +328,7 @@ if [ "$mode" = judge ]; then
     other=$(printf '%s' "$ci" | jq -r '[.[] | select((.conclusion // "") as $c | ["success", "skipped", "neutral", "failure"] | index($c) | not) | "\(.name)(\(.conclusion))"] | join(", ")')
     [ -z "$other" ] || { addr "CI checks finished without a pass or fail conclusion: $other"; ci='null'; }
   fi
+  [ "$missing_gate" -eq 0 ] || jerr+=$'\nCheck the gate upload step log for an Actions storage quota error.'
   # Merge execution results, preferring failures. Use acceptance from the gate that actually ran it.
   jq -s -c --arg jerr "$jerr" --argjson ci "$ci" --arg names "$ci_checks" --arg dedup "$dedup_cmd" '
     def ciexit: if all($ci[]; .conclusion == "success" or .conclusion == "skipped" or .conclusion == "neutral") then 0 else 1 end;
@@ -379,6 +381,8 @@ if [ -n "$patch" ] && [ -n "$pr" ] && [ "$dry" -eq 0 ] && [ "$grc" -eq 0 ] && co
 fi
 if [ "$grc" -eq 3 ]; then
   value=ERROR; note=$(jq -r '.error' "$draft")
+elif jq -e '.gates.retention' "$draft" >/dev/null; then
+  value=FAIL; note=$(jq -r '.gates.retention' "$draft")
 elif jq -e '.prerequisite' "$draft" >/dev/null; then
   value=ESCALATE; note=$(jq -r '.prerequisite' "$draft")
 elif [ -n "$reuse" ]; then

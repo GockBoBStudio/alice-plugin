@@ -14,6 +14,7 @@ Write review reports, PR verdict comments, final reports and questions in the us
 | `merge_base` | Common ancestor used by changeset |
 | `preview_tree` | Preview merging head and target. Skip repeated checks and acceptance when the actual merge tree matches (target unchanged) |
 | `gates` | `merge` (clean, ff, conflict), `prep`, `doctor`, `check`, `accept` (each has `{cmd, exit, out}`, acceptance adds `kind`), `changeset` (changeset.sh output) |
+| `gates.retention` | Artifact retention violation or `null`. A violation forces FAIL before prerequisite, T1 or intent escalation |
 | `gates_ok` | Whether all gates passed |
 | `error` | Why gates could not run, including output tail for setup or diagnostics failures. Forces ERROR |
 | `prerequisite` | First `alice: 전제 없음: <reason>` line in check or acceptance output. Forces ESCALATE with that line as note |

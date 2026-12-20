@@ -12,7 +12,7 @@
 #     Local PASS requires reversibility and evidence from the reviewer JSON. If reversible=false, --t1-approved is required as for T1.
 #     A human decides whether to merge. Without approval use ESCALATE. The final irreversible field covers T1 and reviewer-declared irreversibility.
 #   - FAIL requires a gate failure or at least one blocking finding.
-#   - A draft error requires ERROR. A prerequisite marker requires ESCALATE. Copy the draft reason into note.
+#   - A draft error requires ERROR. Next, artifact retention violations force FAIL. Otherwise a prerequisite marker requires ESCALATE. Copy the draft reason into note.
 #   - Other ESCALATE (human decision) and ERROR (review could not finish) require a question or reason via --note.
 #   Findings use [{id, axis: spec|standards|gate|adversarial, block: bool, claim, where?, evidence?}]. Reject invalid axes and shapes.
 #   For row state, increment review_fails on FAIL, reset it on PASS, and keep it for ERROR or ESCALATE.
@@ -129,6 +129,8 @@ case "$cmd" in
     if [ -n "$err" ]; then
       [ "$value" = ERROR ] || die "Rejected $value: a gate error requires ERROR ($err)"
       note="$err"
+    elif retention=$(jq -er '.gates.retention // empty' "$draft"); then
+      value=FAIL; note="$retention"
     elif [ -n "$marker" ]; then
       [ "$value" = ESCALATE ] || die "Rejected $value: a missing prerequisite requires ESCALATE ($marker)"
       note="$marker"
