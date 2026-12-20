@@ -11,7 +11,7 @@ unset GITHUB_EVENT_PATH GITHUB_EVENT_NAME
 # Clear settings inherited from dispatch.sh before testing the main agent's behavior.
 unset GIT_CONFIG_PARAMETERS AUTOPILOT_GIT_COMMON_DIR AUTOPILOT_EXECUTOR AUTOPILOT_ROW XDG_CONFIG_HOME CLAUDE_PROJECT_DIR CODEX_HOME
 here=$(cd "$(dirname "$0")" && pwd)
-NAMES=(migrate-en environment row-commit ap-config changeset rowstate status status-json start review-protection brief brief-cautions brief-sources brief-check skill-text manifests ap-run executor-hooks exec-tests dispatch dispatch-run dispatch-start claude-hook claude-quota review light verdict verdict-sink artifact-retention init-artifact-retention init-upgrade gh-review gh-review-pr gh-split gh-hosted plan-row pr-row merge merge-2 merge-record merge-record-2 merge-shrink doc-check row-check abort script-form script-live)
+NAMES=(migrate-en environment row-commit ap-config changeset rowstate status status-json start review-protection brief brief-cautions brief-sources brief-check skill-text manifests ap-run executor-hooks exec-tests dispatch dispatch-run dispatch-start claude-hook claude-quota review light verdict verdict-sink selftest-fork-guard artifact-retention init-artifact-retention init-upgrade gh-review gh-review-pr gh-split gh-hosted plan-row pr-row merge merge-2 merge-record merge-record-2 merge-shrink doc-check row-check abort script-form script-live)
 fails=0
 sandbox=""
 cleanup() { [ -n "$sandbox" ] && rm -rf "$sandbox"; }
@@ -4793,6 +4793,20 @@ EOF
   expect "Do not use the Linux runner label in the deployed workflow" 0 "" sh -c '! grep -q "runs-on: .*Linux" "$1"' _ "$yml"
   expect "Judge runs unless cancelled" 0 "!cancelled()" grep -F "!cancelled()" "$yml"
   git -C "$d" worktree remove --force "$pv" >/dev/null 2>&1 || true
+}
+
+t_selftest-fork-guard() {
+  local yml="$here/../../../.github/workflows/selftest.yml" job
+  local guard="github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)"
+  for job in selftest selftest-linux; do
+    expect "$job runs only for push or same-repository PRs" 0 "" awk -v job="$job" -v guard="$guard" '
+      /^jobs:$/ { jobs = 1; next }
+      /^[^ #]/ { jobs = 0 }
+      jobs && /^  [^ ]/ { in_job = ($0 == "  " job ":") }
+      jobs && in_job && /^    if:/ { found = ($0 == "    if: " guard) }
+      END { exit !found }
+    ' "$yml"
+  done
 }
 
 t_gh-hosted() {
