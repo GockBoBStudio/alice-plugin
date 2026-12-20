@@ -692,6 +692,24 @@ t_brief-sources() {
 t_skill-text() {
   local skill="$here/../../review/SKILL.md" ap="$here/../SKILL.md"
   local work="$here/../../work/SKILL.md" qa_readme="$here/../../review/github/README.md"
+  local name description expected phrase
+  while IFS='|' read -r name expected phrase; do
+    description=$(sed -n '2,/^---$/s/^description: //p' "$here/../../$name/SKILL.md")
+    expect "$name description $([ "$expected" = 0 ] && echo includes || echo excludes) '$phrase'" \
+      "$expected" "" grep -qiF -- "$phrase" <<< "$description"
+  done <<'PHRASES'
+consult|0|/alice:consult
+consult|0|ask several models
+consult|1|get advice
+consult|1|I cannot decide
+consult|1|gather ideas
+review|0|/alice:review
+review|0|alice review
+review|0|autopilot row verdicts
+review|0|use the built-in code review
+review|1|review my code
+review|1|review my changes
+PHRASES
   local verify_rule='When the project has `qa setup`, every row that changes what users see must include `— verify: <scenario>` with concrete steps and an observable expected result.'
   expect "Autopilot links to the review skill" 0 "" grep -qF '../review/SKILL.md' "$ap"
   expect "Autopilot links to the work skill" 0 "" grep -qF '../work/SKILL.md' "$ap"

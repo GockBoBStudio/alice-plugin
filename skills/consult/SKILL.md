@@ -1,6 +1,6 @@
 ---
 name: consult
-description: Collect independent advice from each advisory model on a difficult decision or brainstorm ideas. Once all respond, synthesize agreement, disagreements and new risks or merge idea lists. Trigger on "/alice:consult", "ask several models", "get advice", "I cannot decide" or "gather ideas". Exclude trivial decisions, code-verifiable facts and code review.
+description: Trigger only on "/alice:consult" or an explicit request to ask several models for independent input on a decision or brainstorm. Synthesize their responses once all respond. Exclude trivial decisions, code-verifiable facts and code review.
 ---
 
 # Consult
