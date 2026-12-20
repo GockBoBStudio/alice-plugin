@@ -1,9 +1,12 @@
 #!/bin/bash
-# ap-status.sh [--root <dir>] [--state-dir <dir>] [--target <branch>] [--next | --can-start <row> | --accept-kind <row> | --accept-cmd <row> | --caps <row> | --qa <row>]
+# ap-status.sh [--root <dir>] [--state-dir <dir>] [--target <branch>] [--json | --next | --can-start <row> | --accept-kind <row> | --accept-cmd <row> | --caps <row> | --qa <row>]
 # Compare rowstate records with plan rows and Git branches, merge state, heads, worktrees and recorded PIDs.
 #   Exit 0 when consistent.
 #   Exit 10 with an explanation per issue when inconsistent.
 #   Exit 2 for usage or configuration errors.
+# --json prints roadmap items and unlinked plans from the root worktree. Counts come from
+#        plan checkboxes. An item with no plan has plan: null and zero counts.
+#        Row state is open or done. Status uses the row record when present, otherwise the plan.
 # --next lists runnable row IDs in plan order. If none, exit 1 and explain what blocks each open row.
 #        Runnable rows pass --can-start and have no active execution or pending merge or PR.
 # --can-start <row> requires an open row without a hold, with a depends field and no open or unknown dependency.
@@ -37,6 +40,7 @@ while [ $# -gt 0 ]; do
     --root) [ $# -ge 2 ] || die "--root requires a directory"; root="$2"; shift 2 ;;
     --state-dir) [ $# -ge 2 ] || die "--state-dir requires a directory"; state_dir="$2"; shift 2 ;;
     --target) [ $# -ge 2 ] || die "--target requires a branch"; target="$2"; shift 2 ;;
+    --json) mode=json; shift ;;
     --next) mode=next; shift ;;
     --can-start) [ $# -ge 2 ] || die "--can-start requires a row"; mode=can; ask="$2"; shift 2 ;;
     --accept-kind) [ $# -ge 2 ] || die "--accept-kind requires a row"; mode=accept; ask="$2"; shift 2 ;;
@@ -54,13 +58,18 @@ root=$(pwd -P)
 rs() { "$here/rowstate.sh" --root "$root" ${state_dir:+--state-dir "$state_dir"} "$@"; }
 
 glob=$("$here/ap-config.sh" --root "$root" "plan files") || exit 2
-plans=$(cd "$root" && for f in $glob; do [ -f "$f" ] && printf '%s\n' "$f"; done)
+roadmap=docs/autopilot/roadmap.md
+plans=$(for f in $glob; do
+  [ "$mode" != json ] || [ "${f#./}" != "$roadmap" ] || continue
+  [ -f "$f" ] && printf '%s\n' "$f"
+done)
 
 # Emit rows as TSV: ID, hold kind or -, dependencies (empty for none, ? for missing), source location, acceptance kind and text, caps, verify.
+# JSON mode only needs the file, ID, checkbox or hold state and row title.
 plan_rows() {
   printf '%s\n' "$plans" | while IFS= read -r f; do
     [ -n "$f" ] || continue
-    awk -v file="$f" '
+    awk -v file="$f" -v mode="$mode" '
     FNR == 1 { sect = 0; fence = 0; while ((getline l < FILENAME) > 0) if (l ~ /^## Rows( |$)/) { sect = 1; break }; close(FILENAME); insect = !sect }
     /^```/ { fence = !fence; next }
     fence { next }
@@ -72,6 +81,11 @@ plan_rows() {
         hold = substr(s, 1, RLENGTH - 1); sub(/\(.*/, "", hold); s = substr(s, RLENGTH + 1)
       }
       split(s, w, " "); id = w[1]; gsub(/\*/, "", id); sub(/[:.]$/, "", id)
+      if (mode == "json") {
+        sub(/^[^ \t]+[ \t]*/, "", s); sub(/ — (accept|depends|area|grade|caps|verify):.*/, "", s)
+        print file "\t" id "\t" (substr($0, 4, 1) == "x" ? "done" : hold) "\t" s
+        next
+      }
       if (substr($0, 4, 1) == "x") { print id "\tdone"; next }
       deps = "?"; acc = "none"; atext = ""; caps = ""; qa = ""
       n = split($0, parts, " — ")
@@ -128,6 +142,40 @@ state_dir=$(rs dir) || exit 2
 state_rows=$(rs rows) || exit 2
 is_state() { printf '%s\n' "$state_rows" | grep -Fxq "$1"; }
 rec_of() { if is_state "$1"; then rs get "$1" status 2>/dev/null || true; fi; }
+if [ "$mode" = json ]; then
+  items=""
+  if [ -f "$roadmap" ]; then
+    items=$("$here/plan-row.sh" roadmap --items < "$roadmap") || exit 2
+  fi
+  records() {
+    local id status
+    while IFS= read -r id; do
+      [ -n "$id" ] || continue
+      status=$(rs get "$id" status 2>/dev/null) || continue
+      printf '%s\t%s\n' "$id" "$status"
+    done <<< "$state_rows"
+  }
+  jq -Rn --rawfile plans <(printf '%s\n' "$plans") \
+    --rawfile items <(printf '%s\n' "$items") --rawfile records <(records) '
+    def lines: split("\n") | map(select(length > 0));
+    def counts($rows): {done: ($rows | map(select(.state == "done")) | length), total: ($rows | length)};
+    ($records | lines | map(split("\t") | {key: .[0], value: .[1]}) | from_entries) as $status
+    | [inputs | select(length > 0) | split("\t")
+        | {file: .[0], id: .[1], title: (.[3:] | join("\t")),
+           state: (if .[2] == "done" then "done" else "open" end),
+           status: ($status[.[1]] // (if .[2] == "-" then "open" else .[2] end))}]
+      | group_by(.file) | map({key: .[0].file, value: map(del(.file))}) | from_entries as $rows
+    | ($plans | lines | map(. as $file | ($rows[$file] // []) as $r
+        | {file: $file, rows: $r} + counts($r))) as $plans
+    | ($plans | map({key: .file, value: .}) | from_entries) as $by_file
+    | ($items | lines | map(split("\t") | .[1] as $file
+        | {checked: (.[0] == "x"), file: $file, title: (.[2:] | join("\t")),
+           plan: $by_file[$file], done: ($by_file[$file].done // 0), total: ($by_file[$file].total // 0)})) as $roadmap
+    | ($roadmap | map({key: .file, value: true}) | from_entries) as $linked
+    | {roadmap: $roadmap, plans: ($plans | map(select($linked[.file] | not)))}
+  ' <<< "$rows" || exit 2
+  exit 0
+fi
 if [ -z "$target" ]; then
   target=$(git worktree list --porcelain | awk '/^worktree /{n++} n==1 && /^branch /{sub("refs/heads/","",$2); print $2; exit}')
   [ -n "$target" ] || die "Main worktree HEAD is detached. Specify the target branch with --target."

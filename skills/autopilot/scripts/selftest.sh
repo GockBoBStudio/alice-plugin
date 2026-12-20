@@ -11,7 +11,7 @@ unset GITHUB_EVENT_PATH GITHUB_EVENT_NAME
 # Clear settings inherited from dispatch.sh before testing the main agent's behavior.
 unset GIT_CONFIG_PARAMETERS AUTOPILOT_GIT_COMMON_DIR AUTOPILOT_EXECUTOR AUTOPILOT_ROW XDG_CONFIG_HOME CLAUDE_PROJECT_DIR CODEX_HOME
 here=$(cd "$(dirname "$0")" && pwd)
-NAMES=(migrate-en environment row-commit ap-config changeset rowstate status start brief brief-cautions brief-sources brief-check skill-text ap-run executor-hooks exec-tests dispatch dispatch-run dispatch-start claude-hook claude-quota review light verdict verdict-sink gh-review gh-review-pr gh-split gh-hosted plan-row pr-row merge merge-2 merge-record merge-record-2 merge-shrink doc-check row-check abort script-form script-live)
+NAMES=(migrate-en environment row-commit ap-config changeset rowstate status status-json start brief brief-cautions brief-sources brief-check skill-text ap-run executor-hooks exec-tests dispatch dispatch-run dispatch-start claude-hook claude-quota review light verdict verdict-sink gh-review gh-review-pr gh-split gh-hosted plan-row pr-row merge merge-2 merge-record merge-record-2 merge-shrink doc-check row-check abort script-form script-live)
 fails=0
 sandbox=""
 cleanup() { [ -n "$sandbox" ] && rm -rf "$sandbox"; }
@@ -808,6 +808,62 @@ pl_hold() {
   local f="$sandbox/cs/docs/plans/plan_x.md"
   sed -i.bak -e "s/^- \[ \] $PL_HOLD$1 /- [ ] ${2:+$2 }$1 /" "$f" && rm -f "$f.bak"
 }
+t_status-json() {
+  local d="$sandbox/cs" sd="$sandbox/tree-state" out="$sandbox/tree.json" roadmap
+  cs_repo || { echo "FAIL Could not create the test repository"; fails=$((fails+1)); return; }
+  roadmap="$d/docs/autopilot/roadmap.md"
+  mkdir -p "${roadmap%/*}" "$sd"
+  rm "$d/docs/plans/plan_x.md"
+  cat > "$d/docs/plans/plan_linked.md" <<'MD'
+# Plan
+- [ ] Outside Ignored
+## Rows
+- [x] **A1.** Done
+- [ ] A2 In "progress" — first pass — depends: A1
+- [ ] A3 Waiting for PR
+- [ ] A4 Waiting for a decision
+- [ ] hold-blocked(reason) A5 Plan hold
+```
+- [ ] Example Ignored
+```
+## Notes
+- [ ] OutsideAgain Ignored
+MD
+  printf '%s\n' '- [ ] B1 Standalone' > "$d/docs/plans/plan_standalone.md"
+  cat > "$roadmap" <<'MD'
+# Roadmap
+- [ ] Linked "plan" — plan: docs/plans/plan_linked.md
+- [x] Finished — plan: plan_deleted.md
+```
+- [ ] Example — plan: plan_example.md
+```
+MD
+  "$here/rowstate.sh" --state-dir "$sd" set A2 status=in-progress
+  "$here/rowstate.sh" --state-dir "$sd" set A3 status=pr-pending
+  "$here/rowstate.sh" --state-dir "$sd" set A4 status=hold-decision
+  "$here/rowstate.sh" --state-dir "$sd" set Gone status=done
+  tree() { "$here/ap-status.sh" --json --root "$d" --state-dir "$sd" > "$1"; }
+  expect "Read the plan tree while rows are active" 0 "" tree "$out"
+  expect "Retain roadmap order, checkboxes, paths and counts after plan deletion" 0 "true" jq -e '
+    [.roadmap[] | {title, file, checked, done, total, has_plan: (.plan != null)}] == [
+      {title: "Linked \"plan\"", file: "docs/plans/plan_linked.md", checked: false, done: 1, total: 5, has_plan: true},
+      {title: "Finished", file: "docs/autopilot/plan_deleted.md", checked: true, done: 0, total: 0, has_plan: false}
+    ]' "$out"
+  expect "Preserve row order, checkbox state and live or plan status" 0 "true" jq -e '
+    .roadmap[0].plan | .file == "docs/plans/plan_linked.md" and .done == 1 and .total == 5
+      and [.rows[] | [.id, .state, .status]] == [
+        ["A1", "done", "done"], ["A2", "open", "in-progress"], ["A3", "open", "pr-pending"],
+        ["A4", "open", "hold-decision"], ["A5", "open", "hold-blocked"]
+      ] and .rows[1].title == "In \"progress\" — first pass"' "$out"
+  expect "List only unlinked plans at the top level" 0 "true" jq -e '
+    .plans == [{file: "docs/plans/plan_standalone.md", done: 0, total: 1,
+                rows: [{id: "B1", title: "Standalone", state: "open", status: "open"}]}]' "$out"
+  rm "$roadmap"
+  expect "Read plans without an optional roadmap" 0 "" tree "$out"
+  expect "List every plan at the top level when the roadmap is absent" 0 "true" jq -e '
+    .roadmap == [] and [.plans[].file] == ["docs/plans/plan_linked.md", "docs/plans/plan_standalone.md"]' "$out"
+}
+
 t_status() {
   local as="$here/ap-status.sh" rsh="$here/rowstate.sh" d="$sandbox/cs" sd="$sandbox/st2" base tgt tip deadpid
   cs_repo || { echo "FAIL Could not create the test repository"; fails=$((fails+1)); return; }
