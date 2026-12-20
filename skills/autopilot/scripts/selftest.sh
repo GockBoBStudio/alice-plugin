@@ -1160,7 +1160,7 @@ t_start() {
   cat > "$q" <<'JSON'
 {"codex":{"eligible":false,"reason":"Weekly usage 89% exceeds the 85.7% limit","five_hour_used_pct":0,"weekly_used_pct":89,"weekly_allowed_used_pct":85.7},
  "agy":{"eligible":true,"reason": "eligible","five_hour_remaining_pct":98,"weekly_used_pct":10,"weekly_allowed_used_pct":42.9},
- "claude":{"eligible":true,"reason": "eligible","five_hour_used_pct":5,"weekly_used_pct":47,"weekly_allowed_used_pct":57.1}}
+ "claude":{"eligible":true,"unmetered":true,"reason":"No Claude quota information. Eligible."}}
 JSON
   out=$(PATH="$sandbox/startbin:$minimal" "$as" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd" 2>&1)
   if [ "$?" = 0 ] && [[ "$out" == *"gpt-6.3-astra@medium"*"Row  Plan  Record"* ]]; then
@@ -1170,7 +1170,11 @@ JSON
   fi
   [ "$(printf '%s\n' "$out" | awk '/^== Executor quota/ { on = 1; next } /^==/ { on = 0 } on' | grep -cE '^(agy|grok|codex|claude) ')" = 4 ] && echo "ok   Quota table has four executors" || { echo "FAIL Quota table row count: $out"; fails=$((fails+1)); }
   case "$out" in *"grok"*"Lookup failed"*) echo "ok   List executors missing from the response as lookup failures" ;; *) echo "FAIL Missing grok lookup failure row: $out"; fails=$((fails+1)) ;; esac
-  expect "Show an ineligible executor in the quota table" 0 "Ineligible" "$as" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd"
+  expect "Show the measured quota hold and its reason" 0 "codex  Ineligible  5h 0% weekly 89%/allowed 85.7%  Weekly usage 89% exceeds the 85.7% limit" printf '%s\n' "$out"
+  expect "Show an unmetered executor as eligible by default" 0 "claude  Eligible (unmetered)  -  No Claude quota information. Eligible." printf '%s\n' "$out"
+  cs_cfg '- `quota unknown`: `hold`'
+  expect "Show the unknown quota hold and its reason" 0 "claude  Ineligible  -  quota unknown (quota unknown: hold)" "$as" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd"
+  git -C "$d" checkout -q -- CLAUDE.md
   expect "Display the model table" 0 "gpt-6.3-astra@medium" "$as" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd"
   # List main-only cautions in English and Korean, but not active ones.
   cs_cfg '- `cautions`: `docs/cautions.md`'
