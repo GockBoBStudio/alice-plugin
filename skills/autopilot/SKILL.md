@@ -67,7 +67,7 @@ Classify each executor proposal, review finding and main agent choice. Raise unc
    - 12 → §4 circuit breaker.
    - 10 ESCALATE → `hold-decision` with the question in the verdict note. Continue with an independent row.
    - 3 ERROR → retry review alone. After two consecutive errors use `hold-blocked(review environment)`.
-5. Run `rowstate.sh set <row> status="merge-pending" head=<tip>`, then launch `merge-row.sh <row>`. For intent diffs add `--t1-approved` after §1 approval. On 10 hold for approval. If the row tip changes after verdict, repeat from step 3. On 5 (environment ERROR) or 11 (missing prerequisite) undo the merge and follow §4. On 4 with “④ User approval required” set `hold-decision` and ask. Agents never write `approved:` lines. Retry merge after the user adds one on target. See script header for other cases.
+5. Run `rowstate.sh set <row> status="merge-pending" head=<tip>`, then launch `merge-row.sh <row>`. For intent diffs add `--t1-approved` after §1 approval. On 10 hold for approval. If the row tip changes after verdict, repeat from step 3. On 5 (environment ERROR) or 11 (missing prerequisite) undo the merge and follow §4. On 4 with `④ User approval required:` set `hold-decision` and ask. Agents never write `approved:` lines. Retry merge after the user adds one on target. See script header for other cases.
 
 Never implement directly or review rows in batches. `brief.sh` includes the [work procedure](../work/SKILL.md).
 

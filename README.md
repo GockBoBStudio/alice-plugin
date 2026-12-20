@@ -41,6 +41,8 @@ Put plan rows in the plan files glob (`plan files`, for example `docs/autopilot/
 
 Type `/alice:autopilot`. Each remaining row is implemented by an executor, reviewed in a separate context and merged when the verdict is PASS. Success looks like this: the plan file has no unchecked rows left, every row has a merge commit `Record completion: <row>` on the target branch, and autopilot ends with a report of rows merged and rows held.
 
+Set optional run budgets under `## autopilot` in CLAUDE.md. `max rows` caps new rows per run and `max parallel` caps active rows. Both keys are unset by default. `quota unknown` defaults to `allow`. Set it to `hold` to exclude executors that would otherwise be eligible without a quota reading. See the [setup guide](skills/autopilot/SETUP.md) for details.
+
 ## Overview
 
 To use a local clone instead of the marketplace, clone it anywhere and start a session from your project with the plugin path.

@@ -1160,7 +1160,7 @@ t_start() {
   cat > "$q" <<'JSON'
 {"codex":{"eligible":false,"reason":"Weekly usage 89% exceeds the 85.7% limit","five_hour_used_pct":0,"weekly_used_pct":89,"weekly_allowed_used_pct":85.7},
  "agy":{"eligible":true,"reason": "eligible","five_hour_remaining_pct":98,"weekly_used_pct":10,"weekly_allowed_used_pct":42.9},
- "claude":{"eligible":true,"reason": "eligible","five_hour_used_pct":5,"weekly_used_pct":47,"weekly_allowed_used_pct":57.1}}
+ "claude":{"eligible":true,"unmetered":true,"reason":"No Claude quota information. Eligible."}}
 JSON
   out=$(PATH="$sandbox/startbin:$minimal" "$as" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd" 2>&1)
   if [ "$?" = 0 ] && [[ "$out" == *"gpt-6.3-astra@medium"*"Row  Plan  Record"* ]]; then
@@ -1170,7 +1170,11 @@ JSON
   fi
   [ "$(printf '%s\n' "$out" | awk '/^== Executor quota/ { on = 1; next } /^==/ { on = 0 } on' | grep -cE '^(agy|grok|codex|claude) ')" = 4 ] && echo "ok   Quota table has four executors" || { echo "FAIL Quota table row count: $out"; fails=$((fails+1)); }
   case "$out" in *"grok"*"Lookup failed"*) echo "ok   List executors missing from the response as lookup failures" ;; *) echo "FAIL Missing grok lookup failure row: $out"; fails=$((fails+1)) ;; esac
-  expect "Show an ineligible executor in the quota table" 0 "Ineligible" "$as" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd"
+  expect "Show the measured quota hold and its reason" 0 "codex  Ineligible  5h 0% weekly 89%/allowed 85.7%  Weekly usage 89% exceeds the 85.7% limit" printf '%s\n' "$out"
+  expect "Show an unmetered executor as eligible by default" 0 "claude  Eligible (unmetered)  -  No Claude quota information. Eligible." printf '%s\n' "$out"
+  cs_cfg '- `quota unknown`: `hold`'
+  expect "Show the unknown quota hold and its reason" 0 "claude  Ineligible  -  quota unknown (quota unknown: hold)" "$as" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd"
+  git -C "$d" checkout -q -- CLAUDE.md
   expect "Display the model table" 0 "gpt-6.3-astra@medium" "$as" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd"
   # List main-only cautions in English and Korean, but not active ones.
   cs_cfg '- `cautions`: `docs/cautions.md`'
@@ -3436,10 +3440,11 @@ row="$1" tr="$2" tip="$3" p=docs/plans/plan_x.md
 [ ! -e RECSLOW ] || sleep 8
 [ ! -e RECFAIL ] || { echo "Acceptance failed: $row"; exit 1; }
 # RECAPPROVE: Simulate make masking the approval exit code while preserving the marker.
-[ ! -e RECAPPROVE ] || { echo "rec: 사용자 승인 필요: $row"; exit 2; }
+[ ! -e RECAPPROVE ] || { echo "rec: User approval required: $row"; exit 2; }
 # RECAPPROVE3 uses exit 3 alone. RECMENTION puts the marker mid-line in an unrelated failure.
 [ ! -e RECAPPROVE3 ] || exit 3
-[ ! -e RECMENTION ] || { echo "Acceptance grep for '사용자 승인 필요:' failed"; exit 1; }
+[ ! -e RECMENTION ] || { echo "Acceptance grep for 'User approval required:' failed"; exit 1; }
+[ ! -e RECKOREAN ] || { echo "rec: 사용자 승인 필요: $row"; exit 2; }
 [ ! -e RECCODE ] || echo changed >> a.txt
 [ ! -e RECBADTR ] || echo "malformed trailer" >> "$tr"
 [ ! -e RECROW ] || echo "Row: X" >> "$tr"
@@ -3528,9 +3533,9 @@ t_merge-record() {
   expect "Merge and record human acceptance" 0 "contains the status record" "$mr" --root "$d" --state-dir "$sd" R23
 
   # Recording failure leaves the target, plan, and main worktree intact and keeps merge-pending.
-  for c in RECFAIL:"④ Status recording exited 1" RECAPPROVE:"④ User approval required" RECAPPROVE3:"④ User approval required" RECMENTION:"④ Status recording exited 1" RECCODE:"Status recording changed paths outside the configured plan files" RECBADTR:"without the 'key: value' format" RECROW:"reserved trailer" RECRED:"reserved trailer"; do
+  for c in RECFAIL:"④ Status recording exited 1" RECAPPROVE:"④ User approval required:" RECAPPROVE3:"④ User approval required:" RECMENTION:"④ Status recording exited 1" RECKOREAN:"④ Status recording exited 2" RECCODE:"Status recording changed paths outside the configured plan files" RECBADTR:"without the 'key: value' format" RECROW:"reserved trailer" RECRED:"reserved trailer"; do
     local mark="${c%%:*}" frag="${c#*:}" r
-    case "$mark" in RECFAIL) r=R3 ;; RECAPPROVE) r=R24 ;; RECAPPROVE3) r=R25 ;; RECMENTION) r=R26 ;; RECCODE) r=R4 ;; RECBADTR) r=R5 ;; RECROW) r=R7 ;; RECRED) r=R27 ;; esac
+    case "$mark" in RECFAIL) r=R3 ;; RECAPPROVE) r=R24 ;; RECAPPROVE3) r=R25 ;; RECMENTION) r=R26 ;; RECKOREAN) r=R28 ;; RECCODE) r=R4 ;; RECBADTR) r=R5 ;; RECROW) r=R7 ;; RECRED) r=R27 ;; esac
     mr_row "$d" "$sd" "$r" "--with=$mark" || { echo "FAIL Could not set up $r"; fails=$((fails+1)); return; }
     before=$(git -C "$d" rev-parse main)
     expect "$mark → exit 4" 4 "$frag" "$mr" --root "$d" --state-dir "$sd" "$r"
