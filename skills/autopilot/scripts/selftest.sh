@@ -11,7 +11,7 @@ unset GITHUB_EVENT_PATH GITHUB_EVENT_NAME
 # Clear settings inherited from dispatch.sh before testing the main agent's behavior.
 unset GIT_CONFIG_PARAMETERS AUTOPILOT_GIT_COMMON_DIR AUTOPILOT_EXECUTOR AUTOPILOT_ROW XDG_CONFIG_HOME CLAUDE_PROJECT_DIR CODEX_HOME
 here=$(cd "$(dirname "$0")" && pwd)
-NAMES=(migrate-en environment row-commit ap-config changeset rowstate status status-json start brief brief-cautions brief-sources brief-check skill-text ap-run executor-hooks exec-tests dispatch dispatch-run dispatch-start claude-hook claude-quota review light verdict verdict-sink artifact-retention init-artifact-retention init-upgrade gh-review gh-review-pr gh-split gh-hosted plan-row pr-row merge merge-2 merge-record merge-record-2 merge-shrink doc-check row-check abort script-form script-live)
+NAMES=(migrate-en environment row-commit ap-config changeset rowstate status status-json start brief brief-cautions brief-sources brief-check skill-text manifests ap-run executor-hooks exec-tests dispatch dispatch-run dispatch-start claude-hook claude-quota review light verdict verdict-sink artifact-retention init-artifact-retention init-upgrade gh-review gh-review-pr gh-split gh-hosted plan-row pr-row merge merge-2 merge-record merge-record-2 merge-shrink doc-check row-check abort script-form script-live)
 fails=0
 sandbox=""
 cleanup() { [ -n "$sandbox" ] && rm -rf "$sandbox"; }
@@ -686,6 +686,20 @@ t_skill-text() {
   expect "Treat exit 31 as waiting for an occupied slot" 0 "" grep -qF 'A busy executor (dispatch exit 31) also means wait' "$ap"
   expect "Failed and PR-pending rows do not occupy a slot" 0 "" grep -qF 'awaiting FAIL fixes or pr-pending release their executor' "$ap"
   expect "Include the interruption recovery procedure" 0 "" grep -qF 'interrupted status `interrupted`' "$ap"
+}
+
+t_manifests() {
+  local root plugin market ver
+  root=$(cd "$here/../../.." && pwd)
+  plugin="$root/.claude-plugin/plugin.json"
+  market="$root/.claude-plugin/marketplace.json"
+  expect "plugin.json parses" 0 "" jq -e . "$plugin"
+  expect "marketplace.json parses" 0 "" jq -e . "$market"
+  ver=$(jq -r '.version // empty' "$plugin" 2>/dev/null)
+  expect "plugin.json carries a semver version" 0 "" bash -c '[[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]' _ "$ver"
+  expect "marketplace.json carries a semver version" 0 "" bash -c '[[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]' _ "$(jq -r '.plugins[0].version // empty' "$market" 2>/dev/null)"
+  expect "marketplace plugin version matches plugin.json" 0 "" test "$ver" = "$(jq -r '.plugins[0].version // empty' "$market" 2>/dev/null)"
+  expect "CHANGELOG.md has an entry for the plugin version" 0 "" grep -E "^## \\[?$(printf '%s' "$ver" | sed 's/\./\\./g')\\]?" "$root/CHANGELOG.md"
 }
 
 wrapped_form() {
