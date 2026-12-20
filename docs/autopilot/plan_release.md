@@ -1,4 +1,0 @@
-# Plan: alice is fit for a public plugin marketplace release
-
-## Rows
-- [ ] rel22 Old-layout compatibility after the plugin/ move: commit root symlinks `skills -> plugin/skills` and `hooks -> plugin/hooks` so review workflows installed from older templates, which run `$d/skills/review/github/*.sh` from a pulled checkout such as /opt/alice-plugin, keep working and the checkout stays clean for the judge's uncommitted-change check. Marketplace installs from ./plugin are unaffected. selftest asserts both links resolve to the moved scripts and that the install smoke copy still excludes them; CHANGELOG Unreleased mentions the links and that they will be removed in a later major release. — accept: test -x skills/review/github/gh-review.sh && test -L hooks && bash plugin/skills/autopilot/scripts/selftest.sh manifests — depends: none — area: skills, hooks, CHANGELOG.md, plugin/skills/autopilot/scripts/selftest.sh — grade: low
