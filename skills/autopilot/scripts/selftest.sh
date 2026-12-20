@@ -1160,7 +1160,7 @@ t_start() {
   cat > "$q" <<'JSON'
 {"codex":{"eligible":false,"reason":"Weekly usage 89% exceeds the 85.7% limit","five_hour_used_pct":0,"weekly_used_pct":89,"weekly_allowed_used_pct":85.7},
  "agy":{"eligible":true,"reason": "eligible","five_hour_remaining_pct":98,"weekly_used_pct":10,"weekly_allowed_used_pct":42.9},
- "claude":{"eligible":true,"reason": "eligible","five_hour_used_pct":5,"weekly_used_pct":47,"weekly_allowed_used_pct":57.1}}
+ "claude":{"eligible":true,"unmetered":true,"reason":"No Claude quota information. Eligible."}}
 JSON
   out=$(PATH="$sandbox/startbin:$minimal" "$as" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd" 2>&1)
   if [ "$?" = 0 ] && [[ "$out" == *"gpt-6.3-astra@medium"*"Row  Plan  Record"* ]]; then
@@ -1170,7 +1170,11 @@ JSON
   fi
   [ "$(printf '%s\n' "$out" | awk '/^== Executor quota/ { on = 1; next } /^==/ { on = 0 } on' | grep -cE '^(agy|grok|codex|claude) ')" = 4 ] && echo "ok   Quota table has four executors" || { echo "FAIL Quota table row count: $out"; fails=$((fails+1)); }
   case "$out" in *"grok"*"Lookup failed"*) echo "ok   List executors missing from the response as lookup failures" ;; *) echo "FAIL Missing grok lookup failure row: $out"; fails=$((fails+1)) ;; esac
-  expect "Show an ineligible executor in the quota table" 0 "Ineligible" "$as" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd"
+  expect "Show the measured quota hold and its reason" 0 "codex  Ineligible  5h 0% weekly 89%/allowed 85.7%  Weekly usage 89% exceeds the 85.7% limit" printf '%s\n' "$out"
+  expect "Show an unmetered executor as eligible by default" 0 "claude  Eligible (unmetered)  -  No Claude quota information. Eligible." printf '%s\n' "$out"
+  cs_cfg '- `quota unknown`: `hold`'
+  expect "Show the unknown quota hold and its reason" 0 "claude  Ineligible  -  quota unknown (quota unknown: hold)" "$as" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd"
+  git -C "$d" checkout -q -- CLAUDE.md
   expect "Display the model table" 0 "gpt-6.3-astra@medium" "$as" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd"
   # List main-only cautions in English and Korean, but not active ones.
   cs_cfg '- `cautions`: `docs/cautions.md`'
@@ -3436,10 +3440,11 @@ row="$1" tr="$2" tip="$3" p=docs/plans/plan_x.md
 [ ! -e RECSLOW ] || sleep 8
 [ ! -e RECFAIL ] || { echo "Acceptance failed: $row"; exit 1; }
 # RECAPPROVE: Simulate make masking the approval exit code while preserving the marker.
-[ ! -e RECAPPROVE ] || { echo "rec: 사용자 승인 필요: $row"; exit 2; }
+[ ! -e RECAPPROVE ] || { echo "rec: User approval required: $row"; exit 2; }
 # RECAPPROVE3 uses exit 3 alone. RECMENTION puts the marker mid-line in an unrelated failure.
 [ ! -e RECAPPROVE3 ] || exit 3
-[ ! -e RECMENTION ] || { echo "Acceptance grep for '사용자 승인 필요:' failed"; exit 1; }
+[ ! -e RECMENTION ] || { echo "Acceptance grep for 'User approval required:' failed"; exit 1; }
+[ ! -e RECKOREAN ] || { echo "rec: 사용자 승인 필요: $row"; exit 2; }
 [ ! -e RECCODE ] || echo changed >> a.txt
 [ ! -e RECBADTR ] || echo "malformed trailer" >> "$tr"
 [ ! -e RECROW ] || echo "Row: X" >> "$tr"
@@ -3528,9 +3533,9 @@ t_merge-record() {
   expect "Merge and record human acceptance" 0 "contains the status record" "$mr" --root "$d" --state-dir "$sd" R23
 
   # Recording failure leaves the target, plan, and main worktree intact and keeps merge-pending.
-  for c in RECFAIL:"④ Status recording exited 1" RECAPPROVE:"④ User approval required" RECAPPROVE3:"④ User approval required" RECMENTION:"④ Status recording exited 1" RECCODE:"Status recording changed paths outside the configured plan files" RECBADTR:"without the 'key: value' format" RECROW:"reserved trailer" RECRED:"reserved trailer"; do
+  for c in RECFAIL:"④ Status recording exited 1" RECAPPROVE:"④ User approval required:" RECAPPROVE3:"④ User approval required:" RECMENTION:"④ Status recording exited 1" RECKOREAN:"④ Status recording exited 2" RECCODE:"Status recording changed paths outside the configured plan files" RECBADTR:"without the 'key: value' format" RECROW:"reserved trailer" RECRED:"reserved trailer"; do
     local mark="${c%%:*}" frag="${c#*:}" r
-    case "$mark" in RECFAIL) r=R3 ;; RECAPPROVE) r=R24 ;; RECAPPROVE3) r=R25 ;; RECMENTION) r=R26 ;; RECCODE) r=R4 ;; RECBADTR) r=R5 ;; RECROW) r=R7 ;; RECRED) r=R27 ;; esac
+    case "$mark" in RECFAIL) r=R3 ;; RECAPPROVE) r=R24 ;; RECAPPROVE3) r=R25 ;; RECMENTION) r=R26 ;; RECKOREAN) r=R28 ;; RECCODE) r=R4 ;; RECBADTR) r=R5 ;; RECROW) r=R7 ;; RECRED) r=R27 ;; esac
     mr_row "$d" "$sd" "$r" "--with=$mark" || { echo "FAIL Could not set up $r"; fails=$((fails+1)); return; }
     before=$(git -C "$d" rev-parse main)
     expect "$mark → exit 4" 4 "$frag" "$mr" --root "$d" --state-dir "$sd" "$r"
@@ -3855,8 +3860,9 @@ t_doc-check() {
   printf '%s\n' '- [ ] Active — plan: plan_one.md' > "$sandbox/dc-bad/docs/autopilot/roadmap.md"
   expect "Reject missing roadmap plans even with no plan files" 1 "plan_one.md" "$pl" --root "$d" --dir "$sandbox/dc-bad"
   printf '%s\n' '- [x] Finished — plan: plan_one.md' > "$sandbox/dc-bad/docs/autopilot/roadmap.md"
-  expect "Completed roadmap items survive plan deletion" 0 "" "$pl" --root "$d" --dir "$sandbox/dc-bad"
   mkdir -p "$sandbox/dc-bad/docs/plans"
+  printf '## Rows\n- [ ] OK1 Keep a plan file — accept: test -f a — depends: none — area: a\n' > "$sandbox/dc-bad/docs/plans/plan_ok.md"
+  expect "Completed roadmap items survive plan deletion" 0 "" "$pl" --root "$d" --dir "$sandbox/dc-bad"
   printf '## Rows\n- [ ] RW1 duplicate — accept: x — depends: none\n- [ ] Z1 missing fields\n- [ ] hold- Z2 x — accept: x — depends: none\n- [ ] Z3 x — accept: x — depends: a b\n\140\140\140\n- [ ] inside-fence\n\140\140\140\n## Other section\n- [ ] outside-section\n' > "$sandbox/dc-bad/docs/plans/plan_bad.md"
   cp "$d/docs/plans/plan_rv.md" "$sandbox/dc-bad/docs/plans/"
   expect "Detect a duplicate row ID" 1 "Duplicate row ID RW1" "$pl" --root "$d" --dir "$sandbox/dc-bad"
@@ -3867,7 +3873,19 @@ t_doc-check() {
   printf -- '## Rows\n- [ ] Z4 x — accept: x — depends: none — grade: extreme\n' > "$sandbox/dc-bad/docs/plans/plan_grade.md"
   expect "Allow only high, mid, or low grades" 1 "Grade must be high, mid or low" "$pl" --root "$d" --dir "$sandbox/dc-bad"
   if "$pl" --root "$d" --dir "$sandbox/dc-bad" 2>&1 | grep -qE 'inside-fence|outside-section'; then echo "FAIL Linter considered rows in a fence or another section"; fails=$((fails+1)); else echo "ok   Linter ignores rows in fences and other sections"; fi
-  expect "Allow projects with plans outside the repository" 0 "No plan files match" "$pl" --root "$d" --dir "$sandbox/dc-bad/docs"
+  mkdir -p "$sandbox/dc-ex"
+  printf '%s\n' '## Rows' '- [ ] EX1 Example — accept: test -f a — depends: none — area: a' > "$sandbox/dc-ex/plan_example.md"
+  expect "Lint plan_*.md files in an explicit --dir when the plan glob matches nothing" 0 "Plan files passed: 1" "$pl" --root "$d" --dir "$sandbox/dc-ex"
+  printf '%s\n' '## Rows' '- [ ] EX1 broken example' > "$sandbox/dc-ex/plan_example.md"
+  expect "Reject a broken example plan in an explicit --dir" 1 "" "$pl" --root "$d" --dir "$sandbox/dc-ex"
+  mkdir -p "$sandbox/dc-empty"
+  expect "Reject an explicit --dir with no plan files" 1 "" "$pl" --root "$d" --dir "$sandbox/dc-empty"
+  git -C "$d" worktree add -q --detach "$sandbox/dc-wt" HEAD || { echo "FAIL Could not create the empty-plan worktree"; fails=$((fails+1)); return; }
+  rm -rf "$sandbox/dc-wt/docs/plans"
+  expect "Allow a worktree-root --dir with no plan files" 0 "Nothing to check" "$pl" --root "$d" --dir "$sandbox/dc-wt"
+  mkdir -p "$sandbox/dc-none"
+  cp "$d/CLAUDE.md" "$sandbox/dc-none/CLAUDE.md"
+  expect "Allow projects with plans outside the repository" 0 "Nothing to check" "$pl" --root "$sandbox/dc-none"
   # Disable stamp hooks for the docs cases. A later case covers the stamp check's precedence.
   git -C "$d" config --unset core.hooksPath
   sed -i.bak 's/accept: test -f RW1.txt/accept: test -f RW1.md/' "$d/docs/plans/plan_rv.md" && rm -f "$d/docs/plans/plan_rv.md.bak"

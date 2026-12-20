@@ -14,6 +14,10 @@
   Without this file only claude runs. If an enabled CLI is missing from PATH, `ap-start.sh` and `dispatch.sh` exit 2. Verify with `scripts/models.sh table` and `scripts/models.sh check`.
 - [ ] Add the per-script `Bash(<absolute path> *)` rules from `/alice:init` to `permissions.allow` in this machine's Claude Code settings. Invoke scripts with paths written exactly as in the rules. Quote paths containing spaces like `'/path/plugin copy/skills/autopilot/scripts/ap-start.sh'`. Other unattended commands include configured checks, read-only Git commands and enabled CLIs. Plugin scripts handle external effects such as pushes and PRs. Update status line and allowlist paths if the plugin moves.
 - [ ] Configure `## autopilot` in CLAUDE.md. List keys with `scripts/ap-config.sh --table` and validate with `--check`. Mark each entry in the optional `cautions` file `- [active]`, `- [main-only]` or `- [expired(<date>, <replacement line>)]`. Briefs include only active entries.
+- [ ] Optionally set a run budget under `## autopilot`.
+  - `max rows` takes a positive integer and caps new rows per run. The default is unlimited. Resumes and handovers do not count toward the cap. `scripts/dispatch.sh --new-run` resets the count.
+  - `max parallel` takes a positive integer and caps the total of `in-progress`, `merge-pending` and `pr-pending` rows. The default adds no cap. `parallel` set to `off` caps active rows at one.
+  - `quota unknown` defaults to `allow`, which permits otherwise eligible executors without a quota reading. `hold` excludes them and `scripts/ap-start.sh` lists them with the reason.
 - [ ] Configure `env setup` for dependency installation and `env doctor` as needed. Setup must be safe to repeat for new worktrees and after each target update.
 - [ ] Optionally set an absolute `check target` in seconds. `row-check.sh` also warns when checks slow significantly against their own baseline.
 - [ ] In PR mode, missing or `on` `serial prs` defers submission while another row is pr-pending (exit 31). Use `off` for concurrent reviews with multiple runners.
