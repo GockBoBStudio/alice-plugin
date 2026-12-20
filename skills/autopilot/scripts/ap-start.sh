@@ -60,15 +60,18 @@ echo "== Model table"
 "$here/models.sh" check || { echo "Fix the model or executor table using the errors above. To disable a tool, remove its model table row." >&2; exit 2; }
 
 echo "== Executor quota"
+quota_unknown=$("$here/ap-config.sh" --root "$root" --optional "quota unknown") || exit 2
 if [ -n "$quota_json" ]; then q=$(cat "$quota_json" 2>&1); qrc=$?; else q=$(python3 -I "$here/agent-quota.py" 2>&1); qrc=$?; fi
 {
   printf 'Executor\tEligibility\tUsage\tReason\n'
   for name in $("$here/models.sh" list --role high); do
-    printf '%s' "$q" | jq -r --arg n "$name" '
+    printf '%s' "$q" | jq -r --arg n "$name" --arg quota_unknown "$quota_unknown" '
       def pct: if . == null then "?" else tostring + "%" end;
       (.[$n] // null) as $e
       | if $e == null or ($e | type) != "object" or ($e.eligible == null) then
           [$n, "Lookup failed", "-", ($e.error // $e.reason // "Missing from quota response")]
+        elif $quota_unknown == "hold" and $e.unmetered == true then
+          [$n, "Ineligible", "-", "quota unknown (quota unknown: hold)"]
         else
           [$n, (if $e.eligible then (if $e.unmetered then "Eligible (unmetered)" else "Eligible" end) else "Ineligible" end),
            (if $e.unmetered then "-"
