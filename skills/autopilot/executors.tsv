@@ -31,7 +31,7 @@
 #     See scripts/exec-tests.sh. Other writes outside the worktree remain restricted. Inspect rules with codex execpolicy check --pretty --rules <file> <command...>.
 #   Grok (cursor-agent): -f (--yolo) grants write access, so launch only in the isolated row worktree (--workspace {wt}). Executor Git hooks and push URL restrictions block commits and pushes.
 #   Advisory: Codex uses -s read-only, agy uses --mode plan with read-only commands (the default mode ran commands beyond the allowlist in testing), and Grok uses --mode ask. Avoid broad read_file allowances.
-실행자	시작	재개	세션	결과	자문	자문결과
+executor	start	resume	session	result	advisory	advisory result
 codex	codex exec -C {wt} -m {model} -c model_reasoning_effort={effort} -s workspace-write -o {out}/last.txt {prompt}	codex exec resume -m {model} -c model_reasoning_effort={effort} -c sandbox_mode=workspace-write -o {out}/last.txt {session} {prompt}	log:session id:	file:last.txt	codex exec -C {wt} -m {model} -c model_reasoning_effort={effort} -s read-only --skip-git-repo-check --ephemeral --color never -o {out}/answer.txt {prompt}	file:answer.txt
 grok	cursor-agent -p --trust -f --workspace {wt} --model {model} --output-format json {prompt}	cursor-agent -p --trust -f --workspace {wt} --model {model} --output-format json --resume {session} {prompt}	json:.session_id	json:{is_error,result,session_id}	cursor-agent -p --trust --mode ask --workspace {wt} --model {model} --output-format json {prompt}	json:.result
 claude	-	-	-	-	-	-

@@ -245,12 +245,12 @@ for t in $targets; do
     err "Guardrails table cites \`make $t\`, but the root Makefile has no such target"
   fi
 done
-kind=$(awk -v n="$row_line" 'NR == n' "$root/$plan_file" 2>/dev/null | grep -o 'kind: *[^ ,—|*]*' | head -1 | sed 's/^kind: *//')
-[ -n "$kind" ] || kind="기본"
+kind=$(awk -v n="$row_line" 'NR == n' "$root/$plan_file" 2>/dev/null | awk -F ' — ' '{ for (i = 2; i <= NF; i++) if (sub(/^kind: */, "", $i)) { split($i, w, /[ ,|*]/); print w[1]; exit } }')
+[ -n "$kind" ] || kind=default
 kind_k=$(kind_key "$kind")
 if ! has_kind "$kind_k"; then
   echo "brief: unknown row kind '$kind'. Using the default principles. Known kinds: feature, bug, refactor, ops, default." >&2
-  kind="기본"; kind_k=default
+  kind=default; kind_k=default
 fi
 principle_files=""
 if [ -f "$principles_tsv" ]; then
