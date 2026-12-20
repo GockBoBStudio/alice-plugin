@@ -1,6 +1,6 @@
 ---
 name: review
-description: Review changes in fresh context with /alice:review [branch|commit range|PR number]. Also finalize verdicts for autopilot rows.
+description: Use Alice review only for /alice:review [branch|commit range|PR number] or for autopilot row verdicts. Review changes in fresh context. Use the built-in code review for generic code review requests.
 argument-hint: "[branch|A..B|A...B|PR number]"
 ---
 
