@@ -94,6 +94,9 @@ if [ "$guard" -eq 0 ]; then
 elif ! command -v "${cmd%% *}" >/dev/null 2>&1; then
   # Skip before looking up the session PID when this machine cannot run the guard command.
   echo "Sleep guard command ${cmd%% *} is unavailable. Use system settings or configure another \"sleep guard\" command."
+  if [ "$(uname -s)" = Linux ]; then
+    echo "On Linux, you can start Claude with systemd-inhibit --what=sleep claude."
+  fi
 else
   if [ -z "$session" ]; then
     p=$$
@@ -200,7 +203,7 @@ if [ "$renv" = github-pr ]; then
   git -C "$root" remote get-url origin >/dev/null 2>&1 || { echo "Remote origin is missing"; rc=10; }
   wf=$(grep -l 'gh-review\.sh' "$root"/.github/workflows/*.yml "$root"/.github/workflows/*.yaml 2>/dev/null | head -1)
   auto_wf=$(python3 -I "$proot/skills/init/scripts/review-protection.py" "$root")
-  if [ -z "$wf" ]; then echo "No PR review workflow calls gh-review.sh. Install review/github/alice-review.yml under .github/workflows/."; rc=10
+  if [ -z "$wf" ]; then echo "No PR review workflow calls gh-review.sh. Run /alice:init to set up PR review."; rc=10
   elif [ -z "$auto_wf" ]; then echo "${wf#"$root"/} lacks --merge-on-pass. PASS rows will wait for a human merge (hold-decision)."
   else
     while IFS= read -r file; do echo "workflow $file (--merge-on-pass)"; done <<< "$auto_wf"

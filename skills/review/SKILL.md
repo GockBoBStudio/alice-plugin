@@ -62,7 +62,9 @@ An independent reviewer provides a [verdict](verdict.md) and evidence without ch
 | Environment | Trigger | Gates | Verdict | Merge |
 |---|---|---|---|---|
 | 1 Local | autopilot §3 | `review-check.sh` → `review-gates.sh` | `verdict.sh finalize` in row state | `merge-row.sh` |
-| 2 GitHub PR | `pull_request` event (self-hosted), push by `pr-row.sh submit` in PR mode | `gh-review.sh` → `review-gates.sh` | `--sink none` → PR comment and job check (PASS/ESCALATE succeed, FAIL/ERROR fail) | With `--merge-on-pass` the job merges reversible PASS. Otherwise a human merges |
+| 2 GitHub PR | `pull_request` event, including updates pushed by `pr-row.sh submit` in PR mode | `gh-review.sh` → `review-gates.sh` | `--sink none` → PR comment and job check (PASS/ESCALATE succeed, FAIL/ERROR fail) | With `--merge-on-pass` the job merges reversible PASS. Otherwise a human merges |
+
+The default GitHub PR template is [`alice-review-hosted.yml`](github/alice-review-hosted.yml). For self-hosted runners, use [`alice-review-split.yml`](github/alice-review-split.yml). See [setup](github/README.md#preparation).
 
 ## Restrictions
 

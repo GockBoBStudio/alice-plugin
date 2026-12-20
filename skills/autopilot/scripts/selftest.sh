@@ -1212,6 +1212,11 @@ JSON
   cs_md > "$d/CLAUDE.md"
   seen_now
 
+  printf '#!/bin/sh\necho Linux\n' > "$minimal/uname"
+  chmod +x "$minimal/uname"
+  expect "Suggest a Linux sleep inhibitor if the guard is unavailable" 0 'systemd-inhibit --what=sleep' \
+    env PATH="$sandbox/startbin:$minimal" "$as" --root "$d" --quota-json "$q" --state-dir "$sd"
+
   # The wake lock is bound to the session PID and ends with the session.
   if ! command -v caffeinate >/dev/null 2>&1; then
   # Missing caffeinate produces a warning and skips the wake lock.
@@ -1283,6 +1288,8 @@ SH
     esac
   }
   protection_with() { PROTECTION="$1" protection_entry; }
+  entry=startup
+  expect "Direct PR mode without a review workflow to init" 10 'Run /alice:init' protection_entry
   for entry in init upgrade startup; do
     cp "$templates/alice-review-hosted.yml" "$wf"
     expect "$entry warns when protection cannot be verified" 0 "could not verify branch protection" \
