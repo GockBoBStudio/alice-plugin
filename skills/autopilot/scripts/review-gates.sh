@@ -130,6 +130,16 @@ if [ "$merge" != conflict ] && [ -z "$error" ] && [ -z "$marker" ]; then
   fi
 fi
 fi
+# Recompute from Git objects even when the judge receives platform results.
+retention=""
+if [ "$merge" != conflict ] && [ -z "$error" ] && ! git -C "$p" diff --quiet "$mb" "$tip" -- .github/workflows .github/actions; then
+  retention=$("$here/artifact-retention.py" "$p" "$mb" "$tip"); rc=$?
+  case "$rc" in
+    0) retention="" ;;
+    1) [ -n "$retention" ] || error="Artifact retention checker failed" ;;
+    *) error="Could not check artifact retention (exit $rc)"; retention="" ;;
+  esac
+fi
 # Without a row, inspect only files and T1 candidates.
 if [ "$merge" != conflict ] && [ -z "$error" ] && [ -z "$marker" ]; then
   [ -n "$state_dir" ] || { state_dir="$tmpd/rows"; mkdir -p "$state_dir"; }
@@ -141,27 +151,29 @@ fi
 
 jq -n --arg row "${row:--}" --arg head "$tip" --arg tree "$(git -C "$p" rev-parse "$tip^{tree}")" --arg base "$target_sha" \
   --arg target "$target" --arg preview_tree "$preview_tree" --arg merge_base "$mb" --arg merge "$merge" \
-  --arg marker "$marker" --argjson doctor "$doctor" --argjson prep "$prep" --argjson check "$check" --argjson accept "$accept" --argjson cs "$cs" --argjson platforms "$platforms" --arg error "$error" \
+  --arg retention "$retention" --arg marker "$marker" --argjson doctor "$doctor" --argjson prep "$prep" --argjson check "$check" --argjson accept "$accept" --argjson cs "$cs" --argjson platforms "$platforms" --arg error "$error" \
   --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '
   def ok(g): g == null or g.exit == 0;
   {row: $row, final: false, value: null, created_at: $at,
    head: $head, tree: $tree, base: $base, target: $target, merge_base: $merge_base,
    preview_tree: (if $preview_tree == "" then null else $preview_tree end),
-   gates: ({merge: $merge, prep: $prep, doctor: $doctor, check: $check, accept: $accept, changeset: $cs} + (if $platforms == null then {} else {platforms: $platforms} end)),
+   gates: ({merge: $merge, retention: ($retention | select(. != "") // null), prep: $prep, doctor: $doctor, check: $check, accept: $accept, changeset: $cs} + (if $platforms == null then {} else {platforms: $platforms} end)),
    prerequisite: (if $marker == "" then null else $marker end),
    error: (if $error == "" then null else $error end),
    needs_judgment: (if $cs == null then [] else $cs.needs_judgment end),
    t1: (if $cs == null then false else ($cs.t1_count > 0 or ($cs.intent_diff != null and ($cs.intent_diff.exit != 0 or $cs.intent_diff.output != ""))) end),
    findings: []}
-  | .gates_ok = (.error == null and .prerequisite == null and $merge != "conflict" and ($check != null and $check.exit == 0) and ok($prep) and ok($doctor)
+  | .gates_ok = (.gates.retention == null and .error == null and .prerequisite == null and $merge != "conflict" and ($check != null and $check.exit == 0) and ok($prep) and ok($doctor)
                  and ($accept == null or $accept.cmd == null or $accept.exit == 0))' > "$vf.tmp" && mv "$vf.tmp" "$vf" || die "Could not write draft $vf"
 summary=$(jq -r '"merge=\(.gates.merge) check=\(.gates.check.exit // "-")\(if (.gates.check.kind // "check") == "check" then "" else "(" + .gates.check.kind + ")" end) accept=\(.gates.accept.kind // "-"):\(.gates.accept.exit // "-") gates_ok=\(.gates_ok) t1=\(.t1) judgment=\(.needs_judgment | length)"' "$vf")
 say "Row ${row:--} head ${tip:0:12} · base ${target_sha:0:12} · $summary"
 [ -z "$error" ] || say "Could not run the gates: $error"
+[ -z "$retention" ] || say "$retention"
 [ -z "$marker" ] || printf '%s\n' "$marker"
 echo "$vf"
-[ -z "$marker" ] || exit 10
 [ -z "$error" ] || exit 3
+[ -z "$retention" ] || exit 1
+[ -z "$marker" ] || exit 10
 [ "$(jq -r '.gates_ok' "$vf")" = true ] || exit 1
 [ "$(jq '.needs_judgment | length' "$vf")" -eq 0 ] || exit 10
 exit 0

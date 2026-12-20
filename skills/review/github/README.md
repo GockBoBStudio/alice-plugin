@@ -19,7 +19,7 @@ Run gates executing PR code separately from the judge holding credentials. The l
 2. `gate-linux` and `gate-macos` (`gh-review.sh gate --platform …`) run setup, diagnostics, checks and acceptance without a GitHub token and upload results as artifacts. Diagnostics receive capabilities via `CAPS`.
    Only Linux runs checks. Neither gate runs checks with `check runs` configured. macOS handles acceptance for macOS capabilities. The self-hosted template also runs hands-on AI QA on the appropriate gate when required.
 3. `judge` (`gh-review.sh judge --gates …`) checks out the merge ref again without running PR code. It takes execution results (exit and output) from gates and recomputes capabilities, T1, intent diffs, area, acceptance kind and approval from target.
-   Missing gates or mismatched head, base, merge or capabilities produce ERROR. The remaining flow matches the single job.
+   Missing gates or mismatched head, base, merge or capabilities produce ERROR. For missing results, check the gate upload log for an Actions storage quota error. The remaining flow matches the single job.
 
 ### Authoritative CI checks
 
@@ -75,6 +75,7 @@ Install tools for project checks and acceptance in gate jobs. See [GitHub Action
 
 ## Gate verdicts
 
+- New or modified `actions/upload-artifact` steps in `.github/workflows` and `.github/actions` require a literal `retention-days` of 1–7. Violations force FAIL even for T1 changes.
 - Run target-configured `env setup` → `env doctor` → checks → acceptance in the merge checkout. Setup and diagnostics are optional. `--no-prep` skips both. Use legacy `preview setup` only when `env setup` is absent.
 - Follow [verdict rules](../verdict.md#environment-errors-and-missing-prerequisites) for environment ERROR and missing prerequisites. Include the output tail in the verdict comment. Skip reviewer invocation and rework.
 - `pr-row.sh rerun` exits 4 if the latest verdict comment for that tip has a different base from the current target. Run `update`, pass `row-check.sh`, then resubmit.

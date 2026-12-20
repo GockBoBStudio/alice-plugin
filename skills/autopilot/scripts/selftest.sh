@@ -11,7 +11,7 @@ unset GITHUB_EVENT_PATH GITHUB_EVENT_NAME
 # Clear settings inherited from dispatch.sh before testing the main agent's behavior.
 unset GIT_CONFIG_PARAMETERS AUTOPILOT_GIT_COMMON_DIR AUTOPILOT_EXECUTOR AUTOPILOT_ROW XDG_CONFIG_HOME CLAUDE_PROJECT_DIR CODEX_HOME
 here=$(cd "$(dirname "$0")" && pwd)
-NAMES=(migrate-en environment row-commit ap-config changeset rowstate status status-json start brief brief-cautions brief-sources brief-check skill-text ap-run executor-hooks exec-tests dispatch dispatch-run dispatch-start claude-hook claude-quota review light verdict verdict-sink gh-review gh-review-pr gh-split gh-hosted plan-row pr-row merge merge-2 merge-record merge-record-2 merge-shrink doc-check row-check abort script-form script-live)
+NAMES=(migrate-en environment row-commit ap-config changeset rowstate status status-json start brief brief-cautions brief-sources brief-check skill-text ap-run executor-hooks exec-tests dispatch dispatch-run dispatch-start claude-hook claude-quota review light verdict verdict-sink artifact-retention gh-review gh-review-pr gh-split gh-hosted plan-row pr-row merge merge-2 merge-record merge-record-2 merge-shrink doc-check row-check abort script-form script-live)
 fails=0
 sandbox=""
 cleanup() { [ -n "$sandbox" ] && rm -rf "$sandbox"; }
@@ -2454,6 +2454,50 @@ t_review() {
   mr_cfg "$d" -e '/preview setup/d'
 }
 
+t_artifact-retention() {
+  local d="$sandbox/retention" check="$here/artifact-retention.py" f=.github/workflows/build.yml a=.github/actions/save/action.yaml
+  mkdir -p "$d/.github/workflows" "$d/.github/actions/save"
+  git -C "$d" init -q
+  cat > "$d/$f" <<'YAML'
+jobs:
+  build:
+    steps:
+      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
+        with: {path: out, retention-days: '7'}
+YAML
+  git -C "$d" add . && git -C "$d" commit -qm baseline
+  cat >> "$d/$f" <<'YAML'
+      - run: |
+          # Example only
+          - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
+        with: {path: dist,
+               retention-days: 7}
+YAML
+  printf '%s\n' 'runs:' '  steps:' '    - uses: actions/upload-artifact@v4' '      with:' '        retention-days: 1' > "$d/$a"
+  git -C "$d" add . && git -C "$d" commit -qm valid
+  expect "Ignore unchanged uploads and accept short block retention" 0 "" "$check" "$d" HEAD~1 HEAD
+  expect "Full scan finds legacy upload without retention" 1 "$f" "$check" "$d" HEAD
+  sed 's/retention-days: 1/retention-days: 8/' "$d/$a" > "$d/tmp"; mv "$d/tmp" "$d/$a"
+  sed 's/path: out/path: dist/' "$d/$f" > "$d/tmp"; mv "$d/tmp" "$d/$f"
+  git -C "$d" commit -qam long
+  expect "Changed block value above seven fails" 1 "$a" "$check" "$d" HEAD~1 HEAD
+  git -C "$d" restore --source=HEAD~1 "$a"
+  sed "s/'7'/10/" "$d/$f" > "$d/tmp"; mv "$d/tmp" "$d/$f"
+  git -C "$d" commit -qam inline
+  expect "Changed inline value above seven fails" 1 "$f" "$check" "$d" HEAD~1 HEAD
+  git -C "$d" restore --source=HEAD~1 "$f"
+  git -C "$d" commit -qam short
+  expect "Quoted inline seven passes" 0 "" "$check" "$d" HEAD~1 HEAD
+  sed '/retention-days/d' "$d/$a" > "$d/tmp"; mv "$d/tmp" "$d/$a"
+  git -C "$d" commit -qam removed
+  expect "Deleting only retention-days fails" 1 "$a" "$check" "$d" HEAD~1 HEAD
+  printf '%s\n' 'runs:' '  steps: [{uses: actions/upload-artifact@v4, with: {retention-days: 30}}]' > "$d/$a"
+  git -C "$d" commit -qam flow
+  expect "An inline step list cannot bypass retention" 1 "$a" "$check" "$d" HEAD~1 HEAD
+}
+
 t_gh-review() {
   local d="$sandbox/gh" pv="$sandbox/gh-pv" o="$sandbox/gh-out" g="$here/../../review/github/gh-review.sh" fk="$sandbox/fake-rev.sh" base head
   mr_box "$d" "$sandbox/ghst" || { echo "FAIL Could not set up gh"; fails=$((fails+1)); return; }
@@ -2491,6 +2535,10 @@ t_gh-review() {
   h3=$(git -C "$d" rev-parse srd-G3)
   rm -rf "$pv3"; git -C "$d" worktree add -q --detach "$pv3" "$base" && git -C "$pv3" merge -q --no-ff --no-edit --no-verify "$h3" >/dev/null || { echo "FAIL Could not create the G3 merge preview"; fails=$((fails+1)); return; }
   expect "A T1 path requires human review even with a reversible recommendation" 10 "T1 path or intent diff" env FAKE_REPLY='{"value":"PASS","note":"","reversible":true,"findings":[]}' "$g" --dir "$pv3" --head "$h3" --base "$base" --branch feature/t1 --dry-run --reviewer-cmd "$fk" --out "$o"
+  mkdir -p "$pv3/.github/workflows"
+  printf '%s\n' 'jobs:' '  build:' '    steps:' '      - uses: actions/upload-artifact@v4' > "$pv3/.github/workflows/build.yml"
+  git -C "$pv3" add .github && git -C "$pv3" commit -qm upload --no-verify
+  expect "Missing retention overrides T1 escalation" 1 "retention-days" env FAKE_REPLY='{"value":"ESCALATE","note":"T1","findings":[]}' "$g" --dir "$pv3" --head "$(git -C "$pv3" rev-parse HEAD)" --base "$base" --branch feature/t1 --dry-run --reviewer-cmd "$fk" --out "$o"
   git -C "$d" worktree remove --force "$pv3"
   echo x > "$pv/FAIL"; git -C "$pv" add FAIL && git -C "$pv" commit -q --no-verify -m "Merge result breaks the check"
   expect "Failed gates override a reviewer PASS" 1 "Review rules rejected the PASS recommendation" gh '{"value":"PASS","note":"","findings":[]}'
@@ -2527,6 +2575,9 @@ t_verdict-sink() {
   jq '.gates_ok = false' "$d/draft.json" > "$d/d2.json"
   expect "Sink none rejects PASS when gates fail" 2 "Rejected PASS: gates failed" "$here/verdict.sh" --root "$d" finalize "$d/d2.json" PASS --sink none
   expect "With sink none, FAIL exits 1 without a breaker" 1 "d2.final.json" "$here/verdict.sh" --root "$d" finalize "$d/d2.json" FAIL --sink none
+  jq '.t1 = true | .gates.retention = "missing retention-days"' "$d/d2.json" > "$d/upload.json"
+  expect "Retention failure fixes the verdict despite ESCALATE" 1 "" "$here/verdict.sh" --root "$d" finalize "$d/upload.json" ESCALATE --note T1 --sink none
+  expect "Final verdict records FAIL" 0 "FAIL" jq -r .value "$d/upload.final.json"
   cp "$d/draft.json" "$d/d3.json"
   expect "sink none: ESCALATE exit 10" 10 "" "$here/verdict.sh" --root "$d" finalize "$d/d3.json" ESCALATE --note "Decision needed" --sink none
   cp "$d/draft.json" "$d/d5.json"
@@ -4310,6 +4361,7 @@ GHEOF
   expect "Put the patch fingerprint on the second verdict comment line" 0 "<!-- alice-patch " sed -n 2p "$o/comment.md"
   gates linux
   expect "Judge errors when the required macOS gate is missing" 3 "Verdict ERROR" run judge --gates "$gs"
+  expect "Missing gate points to upload quota diagnostics" 0 "upload step log for an Actions storage quota error" cat "$o/comment.md"
   expect "Comment explains the missing macOS gate" 0 "Missing macos gate results" cat "$o/comment.md"
   gates linux macos; jq '.head = "0000000000000000000000000000000000000000"' "$gs/macos/gate.json" > "$gs/m.t" && mv "$gs/m.t" "$gs/macos/gate.json"
   expect "Judge errors on a gate head mismatch" 3 "Verdict ERROR" run judge --gates "$gs"
@@ -4323,7 +4375,7 @@ GHEOF
   expect "Comment explains the capability lookup failure" 0 "Could not read capabilities" cat "$o/comment.md"
   # CI is authoritative. The gate leaves the check to CI and judge reads the head's check run.
   printf '%s\n' '- `check runs`: `verify; lint`' >> "$d/CLAUDE.md"
-  printf '%s\n' '- [ ] C1 CI row — accept: test -f C1.txt — depends: none — area: C1.txt' '- [ ] W1 workflow row — accept: true — depends: none — area: W1.txt, .github/' \
+  printf '%s\n' '- [ ] C1 CI row — accept: test -f C1.txt — depends: none — area: C1.txt' '- [ ] W2 upload row — accept: true — depends: none — area: W2.txt, .github/, intent-diff.sh' '- [ ] W1 workflow row — accept: true — depends: none — area: W1.txt, .github/' \
     '- [ ] I1 intent row — accept: true — depends: none — area: I1.txt, intent-diff.sh' '- [ ] D1 CI-equal row — accept: ./check.sh — depends: none — area: D1.txt' >> "$d/docs/plans/plan_s.md"
   (cd "$d" && ./check.sh >/dev/null) && git -C "$d" commit -qam "check runs" || { echo "FAIL Could not configure authoritative CI"; fails=$((fails+1)); return; }
   expect "Read the configured check command" 0 "verify; lint" "$here/ap-config.sh" --root "$d" "check runs"
@@ -4386,6 +4438,11 @@ GHEOF
   run gate --platform linux >/dev/null 2>&1; gates linux
   expect "A workflow change escalates even with a reviewer PASS" 10 "Verdict ESCALATE" run judge --gates "$gs"
   expect "Comment explains the CI definition change" 0 "CI definition changed" cat "$o/comment.md"
+  mkpr W2 'mkdir -p .github/actions/save && printf "runs:\n  steps:\n    - uses: actions/upload-artifact@v4\n      with: {retention-days: 8}\n" > .github/actions/save/action.yml && echo changed >> intent-diff.sh' || { echo "FAIL W2 PR"; fails=$((fails+1)); return; }
+  run gate --platform linux >/dev/null 2>&1; gates linux
+  jq 'del(.gates.retention) | .gates_ok = true' "$gs/linux/draft.json" > "$gs/tmp" && mv "$gs/tmp" "$gs/linux/draft.json"
+  expect "Judge recomputes retention despite CI success and intent changes" 1 "Verdict FAIL" run judge --gates "$gs"
+  expect "Comment identifies the offending action" 0 ".github/actions/save/action.yml" cat "$o/comment.md"
   # Run intent diff from the target tree. Judge does not run scripts from the PR tree.
   rm -f "$sandbox/ghs-mark"
   mkpr I1 "printf '#!/bin/bash\ntouch $sandbox/ghs-mark\n' > intent-diff.sh" || { echo "FAIL I1 PR"; fails=$((fails+1)); return; }
