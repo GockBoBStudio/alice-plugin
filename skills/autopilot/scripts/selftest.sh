@@ -1947,11 +1947,12 @@ t_claude-quota() {
 }
 
 t_claude-hook() {
-  local h="$here/claude-hook.sh" d="$sandbox/hook-proj"
+  local h="$here/claude-hook.sh" d="$sandbox/hook-proj" real_jq
+  real_jq=$(command -v jq) || { echo "FAIL jq is missing"; fails=$((fails+1)); return; }
   # hk <tool> <agent ID or -> <command or prompt>: Run the PreToolUse hook and print its result.
   hk() {
     local tool="$1" aid="$2" body="$3" json out rc
-    json=$(jq -n --arg t "$tool" --arg a "$aid" --arg b "$body" --arg cwd "${HKCWD:-$d}" \
+    json=$("$real_jq" -n --arg t "$tool" --arg a "$aid" --arg b "$body" --arg cwd "${HKCWD:-$d}" \
       '{tool_name:$t, cwd:$cwd} + (if $a == "-" then {} else {agent_id:$a} end)
        + (if $t == "Bash" then {tool_input:{command:$b}} elif $t == "REPL" then {tool_input:{code:$b}} else {tool_input:{prompt:$b}} end)')
     # A five-second alarm catches hangs before the hook's own limit.
@@ -1969,13 +1970,12 @@ t_claude-hook() {
       case "$got" in *"$frag"*) echo "ok   $desc" ;; *) echo "FAIL $desc: output lacks '$frag': $got"; fails=$((fails+1)) ;; esac
     fi
   }
-  command -v jq >/dev/null || { echo "FAIL jq is missing"; fails=$((fails+1)); return; }
   rm -rf "$d"; mkdir -p "$d" && git -C "$d" init -q && printf '## autopilot\n' > "$d/CLAUDE.md"
   mkdir -p "$sandbox/apdir" && printf '## autopilot\n' > "$sandbox/apdir/CLAUDE.md"
   export CLAUDE_PROJECT_DIR="$sandbox/apdir"
   rm -f "$XDG_CACHE_HOME/alice/hook-seen"
   chk "Skip when neither project directory nor cwd identifies an autopilot project" '' "$(CLAUDE_PROJECT_DIR= HKCWD=/ hk Bash sub1 'git commit --no-verify -m x')"
-  if [ -s "$XDG_CACHE_HOME/alice/hook-seen" ]; then echo "ok   Skipped evaluation still writes hook-seen"; else echo "FAIL Missing hook-seen marker"; fails=$((fails+1)); fi
+  expect "Skipped evaluation writes no hook-seen marker" 0 "" test ! -e "$XDG_CACHE_HOME/alice/hook-seen"
   mkdir -p "$sandbox/apcrlf" && printf '# x\r\n\r\n## autopilot\r\n' > "$sandbox/apcrlf/CLAUDE.md"
   chk "Find the autopilot section in a CRLF CLAUDE.md" '--no-verify is blocked' "$(CLAUDE_PROJECT_DIR="$sandbox/apcrlf" HKCWD=/ hk Bash - 'git commit --no-verify -m x')"
   rm -rf "$sandbox/apcrlf"
@@ -1995,7 +1995,7 @@ t_claude-hook() {
   local failed_cache="$sandbox/failed-hook-cache" real_perl
   real_perl=$(command -v perl)
   mkdir -p "$sandbox/badscan"
-  printf '#!/bin/bash\n[ "$1" = -e ] || exit 1\nexec "$REAL_PERL" "$@"\n' > "$sandbox/badscan/perl"
+  printf '#!/bin/bash\ncase "$1" in */cmdscan.pl) exit 1 ;; esac\nexec "$REAL_PERL" "$@"\n' > "$sandbox/badscan/perl"
   chmod +x "$sandbox/badscan/perl"
   chk "Allow the command when the Perl scanner fails" '' "$(XDG_CACHE_HOME="$failed_cache" REAL_PERL="$real_perl" PATH="$sandbox/badscan:$PATH" hk Bash - 'git commit --no-verify -m x')"
   expect "A failed Perl command check writes no hook-seen marker" 0 "" test ! -e "$failed_cache/alice/hook-seen"
@@ -2156,8 +2156,15 @@ MD
   printf '{"row":"R8","status":"in-progress","worktree":"%s"}\n' "$sandbox/hk-ghost" > "$d/.autopilot/rows/R8.json"
   printf '{"row":"R9","status":"in-progress","worktree":"%s"}\n' "$d-wt" > "$d/.autopilot/rows/R9.json"
   printf '{invalid\n' > "$d/.autopilot/rows/Zbad.json"
+  mkdir -p "$d/café"
+  chk "Warn about a decision error from a UTF-8 cwd in an in-progress project" 'Autopilot hook decision failed' "$(CLAUDE_PROJECT_DIR= HKCWD="$d/café" XDG_CACHE_HOME="$failed_cache" REAL_PERL="$real_perl" PATH="$sandbox/badscan:$PATH" hk Bash - 'git status')"
   chk "Protect known paths despite corrupt row state" "$W" "$(XDG_CACHE_HOME="$failed_cache" hk Bash sub1 "rm -rf $d-wt")"
-  chk "Refuse unchecked acceptance on corrupt row state" 'full check (make verify)' "$(XDG_CACHE_HOME="$failed_cache" hk Bash sub1 'make verify')"
+  local incomplete
+  incomplete=$(XDG_CACHE_HOME="$failed_cache" hk Bash sub1 'make verify')
+  chk "Refuse unchecked acceptance on corrupt row state" 'full check (make verify)' "$incomplete"
+  expect "The incomplete decision conveys both denial and session warning" 0 "" jq -e '
+    .hookSpecificOutput | .permissionDecision == "deny" and (.additionalContext | contains("Autopilot hook decision failed"))
+  ' <<< "${incomplete#exit=0 }"
   expect "Corrupt row state writes no hook-seen marker" 0 "" test ! -e "$failed_cache/alice/hook-seen"
   rm -f "$d/.autopilot/rows/Zbad.json"
   chk "Protect row worktree ancestors from an outside cwd" "$W" "$(HKCWD=/ CLAUDE_PROJECT_DIR="$d" hk Bash sub1 "rm -rf $sandbox")"
@@ -2277,7 +2284,9 @@ EOF')"
   chk "Recognize -n in bundled git commit options" '--no-verify is blocked' "$(hk Bash - 'git commit -nm x')"
   chk "Allow n as the commit message argument" '' "$(hk Bash - 'git commit -mn')"
   # Simulate a hung jq to verify timeout fail-open behavior.
-  mkdir -p "$sandbox/slowjq" && printf '#!/bin/sh\nsleep 4\n' > "$sandbox/slowjq/jq" && chmod +x "$sandbox/slowjq/jq"
+  mkdir -p "$sandbox/slowjq" && mkfifo "$sandbox/slowjq/blocked"
+  printf '%s\n' '#!/bin/sh' 'read -r line < "${0%/*}/blocked"' > "$sandbox/slowjq/jq"
+  chmod +x "$sandbox/slowjq/jq"
   local t0 t1 so
   t0=$(date +%s)
   rm -f "$XDG_CACHE_HOME/alice/hook-seen"
@@ -2285,6 +2294,14 @@ EOF')"
   t1=$(date +%s)
   if [ "$rc" = 0 ] && [ -z "$so" ] && [ $((t1 - t0)) -le 3 ]; then echo "ok   The hook fails open on timeout"; else echo "FAIL Hook timeout: exit $rc, output '$so', $((t1 - t0)) seconds"; fails=$((fails+1)); fi
   expect "A timed-out check writes no hook-seen marker" 0 "" test ! -e "$XDG_CACHE_HOME/alice/hook-seen"
+  printf '{"row":"R9","status":"in-progress","worktree":"%s"}\n' "$d-wt" > "$d/.autopilot/rows/R9.json"
+  so=$(XDG_CACHE_HOME="$failed_cache" AP_HOOK_TIMEOUT=1 PATH="$sandbox/slowjq:$PATH" hk Bash sub1 'make verify')
+  chk "Warn about a decision timeout during an in-progress row" 'Autopilot hook decision timed out' "$so"
+  expect "The timeout warning reaches the session and allows the command" 0 "" jq -e '
+    .hookSpecificOutput | .hookEventName == "PreToolUse" and
+    (has("permissionDecision") | not) and (.additionalContext | contains("decision timed out"))
+  ' <<< "${so#exit=0 }"
+  expect "A warned timeout writes no hook-seen marker" 0 "" test ! -e "$failed_cache/alice/hook-seen"
   git -C "$d" worktree remove --force "$d-wt"
   rm -rf "$d" "$d-wt"
   # The Git hook and brief tests do not rely on this supplementary hook.
