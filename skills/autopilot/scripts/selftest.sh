@@ -4525,7 +4525,7 @@ t_gh-review-pr() {
   # mkpr <row>: Create a branch with the row change and completion commit, plus its merge preview.
   mkpr() {
     git -C "$d" checkout -q -b "srd-$1" "$base" && echo x > "$d/$1.txt" && git -C "$d" add -A && git -C "$d" commit -q --no-verify -m "$1" &&
-      "$here/plan-row.sh" strip "$1" < "$d/docs/plans/plan_h.md" > "$d/plan.tmp" && mv "$d/plan.tmp" "$d/docs/plans/plan_h.md" &&
+      sed "s/^- \[ \] $1 /- [x] $1 /" "$d/docs/plans/plan_h.md" > "$d/plan.tmp" && mv "$d/plan.tmp" "$d/docs/plans/plan_h.md" &&
       git -C "$d" commit -q --no-verify -am "완료 기록: $1" -m "Row: $1" && git -C "$d" checkout -q main &&
       head=$(git -C "$d" rev-parse "srd-$1") && rm -rf "$pv" && git -C "$d" worktree add -q --detach "$pv" "$base" &&
       git -C "$pv" merge -q --no-ff --no-edit --no-verify "$head" >/dev/null &&
@@ -4534,7 +4534,7 @@ t_gh-review-pr() {
   run() { rm -f "$sandbox/ghp-calls"; env PATH="$fb:$PATH" FAKE_REPLY='{"value":"PASS","note":"","reversible":true,"findings":[]}' "$g" --dir "$pv" --pr 5 --reviewer-cmd "$fk" --out "$o" "$@"; }
   mkpr H1 || { echo "FAIL H1 PR"; fails=$((fails+1)); return; }
   echo "$base" > "$sandbox/ghp-base"
-  expect "Removing the completed row stays within scope" 0 "Verdict PASS" run
+  expect "Checking the completed row stays within scope" 0 "Verdict PASS" run
   expect "The verdict draft has no judgment items" 0 "0 docs/plans/plan_h.md" sh -c 'ls -t "$1"/*.final.json | head -1 | xargs jq -r "\"\(.needs_judgment | length) \(.gates.changeset.row_record[0] // .row_record[0] // \"?\")\""' _ "$o"
   expect "Check the verdict marker value, head, and merge status" 0 "<!-- alice-verdict value=PASS head=$head base=$base merge=off -->" grep -F "alice-verdict" "$sandbox/ghp-calls" "$o/comment.md"
   expect "Merge on PASS when the target is unchanged" 0 "merge merged" run --merge-on-pass
