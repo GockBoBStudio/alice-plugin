@@ -59,6 +59,8 @@ fields = {"인수": "accept", "의존": "depends", "영역": "area", "등급": "
           "능력": "caps", "확인": "verify", "종류": "kind"}
 grades = {"상": "high", "중": "mid", "하": "low"}
 holds = {"결정": "decision", "막힘": "blocked"}
+kinds = {"기본": "default", "기능": "feature", "버그": "bug", "리팩터": "refactor", "운영": "ops"}
+markers = {"유효": "active", "메인 전용": "main-only", "만료": "expired"}
 slots = {
     "branch": {"{행}": "{row}"},
     "needs full": {"<기준 커밋>": "<base>"},
@@ -90,6 +92,8 @@ def field(part):
     name = fields.get(name, name)
     if name == "grade":
         value = re.sub(r"^(\s*)([상중하])(?=\s*$)", lambda m: m[1] + grades[m[2]], value)
+    elif name == "kind":
+        value = re.sub(r"^(\s*)(\S+)(?=\s*$)", lambda m: m[1] + kinds.get(m[2], m[2]), value)
     elif name == "depends":
         value = re.sub(r"^(\s*)없음(?=\s*$)", r"\1none", value)
     elif name == "accept":
@@ -131,6 +135,12 @@ def plan(lines):
             block = False
 
 
+def cautions(lines):
+    for i, line in visible(lines):
+        lines[i] = re.sub(r"^- \[(유효|메인 전용|만료)(?=[\](])",
+                          lambda m: "- [" + markers[m[1]], line)
+
+
 changes = {}
 
 
@@ -147,6 +157,7 @@ config = root / "CLAUDE.md"
 lines = read(config)
 active = False
 patterns = []
+caution_files = []
 for i, line in visible(lines):
     if line.startswith("## "):
         active = line.rstrip("\r\n") == "## autopilot"
@@ -157,6 +168,8 @@ for i, line in visible(lines):
         lines[i] = f"- `{key}`: `{value}`" + line[match.end():]
         if key == "plan files":
             patterns.extend(value.split())
+        elif key == "cautions":
+            caution_files.append(value)
 if not patterns:
     parser.error("plan files")
 for pattern in patterns:
@@ -166,6 +179,12 @@ for pattern in patterns:
         path = Path(match)
         if path.is_file() and path not in changes:
             plan(read(path))
+for name in caution_files:
+    path = root / name
+    if Path(name).is_absolute() or ".." in Path(name).parts:
+        parser.error(name)
+    if path.is_file():
+        cautions(changes[path][1] if path in changes else read(path))
 
 command = [sys.argv[1], "--root", root]
 if args.state_dir:
