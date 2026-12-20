@@ -39,6 +39,7 @@ If PR checks are missing, create CI before configuring `check runs`. Init propos
 - Avoid workflow-level `paths` and `paths-ignore`. Always start the job and handle skipping via `if:` or inside a step with success or skipped status.
 - Use the job name as the check name (`name:` when set). Update `check runs` on rename.
 - Keep deployment-only runners out of CI and review by using distinct labels.
+- Keep build outputs in GitHub Releases. Use Actions artifacts only to pass files between jobs in the same run and set `retention-days` to 1–7.
 - Self-hosted runners retain machine state across jobs. Clean up everything the job starts.
   - Set `timeout-minutes` for each job.
   - Clean up detached simulators, emulators and servers in an `if: always()` step that runs even on cancellation. Create iOS simulators with `simctl create`, then run `shutdown` and `delete`.

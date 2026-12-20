@@ -1,6 +1,6 @@
 # Roadmap
 
-- [ ] keep Actions artifact storage from filling the shared quota — plan: plan_artifact-quota.md
+- [x] keep Actions artifact storage from filling the shared quota — plan: plan_artifact-quota.md
 - [x] trim comments that restate code — plan: plan_comments.md
 - [x] review gate reuses CI for acceptance equal to check — plan: plan_gate-dedup.md
 - [x] make alice ready for the Claude Code plugin marketplace — plan: plan_market.md

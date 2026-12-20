@@ -33,7 +33,7 @@ Write review reports, PR verdict comments, final reports and questions in the us
      --row '- [ ] INIT-1 Test that the core cannot import DB adapters — accept: go test ./internal/arch — depends: none — area: internal/arch/, Makefile — grade: mid' 'Catch regressions where changing the DB requires core changes.'
    ```
 
-   Show the actual plugin root and suggested `permissions.allow` and `statusLine` from stderr. Follow [setup](../autopilot/SETUP.md) for settings.
+   Relay init's GitHub Actions artifact and log retention advice and any workflow warnings from stderr. Show the actual plugin root and suggested `permissions.allow` and `statusLine`. Follow [setup](../autopilot/SETUP.md) for settings.
 
 5b. For machine model settings, if `../autopilot/scripts/models.sh file` points to `~/.config/alice/models.tsv`, show `models.sh table` and continue. Otherwise run `models.sh detect` and use `AskUserQuestion` to select only detected CLIs. Recommend including claude. Skip priority questions. Fill other tools' `<…>` placeholders with high, mid and advisory candidates from each CLI's model list. Write `~/.config/alice/models.tsv` (tab-separated header `도구 high mid 자문`) and verify via `models.sh check`. Use only user-confirmed model names and `-` for unknowns. Explain that projects on this machine share the table and PR runners have separate settings.
 
