@@ -733,6 +733,40 @@ t_manifests() {
   expect "marketplace.json carries a semver version" 0 "" bash -c '[[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]' _ "$(jq -r '.plugins[0].version // empty' "$market" 2>/dev/null)"
   expect "marketplace plugin version matches plugin.json" 0 "" test "$ver" = "$(jq -r '.plugins[0].version // empty' "$market" 2>/dev/null)"
   expect "CHANGELOG.md has an entry for the plugin version" 0 "" grep -E "^## \\[?$(printf '%s' "$ver" | sed 's/\./\\./g')\\]?" "$root/CHANGELOG.md"
+
+  local smoke_home plugin_help installed skill
+  smoke_home=$(mkdir -p "$sandbox/plugin-home" && cd "$sandbox/plugin-home" && pwd -P) ||
+    { echo "FAIL cannot create isolated plugin HOME"; fails=$((fails+1)); return; }
+  smoke_claude() (
+    cd "$smoke_home" || exit 1
+    env -i PATH="$PATH" HOME="$smoke_home" CLAUDE_CONFIG_DIR="$smoke_home/.claude" \
+      TMPDIR="$TMPDIR" CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 claude "$@"
+  )
+
+  if ! plugin_help=$(smoke_claude plugin --help 2>/dev/null) ||
+     ! grep -Eq '^[[:blank:]]+validate([[:blank:]]|$)' <<< "$plugin_help" ||
+     ! grep -Eq '^[[:blank:]]+test([[:blank:]]|$)' <<< "$plugin_help"; then
+    echo "skipped: claude CLI not available"
+    return
+  fi
+
+  expect "Run hooks/register.test.tsx" 0 "hooks/register.test.tsx" smoke_claude plugin test "$root"
+  expect "Claude validates plugin.json" 0 "" smoke_claude plugin validate "$plugin"
+  expect "Claude validates marketplace.json" 0 "" smoke_claude plugin validate "$market"
+  expect "Add the local marketplace" 0 "" smoke_claude plugin marketplace add "$root"
+  expect "Install alice from the local marketplace" 0 "" smoke_claude plugin install alice@alice-plugin --scope user
+  installed=$(smoke_claude plugin list --json |
+    jq -er '.[] | select(.id == "alice@alice-plugin" and .enabled and .scope == "user") | .installPath')
+  case "$installed" in
+    "$smoke_home"/.claude/plugins/cache/*) ;;
+    *) echo "FAIL alice@alice-plugin is missing from the isolated plugin cache"; fails=$((fails+1)); return ;;
+  esac
+  for skill in autopilot consult init review work; do
+    expect "Installed skill $skill" 0 "" test -s "$installed/skills/$skill/SKILL.md"
+  done
+  expect "Installed hooks.json registers hooks/register.tsx" 0 "" \
+    jq -e '.modules | index("./register.tsx") != null' "$installed/hooks/hooks.json"
+  expect "Installed hook register" 0 "" test -s "$installed/hooks/register.tsx"
 }
 
 wrapped_form() {
