@@ -11,7 +11,7 @@ unset GITHUB_EVENT_PATH GITHUB_EVENT_NAME
 # Clear settings inherited from dispatch.sh before testing the main agent's behavior.
 unset GIT_CONFIG_PARAMETERS AUTOPILOT_GIT_COMMON_DIR AUTOPILOT_EXECUTOR AUTOPILOT_ROW XDG_CONFIG_HOME CLAUDE_PROJECT_DIR CODEX_HOME
 here=$(cd "$(dirname "$0")" && pwd)
-NAMES=(migrate-en environment row-commit ap-config changeset rowstate status status-json start brief brief-cautions brief-sources brief-check skill-text manifests ap-run executor-hooks exec-tests dispatch dispatch-run dispatch-start claude-hook claude-quota review light verdict verdict-sink artifact-retention init-artifact-retention init-upgrade gh-review gh-review-pr gh-split gh-hosted plan-row pr-row merge merge-2 merge-record merge-record-2 merge-shrink doc-check row-check abort script-form script-live)
+NAMES=(migrate-en environment row-commit ap-config changeset rowstate status status-json start review-protection brief brief-cautions brief-sources brief-check skill-text manifests ap-run executor-hooks exec-tests dispatch dispatch-run dispatch-start claude-hook claude-quota review light verdict verdict-sink selftest-fork-guard artifact-retention init-artifact-retention init-upgrade gh-review gh-review-pr gh-split gh-hosted plan-row pr-row merge merge-2 merge-record merge-record-2 merge-shrink doc-check row-check abort script-form script-live)
 fails=0
 sandbox=""
 cleanup() { [ -n "$sandbox" ] && rm -rf "$sandbox"; }
@@ -1209,6 +1209,73 @@ JSON
   PATH="$oldpath"; unset XDG_CONFIG_HOME
 }
 
+t_review-protection() {
+  local d="$sandbox/cs" q="$sandbox/quota.json" wf="$sandbox/cs/.github/workflows/alice-review.yml" entry result out
+  local templates="$here/../../review/github" init="$here/../../init/scripts/init.sh"
+  cs_repo || { echo "FAIL Could not create the test repository"; fails=$((fails+1)); return; }
+  git -C "$d" switch -qc release/stable
+  git -C "$d" remote add origin https://github.com/owner/project.git
+  git -C "$d" update-ref refs/remotes/origin/release/stable HEAD
+  cs_cfg '- `review env`: `github-pr`'
+  mkdir -p "$(dirname "$wf")" "$sandbox/bin"
+  local PATH="$sandbox/bin:$PATH"
+  export XDG_CONFIG_HOME="$sandbox/config"
+  ln -s "$(type -P true)" "$sandbox/bin/claude"
+  printf '{}\n' > "$q"
+  cat > "$sandbox/bin/gh" <<'SH'
+#!/bin/sh
+[ "$#" = 2 ] && [ "$1" = api ] &&
+  [ "$GH_REPO" = github.com/owner/project ] &&
+  [ "$2" = 'repos/{owner}/{repo}/branches/release%2Fstable/protection' ] || exit 2
+printf '%s\n' "$PROTECTION" >> "$PROTECTION_LOG"
+case "$PROTECTION" in
+  missing) exit 1 ;;
+  unrelated) echo '{"required_status_checks":{"contexts":["build"]}}' ;;
+  checks) echo '{"required_status_checks":{"checks":[{"context":"judge","app_id":15368}]}}' ;;
+  contexts) echo '{"required_status_checks":{"contexts":["judge"]}}' ;;
+esac
+SH
+  chmod +x "$sandbox/bin/gh"
+  local PROTECTION_LOG="$sandbox/protection-requests"
+  export PROTECTION_LOG
+  protection_entry() {
+    case "$entry" in
+      init) "$init" --root "$d" --check-cmd true ;;
+      upgrade) "$init" --root "$d" --upgrade ;;
+      startup)
+        seen_now
+        "$here/ap-start.sh" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sandbox/state"
+        ;;
+    esac
+  }
+  protection_with() { PROTECTION="$1" protection_entry; }
+  for entry in init upgrade startup; do
+    cp "$templates/alice-review-hosted.yml" "$wf"
+    expect "$entry warns when protection cannot be verified" 0 "could not verify branch protection" \
+      protection_with missing
+    expect "$entry requires the review job, even with another required check" 0 \
+      'Enable “Require status checks to pass before merging” and require `judge` from GitHub Actions.' \
+      protection_with unrelated
+    for result in checks contexts; do
+      out=$(protection_with "$result" 2>&1)
+      expect "$entry succeeds with a required judge $result" 0 "" test "$?" -eq 0
+      expect "$entry accepts the required judge $result" 1 "" grep -q '^Warning: --merge-on-pass' <<< "$out"
+    done
+    cp "$templates/alice-review-split.yml" "$wf"
+    : > "$PROTECTION_LOG"
+    out=$(protection_with missing 2>&1)
+    expect "$entry succeeds with a manual workflow" 0 "" test "$?" -eq 0
+    expect "$entry skips protection lookup for a manual workflow" 0 "" test ! -s "$PROTECTION_LOG"
+    expect "$entry omits the warning for a manual workflow" 1 "" grep -q '^Warning: --merge-on-pass' <<< "$out"
+  done
+  entry=startup
+  sed -e '/^  judge:/a\
+    name: Release review
+' -e 's/ --merge-on-pass ||/ "--merge-on-pass" ||/' "$templates/alice-review-hosted.yml" > "$wf"
+  expect "Startup names the installed review job with a quoted merge flag" 0 \
+    'require `Release review` from GitHub Actions' protection_with contexts
+}
+
 t_ap-run() {
   local ar="$here/ap-run.sh" o="$sandbox/apr" p cp i
   rm -rf "$o"
@@ -1972,11 +2039,12 @@ t_claude-quota() {
 }
 
 t_claude-hook() {
-  local h="$here/claude-hook.sh" d="$sandbox/hook-proj"
+  local h="$here/claude-hook.sh" d="$sandbox/hook-proj" real_jq
+  real_jq=$(command -v jq) || { echo "FAIL jq is missing"; fails=$((fails+1)); return; }
   # hk <tool> <agent ID or -> <command or prompt>: Run the PreToolUse hook and print its result.
   hk() {
     local tool="$1" aid="$2" body="$3" json out rc
-    json=$(jq -n --arg t "$tool" --arg a "$aid" --arg b "$body" --arg cwd "${HKCWD:-$d}" \
+    json=$("$real_jq" -n --arg t "$tool" --arg a "$aid" --arg b "$body" --arg cwd "${HKCWD:-$d}" \
       '{tool_name:$t, cwd:$cwd} + (if $a == "-" then {} else {agent_id:$a} end)
        + (if $t == "Bash" then {tool_input:{command:$b}} elif $t == "REPL" then {tool_input:{code:$b}} else {tool_input:{prompt:$b}} end)')
     # A five-second alarm catches hangs before the hook's own limit.
@@ -1994,13 +2062,12 @@ t_claude-hook() {
       case "$got" in *"$frag"*) echo "ok   $desc" ;; *) echo "FAIL $desc: output lacks '$frag': $got"; fails=$((fails+1)) ;; esac
     fi
   }
-  command -v jq >/dev/null || { echo "FAIL jq is missing"; fails=$((fails+1)); return; }
   rm -rf "$d"; mkdir -p "$d" && git -C "$d" init -q && printf '## autopilot\n' > "$d/CLAUDE.md"
   mkdir -p "$sandbox/apdir" && printf '## autopilot\n' > "$sandbox/apdir/CLAUDE.md"
   export CLAUDE_PROJECT_DIR="$sandbox/apdir"
   rm -f "$XDG_CACHE_HOME/alice/hook-seen"
   chk "Skip when neither project directory nor cwd identifies an autopilot project" '' "$(CLAUDE_PROJECT_DIR= HKCWD=/ hk Bash sub1 'git commit --no-verify -m x')"
-  if [ -s "$XDG_CACHE_HOME/alice/hook-seen" ]; then echo "ok   Skipped evaluation still writes hook-seen"; else echo "FAIL Missing hook-seen marker"; fails=$((fails+1)); fi
+  expect "Skipped evaluation writes no hook-seen marker" 0 "" test ! -e "$XDG_CACHE_HOME/alice/hook-seen"
   mkdir -p "$sandbox/apcrlf" && printf '# x\r\n\r\n## autopilot\r\n' > "$sandbox/apcrlf/CLAUDE.md"
   chk "Find the autopilot section in a CRLF CLAUDE.md" '--no-verify is blocked' "$(CLAUDE_PROJECT_DIR="$sandbox/apcrlf" HKCWD=/ hk Bash - 'git commit --no-verify -m x')"
   rm -rf "$sandbox/apcrlf"
@@ -2020,7 +2087,7 @@ t_claude-hook() {
   local failed_cache="$sandbox/failed-hook-cache" real_perl
   real_perl=$(command -v perl)
   mkdir -p "$sandbox/badscan"
-  printf '#!/bin/bash\n[ "$1" = -e ] || exit 1\nexec "$REAL_PERL" "$@"\n' > "$sandbox/badscan/perl"
+  printf '#!/bin/bash\ncase "$1" in */cmdscan.pl) exit 1 ;; esac\nexec "$REAL_PERL" "$@"\n' > "$sandbox/badscan/perl"
   chmod +x "$sandbox/badscan/perl"
   chk "Allow the command when the Perl scanner fails" '' "$(XDG_CACHE_HOME="$failed_cache" REAL_PERL="$real_perl" PATH="$sandbox/badscan:$PATH" hk Bash - 'git commit --no-verify -m x')"
   expect "A failed Perl command check writes no hook-seen marker" 0 "" test ! -e "$failed_cache/alice/hook-seen"
@@ -2181,8 +2248,15 @@ MD
   printf '{"row":"R8","status":"in-progress","worktree":"%s"}\n' "$sandbox/hk-ghost" > "$d/.autopilot/rows/R8.json"
   printf '{"row":"R9","status":"in-progress","worktree":"%s"}\n' "$d-wt" > "$d/.autopilot/rows/R9.json"
   printf '{invalid\n' > "$d/.autopilot/rows/Zbad.json"
+  mkdir -p "$d/café"
+  chk "Warn about a decision error from a UTF-8 cwd in an in-progress project" 'Autopilot hook decision failed' "$(CLAUDE_PROJECT_DIR= HKCWD="$d/café" XDG_CACHE_HOME="$failed_cache" REAL_PERL="$real_perl" PATH="$sandbox/badscan:$PATH" hk Bash - 'git status')"
   chk "Protect known paths despite corrupt row state" "$W" "$(XDG_CACHE_HOME="$failed_cache" hk Bash sub1 "rm -rf $d-wt")"
-  chk "Refuse unchecked acceptance on corrupt row state" 'full check (make verify)' "$(XDG_CACHE_HOME="$failed_cache" hk Bash sub1 'make verify')"
+  local incomplete
+  incomplete=$(XDG_CACHE_HOME="$failed_cache" hk Bash sub1 'make verify')
+  chk "Refuse unchecked acceptance on corrupt row state" 'full check (make verify)' "$incomplete"
+  expect "The incomplete decision conveys both denial and session warning" 0 "" jq -e '
+    .hookSpecificOutput | .permissionDecision == "deny" and (.additionalContext | contains("Autopilot hook decision failed"))
+  ' <<< "${incomplete#exit=0 }"
   expect "Corrupt row state writes no hook-seen marker" 0 "" test ! -e "$failed_cache/alice/hook-seen"
   rm -f "$d/.autopilot/rows/Zbad.json"
   chk "Protect row worktree ancestors from an outside cwd" "$W" "$(HKCWD=/ CLAUDE_PROJECT_DIR="$d" hk Bash sub1 "rm -rf $sandbox")"
@@ -2302,7 +2376,9 @@ EOF')"
   chk "Recognize -n in bundled git commit options" '--no-verify is blocked' "$(hk Bash - 'git commit -nm x')"
   chk "Allow n as the commit message argument" '' "$(hk Bash - 'git commit -mn')"
   # Simulate a hung jq to verify timeout fail-open behavior.
-  mkdir -p "$sandbox/slowjq" && printf '#!/bin/sh\nsleep 4\n' > "$sandbox/slowjq/jq" && chmod +x "$sandbox/slowjq/jq"
+  mkdir -p "$sandbox/slowjq" && mkfifo "$sandbox/slowjq/blocked"
+  printf '%s\n' '#!/bin/sh' 'read -r line < "${0%/*}/blocked"' > "$sandbox/slowjq/jq"
+  chmod +x "$sandbox/slowjq/jq"
   local t0 t1 so
   t0=$(date +%s)
   rm -f "$XDG_CACHE_HOME/alice/hook-seen"
@@ -2310,6 +2386,14 @@ EOF')"
   t1=$(date +%s)
   if [ "$rc" = 0 ] && [ -z "$so" ] && [ $((t1 - t0)) -le 3 ]; then echo "ok   The hook fails open on timeout"; else echo "FAIL Hook timeout: exit $rc, output '$so', $((t1 - t0)) seconds"; fails=$((fails+1)); fi
   expect "A timed-out check writes no hook-seen marker" 0 "" test ! -e "$XDG_CACHE_HOME/alice/hook-seen"
+  printf '{"row":"R9","status":"in-progress","worktree":"%s"}\n' "$d-wt" > "$d/.autopilot/rows/R9.json"
+  so=$(XDG_CACHE_HOME="$failed_cache" AP_HOOK_TIMEOUT=1 PATH="$sandbox/slowjq:$PATH" hk Bash sub1 'make verify')
+  chk "Warn about a decision timeout during an in-progress row" 'Autopilot hook decision timed out' "$so"
+  expect "The timeout warning reaches the session and allows the command" 0 "" jq -e '
+    .hookSpecificOutput | .hookEventName == "PreToolUse" and
+    (has("permissionDecision") | not) and (.additionalContext | contains("decision timed out"))
+  ' <<< "${so#exit=0 }"
+  expect "A warned timeout writes no hook-seen marker" 0 "" test ! -e "$failed_cache/alice/hook-seen"
   git -C "$d" worktree remove --force "$d-wt"
   rm -rf "$d" "$d-wt"
   # The Git hook and brief tests do not rely on this supplementary hook.
@@ -4736,6 +4820,20 @@ EOF
   expect "Do not use the Linux runner label in the deployed workflow" 0 "" sh -c '! grep -q "runs-on: .*Linux" "$1"' _ "$yml"
   expect "Judge runs unless cancelled" 0 "!cancelled()" grep -F "!cancelled()" "$yml"
   git -C "$d" worktree remove --force "$pv" >/dev/null 2>&1 || true
+}
+
+t_selftest-fork-guard() {
+  local yml="$here/../../../.github/workflows/selftest.yml" job
+  local guard="github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)"
+  for job in selftest selftest-linux; do
+    expect "$job runs only for push or same-repository PRs" 0 "" awk -v job="$job" -v guard="$guard" '
+      /^jobs:$/ { jobs = 1; next }
+      /^[^ #]/ { jobs = 0 }
+      jobs && /^  [^ ]/ { in_job = ($0 == "  " job ":") }
+      jobs && in_job && /^    if:/ { found = ($0 == "    if: " guard) }
+      END { exit !found }
+    ' "$yml"
+  done
 }
 
 t_gh-hosted() {
