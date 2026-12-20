@@ -1,12 +1,49 @@
 # alice
 
-In Claude Code 2.1.275 or later, add the marketplace and install alice from your session.
+## Quickstart
+
+### Requirements
+
+| Item | Requirement |
+|---|---|
+| Claude Code | 2.1.275 or later |
+| OS | macOS or Linux (Windows is not supported) |
+| Tools on PATH | `git`, `jq`, `perl`, `python3` |
+| Optional | `gh` (GitHub PR review environment) |
+
+### Install
 
 ```text
-/plugin install alice --marketplace GockBoBStudio/alice-plugin
+/plugin marketplace add GockBoBStudio/alice-plugin
+/plugin install alice@alice-plugin
 ```
 
-To use a local clone, clone it anywhere and start a session from your project with the plugin path.
+Start a fresh Claude Code session in your project afterwards.
+
+### Set up the project
+
+Run `/alice:init`. It writes the `## autopilot` settings into CLAUDE.md, proposes checks and a model table, and asks which review environment to use.
+
+### Write a plan
+
+Put plan rows in the plan files glob (`plan files`, for example `docs/autopilot/plan_*.md`). A complete three-row example, also kept as [docs/examples/plan_example.md](docs/examples/plan_example.md):
+
+```markdown
+## Rows
+- [ ] ex1 Add a health endpoint: GET /health returns 200 and {"status":"ok"}. — accept: npm test -- health — depends: none — area: src/server.js, test/health.test.js — grade: low
+- [ ] ex2 Log each request: write method, path and status to the log at info level. — accept: npm test -- request-log — depends: ex1 — area: src/logger.js, test/request-log.test.js — grade: mid
+- [ ] ex3 Document the endpoints in the README. — accept: grep -q "GET /health" README.md — depends: ex1, ex2 — area: README.md — grade: low
+```
+
+`accept` is the command that proves the row, `depends` lists row IDs that must merge first (or `none`), and `area` limits the files the row may edit.
+
+### Run
+
+Type `/alice:autopilot`. Each remaining row is implemented by an executor, reviewed in a separate context and merged when the verdict is PASS. Success looks like this: the plan file has no unchecked rows left, every row has a merge commit `Record completion: <row>` on the target branch, and autopilot ends with a report of rows merged and rows held.
+
+## Overview
+
+To use a local clone instead of the marketplace, clone it anywhere and start a session from your project with the plugin path.
 
 ```sh
 git clone https://github.com/GockBoBStudio/alice-plugin.git "$HOME/alice-plugin"
@@ -40,6 +77,17 @@ Tool and model choices vary by person and machine. Configure claude, codex, agy,
 ## Versioning
 
 alice uses semantic versioning. Breaking changes to config keys, row format or `.autopilot` state ship with a migrate script.
+
+## Known limitations
+
+- The Claude hook fails open: it always exits 0, so a hook error or timeout lets the action through. While a row is in progress the session gets a warning that command checks may be incomplete.
+- The hook matches only the Bash, Agent and SendMessage tools. Commands run through the REPL tool are outside it and can bypass the guard.
+- The default sleep guard is `caffeinate -ims`, which exists only on macOS. On Linux `ap-start.sh` reports no guard and suggests starting Claude with `systemd-inhibit --what=sleep claude`.
+- AI hands-on QA on iOS (simulator) works on macOS only.
+
+## Support
+
+Report bugs and questions in [GitHub Issues](https://github.com/GockBoBStudio/alice-plugin/issues).
 
 ## Plugin development
 
