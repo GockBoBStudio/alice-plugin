@@ -18,7 +18,7 @@
 /plugin install alice@alice-plugin
 ```
 
-Start a fresh Claude Code session in your project afterwards.
+The marketplace installs only the contents of `plugin/`. Start a fresh Claude Code session in your project afterwards.
 
 ### Set up the project
 
@@ -42,7 +42,7 @@ The optional `kind` field selects the executor principles for the row. Use `feat
 
 Type `/alice:autopilot`. Each remaining row is implemented by an executor, reviewed in a separate context and merged when the verdict is PASS. Success looks like this: the plan file has no unchecked rows left, every row has a merge commit `Record completion: <row>` on the target branch, and autopilot ends with a report of rows merged and rows held.
 
-Set optional run budgets under `## autopilot` in CLAUDE.md. `max rows` caps new rows per run and `max parallel` caps active rows. Both keys are unset by default. `quota unknown` defaults to `allow`. Set it to `hold` to exclude executors that would otherwise be eligible without a quota reading. See the [setup guide](skills/autopilot/SETUP.md) for details.
+Set optional run budgets under `## autopilot` in CLAUDE.md. `max rows` caps new rows per run and `max parallel` caps active rows. Both keys are unset by default. `quota unknown` defaults to `allow`. Set it to `hold` to exclude executors that would otherwise be eligible without a quota reading. See the [setup guide](plugin/skills/autopilot/SETUP.md) for details.
 
 ## Overview
 
@@ -60,22 +60,24 @@ After installation, start a fresh Claude Code session in the project. Review com
 /alice:review
 ```
 
-Review starts in fresh context at the merge base with the target (origin/HEAD → main → master). No setup or plan rows are required. It runs the target's `check` if configured and reports a skip otherwise. It returns a verdict without merging. You can also [specify a branch, commit range or PR number](skills/review/SKILL.md#lightweight-review).
+Review starts in fresh context at the merge base with the target (origin/HEAD → main → master). No setup or plan rows are required. It runs the target's `check` if configured and reports a skip otherwise. It returns a verdict without merging. You can also [specify a branch, commit range or PR number](plugin/skills/review/SKILL.md#lightweight-review).
 
-For planned work, use `/alice:init` to configure design intent, checks and plan rows. Run `/alice:autopilot` to process remaining rows. Each row goes through [work](skills/work/SKILL.md) (executor implementation and submission report) and [review](skills/review/SKILL.md) (independent context and a [structured verdict](skills/review/verdict.md)). PR jobs use the same review skill.
+For planned work, use `/alice:init` to configure design intent, checks and plan rows. Run `/alice:autopilot` to process remaining rows. Each row goes through [work](plugin/skills/work/SKILL.md) (executor implementation and submission report) and [review](plugin/skills/review/SKILL.md) (independent context and a [structured verdict](plugin/skills/review/verdict.md)). PR jobs use the same review skill.
 
 | Review environment | Audience | Trigger | Verdict record | Merge |
 |---|---|---|---|---|
 | 1 Local | Solo work without PRs | autopilot | Row state in `.autopilot/` | `merge-row.sh` |
-| 2 GitHub PR | GitHub users without a local alice session | PR event → [Actions setup](skills/review/github/README.md) | PR comment and check | Human or automatic on PASS |
+| 2 GitHub PR | GitHub users without a local alice session | PR event → [Actions setup](plugin/skills/review/github/README.md) | PR comment and check | Human or automatic on PASS |
 
-Both environments share work and review skills, core gates (`review-gates.sh`) and verdict format. They differ in triggers and recording. Use local review for non-GitHub remotes. `/alice:init` asks which environment to use. See [setup](skills/autopilot/SETUP.md) for status line and executor settings.
+Both environments share work and review skills, core gates (`review-gates.sh`) and verdict format. They differ in triggers and recording. Use local review for non-GitHub remotes. `/alice:init` asks which environment to use. See [setup](plugin/skills/autopilot/SETUP.md) for status line and executor settings.
 
-Before using `--merge-on-pass`, protect the target branch and require the review job's status check. The hosted template merges on PASS by default. PR content can prompt-inject the reviewer into issuing an incorrect PASS, and a merge based on that verdict can land unsafe changes. See the [branch protection setup](skills/review/github/README.md#auto-merge-prerequisite).
+For self-hosted review, set `ALICE_PLUGIN_DIR` to the absolute path of the trusted alice-plugin checkout on each runner. The split workflow runs scripts from `plugin/skills/review/github/` inside that checkout.
+
+Before using `--merge-on-pass`, protect the target branch and require the review job's status check. The hosted template merges on PASS by default. PR content can prompt-inject the reviewer into issuing an incorrect PASS, and a merge based on that verdict can land unsafe changes. See the [branch protection setup](plugin/skills/review/github/README.md#auto-merge-prerequisite).
 
 ## Model table
 
-Tool and model choices vary by person and machine. Configure `claude`, `codex`, `agy`, `grok` and others in `~/.config/alice/models.tsv` (columns `tool high mid advisory`). Executors prefer the tool with the highest remaining weekly quota percentage, breaking ties by row order. `/alice:init` detects local CLIs and proposes a table. Only enabled tools participate. High and mid select executor models by row grade. The advisory column supplies models for [consult](skills/consult/SKILL.md), which combines independent opinions, and adversarial review.
+Tool and model choices vary by person and machine. Configure `claude`, `codex`, `agy`, `grok` and others in `~/.config/alice/models.tsv` (columns `tool high mid advisory`). Executors prefer the tool with the highest remaining weekly quota percentage, breaking ties by row order. `/alice:init` detects local CLIs and proposes a table. Only enabled tools participate. High and mid select executor models by row grade. The advisory column supplies models for [consult](plugin/skills/consult/SKILL.md), which combines independent opinions, and adversarial review.
 
 ## Data & privacy
 
@@ -100,4 +102,4 @@ Report bugs and questions in [GitHub Issues](https://github.com/GockBoBStudio/al
 
 ## Plugin development
 
-Keep local installations on main and run `git pull` after merges. Use branches and PRs in a separate development clone so active autopilot sessions never read scripts being edited. Run individual suites with `skills/autopilot/scripts/selftest.sh <name>`. PR selftest CI runs the full suite.
+Keep local installations on main and run `git pull` after merges. Use branches and PRs in a separate development clone so active autopilot sessions never read scripts being edited. Run individual suites with `plugin/skills/autopilot/scripts/selftest.sh <name>`. PR selftest CI runs the full suite.

@@ -4,7 +4,7 @@ Before opening a pull request, run the self-test from the repository root and
 include the result in your pull request description.
 
 ```sh
-bash skills/autopilot/scripts/selftest.sh
+bash plugin/skills/autopilot/scripts/selftest.sh
 ```
 
 GitHub Actions may hold a fork pull request's workflow run for maintainer

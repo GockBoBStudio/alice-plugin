@@ -3,7 +3,7 @@
 # selftest-linux: Linux CI runner(라벨 alice-linux)에서 같은 시험을 돌려 macOS 전용 명령이 끼어드는 회귀를 잡는다. docker가 있으면 debian 컨테이너(--rm)에
 #   도구를 설치해 돌리고(저장소는 마운트하지 않고 tar로 넣는다), 없거나 쓸 수 없으면 그 기계의 도구로 돈다. 배포 runner(라벨 Linux)에는 job을 보내지 않는다.
 # push와 같은 저장소의 PR에서 job을 실행한다. docs/만 바뀌면 시험 단계를 건너뛰어도 필수 check가 완료된다.
-# 이 저장소에서는 skills/ 아래 .md가 코드라 docs/만 본다.
+# 이 저장소에서는 plugin/skills/ 아래 .md가 코드라 docs/만 본다.
 name: selftest
 
 on:
@@ -50,11 +50,11 @@ jobs:
         shell: bash
         run: |
           export PATH="$PATH:$HOME/.local/bin"
-          bash skills/autopilot/scripts/selftest.sh
+          bash plugin/skills/autopilot/scripts/selftest.sh
       - name: init selftest
         if: steps.scope.outputs.run == 'true'
         shell: bash
-        run: bash skills/init/scripts/selftest.sh
+        run: bash plugin/skills/init/scripts/selftest.sh
 
   selftest-linux:
     if: github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
@@ -84,7 +84,7 @@ jobs:
         if: steps.scope.outputs.run == 'true'
         shell: bash
         run: |
-          cmd='git config --global --add safe.directory "*" && git config --global user.name t && git config --global user.email t@t && git config --global init.defaultBranch main && bash skills/autopilot/scripts/selftest.sh && bash skills/init/scripts/selftest.sh'
+          cmd='git config --global --add safe.directory "*" && git config --global user.name t && git config --global user.email t@t && git config --global init.defaultBranch main && bash plugin/skills/autopilot/scripts/selftest.sh && bash plugin/skills/init/scripts/selftest.sh'
           # docker 명령이 있어도 이 계정이 소켓을 못 쓰면(docker 그룹 밖) 기계의 도구로 돈다
           if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
             # runner가 컨테이너 안에서 돌면 호스트 docker가 runner 쪽 경로를 마운트하지 못한다: 저장소를 tar로 표준 입력에 흘려 넣는다

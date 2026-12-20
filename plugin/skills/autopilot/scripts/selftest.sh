@@ -749,18 +749,19 @@ PHRASES
 
 t_manifests() {
   local root plugin market ver
-  root=$(cd "$here/../../.." && pwd)
-  plugin="$root/.claude-plugin/plugin.json"
+  root=$(cd "$here/../../../.." && pwd)
+  plugin="$root/plugin/.claude-plugin/plugin.json"
   market="$root/.claude-plugin/marketplace.json"
   expect "plugin.json parses" 0 "" jq -e . "$plugin"
   expect "marketplace.json parses" 0 "" jq -e . "$market"
+  expect "Marketplace distributes only plugin/" 0 "" jq -e '.plugins[0].source == "./plugin"' "$market"
   ver=$(jq -r '.version // empty' "$plugin" 2>/dev/null)
   expect "plugin.json carries a semver version" 0 "" bash -c '[[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]' _ "$ver"
   expect "marketplace.json carries a semver version" 0 "" bash -c '[[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]' _ "$(jq -r '.plugins[0].version // empty' "$market" 2>/dev/null)"
   expect "marketplace plugin version matches plugin.json" 0 "" test "$ver" = "$(jq -r '.plugins[0].version // empty' "$market" 2>/dev/null)"
   expect "CHANGELOG.md has an entry for the plugin version" 0 "" grep -E "^## \\[?$(printf '%s' "$ver" | sed 's/\./\\./g')\\]?" "$root/CHANGELOG.md"
 
-  local smoke_home plugin_help installed skill
+  local smoke_home plugin_help installed skill item
   smoke_home=$(mkdir -p "$sandbox/plugin-home" && cd "$sandbox/plugin-home" && pwd -P) ||
     { echo "FAIL cannot create isolated plugin HOME"; fails=$((fails+1)); return; }
   smoke_claude() (
@@ -776,7 +777,7 @@ t_manifests() {
     return
   fi
 
-  expect "Run hooks/register.test.tsx" 0 "hooks/register.test.tsx" smoke_claude plugin test "$root"
+  expect "Run hooks/register.test.tsx" 0 "hooks/register.test.tsx" smoke_claude plugin test "$root/plugin"
   expect "Claude validates plugin.json" 0 "" smoke_claude plugin validate "$plugin"
   expect "Claude validates marketplace.json" 0 "" smoke_claude plugin validate "$market"
   expect "Add the local marketplace" 0 "" smoke_claude plugin marketplace add "$root"
@@ -793,6 +794,9 @@ t_manifests() {
   expect "Installed hooks.json registers hooks/register.tsx" 0 "" \
     jq -e '.modules | index("./register.tsx") != null' "$installed/hooks/hooks.json"
   expect "Installed hook register" 0 "" test -s "$installed/hooks/register.tsx"
+  for item in docs CLAUDE.md CHANGELOG.md CONTRIBUTING.md SECURITY.md; do
+    expect "Install excludes $item" 0 "" test ! -e "$installed/$item"
+  done
 }
 
 wrapped_form() {
@@ -5018,7 +5022,7 @@ EOF
   expect "Find the new workflow's judge step" 0 "gh-review.sh\" judge" cat "$wf/step.sh"
   for step in "10 0 ESCALATE" "0 0 PASS" "1 1 FAIL" "3 3 ERROR"; do
     set -- $step
-    expect "New workflow: $3 (gh-review exit $1) yields job exit $2" "$2" "" env ALICE_PLUGIN_DIR="$wf/plugin" RUNNER_TEMP="$wf" FAKE_RC="$1" bash -eo pipefail "$wf/step.sh"
+    expect "New workflow: $3 (gh-review exit $1) yields job exit $2" "$2" "" env ALICE_PLUGIN_DIR="$wf" RUNNER_TEMP="$wf" FAKE_RC="$1" bash -eo pipefail "$wf/step.sh"
   done
   expect "Gate job secrets are limited to the QA Claude credential" 0 "2 CLAUDE_CODE_OAUTH_TOKEN" sh -c 'awk "/^  judge:/ { exit } { print }" "$1" | grep "secrets\." | awk "{ n++; k = \$1 } END { sub(/:$/, \"\", k); print n, k }"' _ "$yml"
   expect "Expose that credential only to qa.sh" 0 "qa.sh" sh -c 'awk "/- name: Interactive QA/ { on = 1 } on && /^      - / && !/Interactive QA/ { exit } on { print }" "$1"' _ "$yml"
@@ -5029,7 +5033,7 @@ EOF
 }
 
 t_selftest-fork-guard() {
-  local yml="$here/../../../.github/workflows/selftest.yml" job
+  local yml="$here/../../../../.github/workflows/selftest.yml" job
   local guard="github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)"
   for job in selftest selftest-linux; do
     expect "$job runs only for push or same-repository PRs" 0 "" awk -v job="$job" -v guard="$guard" '
@@ -5145,9 +5149,9 @@ t_gh-review-pr() {
   expect "Find the workflow review step" 0 "gh-review.sh" cat "$wf/step.sh"
   for step in "10 0 ESCALATE" "0 0 PASS" "1 1 FAIL" "3 3 ERROR"; do
     set -- $step
-    expect "Workflow: $3 (gh-review exit $1) yields job exit $2" "$2" "" env ALICE_PLUGIN_DIR="$wf/plugin" RUNNER_TEMP="$wf" FAKE_RC="$1" bash -eo pipefail "$wf/step.sh"
+    expect "Workflow: $3 (gh-review exit $1) yields job exit $2" "$2" "" env ALICE_PLUGIN_DIR="$wf" RUNNER_TEMP="$wf" FAKE_RC="$1" bash -eo pipefail "$wf/step.sh"
   done
-  expect "Workflow reports ESCALATE as a notice" 0 "::notice" env ALICE_PLUGIN_DIR="$wf/plugin" RUNNER_TEMP="$wf" FAKE_RC=10 bash -eo pipefail "$wf/step.sh"
+  expect "Workflow reports ESCALATE as a notice" 0 "::notice" env ALICE_PLUGIN_DIR="$wf" RUNNER_TEMP="$wf" FAKE_RC=10 bash -eo pipefail "$wf/step.sh"
 }
 
 # Run suites concurrently in separate sandboxes, with -j N or SELFTEST_JOBS (default 6). Use 1 for sequential runs.

@@ -5,7 +5,7 @@
 # Put gate and judge runner labels on separate accounts. This keeps files created by PR code away from the account with the review credentials.
 # Interactive QA is opt-in. With a row's "verify" field and configured "qa setup", the Linux QA step launches the app under Xvfb for Claude to use.
 # qa.sh writes the report and screenshots to the gate artifact. Only the QA step receives Claude credentials. Judge uses the report as evidence and posts screenshots from the alice-qa branch.
-# ALICE_PLUGIN_DIR points to the plugin. Set vars.ALICE_PLUGIN_DIR or use the default ~/.claude/skills/alice.
+# ALICE_PLUGIN_DIR points to the alice-plugin checkout. Set vars.ALICE_PLUGIN_DIR or use the default ~/.claude/skills/alice.
 name: alice review
 
 on:
@@ -41,7 +41,9 @@ jobs:
         shell: bash
         run: |
           d="${ALICE_PLUGIN_DIR:-$HOME/.claude/skills/alice}"
-          "$d/skills/review/github/gh-review.sh" route --dir .
+          review="$d/plugin/skills/review/github"
+          [ -d "$d/plugin" ] || review="$d/skills/review/github"
+          "$review/gh-review.sh" route --dir .
 
   gate-linux:
     needs: route
@@ -62,7 +64,9 @@ jobs:
         shell: bash
         run: |
           d="${ALICE_PLUGIN_DIR:-$HOME/.claude/skills/alice}"
-          "$d/skills/review/github/gh-review.sh" gate --platform linux --dir . --out "$RUNNER_TEMP/alice-gate"
+          review="$d/plugin/skills/review/github"
+          [ -d "$d/plugin" ] || review="$d/skills/review/github"
+          "$review/gh-review.sh" gate --platform linux --dir . --out "$RUNNER_TEMP/alice-gate"
       # Interactive QA runs here when route reports qa=linux. Browser apps with "qa url" use Node to install Playwright MCP and Chromium.
       # The tool installation step provides app dependencies. The runner needs Xvfb, xdotool, ImageMagick, and the Claude CLI. See Hands-on AI QA in the README.
       - uses: actions/setup-node@v4
@@ -78,7 +82,9 @@ jobs:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
         run: |
           d="${ALICE_PLUGIN_DIR:-$HOME/.claude/skills/alice}"
-          "$d/skills/review/github/qa.sh" --dir . --gate "$RUNNER_TEMP/alice-gate/gate-linux"
+          review="$d/plugin/skills/review/github"
+          [ -d "$d/plugin" ] || review="$d/skills/review/github"
+          "$review/qa.sh" --dir . --gate "$RUNNER_TEMP/alice-gate/gate-linux"
       - name: Upload gate results
         if: always()
         uses: actions/upload-artifact@v4
@@ -108,7 +114,9 @@ jobs:
         shell: bash
         run: |
           d="${ALICE_PLUGIN_DIR:-$HOME/.claude/skills/alice}"
-          "$d/skills/review/github/gh-review.sh" gate --platform macos --dir . --out "$RUNNER_TEMP/alice-gate"
+          review="$d/plugin/skills/review/github"
+          [ -d "$d/plugin" ] || review="$d/skills/review/github"
+          "$review/gh-review.sh" gate --platform macos --dir . --out "$RUNNER_TEMP/alice-gate"
       # iOS QA runs here when route reports qa=macos. An iOS row needs "verify" and "qa setup ios" or "qa setup".
       # Each QA run creates and removes its own alice-e2e-qa-* simulator. The runner needs Xcode, AXe, and the Claude CLI. macOS desktop QA currently returns ERROR.
       - name: Interactive QA (iOS)
@@ -120,7 +128,9 @@ jobs:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
         run: |
           d="${ALICE_PLUGIN_DIR:-$HOME/.claude/skills/alice}"
-          "$d/skills/review/github/qa.sh" --dir . --gate "$RUNNER_TEMP/alice-gate/gate-macos"
+          review="$d/plugin/skills/review/github"
+          [ -d "$d/plugin" ] || review="$d/skills/review/github"
+          "$review/qa.sh" --dir . --gate "$RUNNER_TEMP/alice-gate/gate-macos"
       - name: Clean up simulators
         # Remove only alice-e2e-qa-* simulators left after cancellation or timeout. The dedicated Mac runner handles one job at a time.
         if: always() && needs.route.outputs.qa == 'macos'
@@ -162,14 +172,16 @@ jobs:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
         run: |
           d="${ALICE_PLUGIN_DIR:-$HOME/.claude/skills/alice}"
-          test -x "$d/skills/review/github/gh-review.sh" || { echo "Plugin not found: $d"; exit 1; }
+          review="$d/plugin/skills/review/github"
+          [ -d "$d/plugin" ] || review="$d/skills/review/github"
+          test -x "$review/gh-review.sh" || { echo "Plugin not found: $d"; exit 1; }
           # Stop if the installed plugin has uncommitted or untracked changes. The gate runs PR code on the same machine.
           real=$(cd "$d" && pwd -P)
           dirty=$(git -c safe.directory="$real" -C "$real" status --porcelain 2>&1) || { echo "Could not read plugin status: $dirty"; exit 1; }
           [ -z "$dirty" ] || { echo "Installed plugin at $real has uncommitted changes:"; echo "$dirty" | head -20; exit 1; }
-          [ ! -w "$real/skills/review/github/gh-review.sh" ] || echo "::warning title=alice review::The judge account can write to $real. Assign ownership to a separate account and grant judge read access."
+          [ ! -w "$review/gh-review.sh" ] || echo "::warning title=alice review::The judge account can write to $real. Assign ownership to a separate account and grant judge read access."
           echo "Installed plugin: $real @ $(git -c safe.directory="$real" -C "$real" rev-parse --short HEAD)"
-          "$d/skills/review/github/claude-reviewer.sh" --ping
+          "$review/claude-reviewer.sh" --ping
       - name: Download Linux gate results
         continue-on-error: true
         uses: actions/download-artifact@v4
@@ -191,9 +203,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           d="${ALICE_PLUGIN_DIR:-$HOME/.claude/skills/alice}"
+          review="$d/plugin/skills/review/github"
+          [ -d "$d/plugin" ] || review="$d/skills/review/github"
           mkdir -p "$RUNNER_TEMP/alice-gates"
           rc=0
-          "$d/skills/review/github/gh-review.sh" judge --gates "$RUNNER_TEMP/alice-gates" --dir . --out "$RUNNER_TEMP/alice-review" || rc=$?
+          "$review/gh-review.sh" judge --gates "$RUNNER_TEMP/alice-gates" --dir . --out "$RUNNER_TEMP/alice-review" || rc=$?
           # ESCALATE (10) reports a human decision through the alice:decision-needed label and verdict comment, and exits successfully.
           # FAIL (1), ERROR (3), and environment errors (2) fail the job. --merge-on-pass applies only to PASS.
           if [ "$rc" -eq 10 ]; then echo "::notice title=alice review::ESCALATE: A human decision is required. See the alice:decision-needed label and PR comment. A person must merge."; exit 0; fi
