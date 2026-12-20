@@ -7,7 +7,7 @@
 # --next lists runnable row IDs in plan order. If none, exit 1 and explain what blocks each open row.
 #        Runnable rows pass --can-start and have no active execution or pending merge or PR.
 # --can-start <row> requires an open row without a hold, with a depends field and no open or unknown dependency.
-#        A dependency counts as closed when no plan has its open row and there is a done or cancelled record or a Row: trailer on target.
+#        A dependency counts as closed when no plan has its open row and there is a checked row, a done or cancelled record or a Row: trailer on target.
 #        The row itself must not already be recorded as done or cancelled.
 #        Exit 0 if runnable or 1 with a reason for dispatch.sh.
 # --accept-kind <row> prints command, human, cost or none for the open row's accept field.
@@ -15,9 +15,9 @@
 # --accept-cmd <row> prints command acceptance or exits 1. claude-hook.sh uses it for executor permissions.
 # --caps <row> prints the caps field (empty if absent), or exits 1 if the row is not open.
 # --qa <row> prints the verify field for hands-on QA (empty if absent), or exits 1 if the row is not open.
-# Read unchecked checklist rows outside code fences and within ## Rows if that section exists.
-# A plan row may have a hold prefix and a depends field such as "— depends: <ID, …|none>". Closed rows are removed.
-# Match in-progress and merge-pending records to unheld rows, done and cancelled records to absent rows,
+# Read checklist rows outside code fences and within ## Rows if that section exists.
+# A plan row may have a hold prefix and a depends field such as "— depends: <ID, …|none>".
+# Match in-progress and merge-pending records to unheld rows, done and cancelled records to checked or absent rows,
 # and hold records to the same plan hold prefix.
 # In GitHub PR mode, hold records can have unheld plan rows. pr-pending requires an unheld row.
 # Omit held and pr-pending records from --next in PR mode.
@@ -55,23 +55,24 @@ rs() { "$here/rowstate.sh" --root "$root" ${state_dir:+--state-dir "$state_dir"}
 
 glob=$("$here/ap-config.sh" --root "$root" "plan files") || exit 2
 plans=$(cd "$root" && for f in $glob; do [ -f "$f" ] && printf '%s\n' "$f"; done)
-[ -n "$plans" ] || die "No plan files match $glob"
 
-# Emit open rows as TSV: ID, hold kind or -, dependencies (empty for none, ? for missing), source location, acceptance kind and text, caps, verify.
+# Emit rows as TSV: ID, hold kind or -, dependencies (empty for none, ? for missing), source location, acceptance kind and text, caps, verify.
 plan_rows() {
   printf '%s\n' "$plans" | while IFS= read -r f; do
+    [ -n "$f" ] || continue
     awk -v file="$f" '
     FNR == 1 { sect = 0; fence = 0; while ((getline l < FILENAME) > 0) if (l ~ /^## Rows( |$)/) { sect = 1; break }; close(FILENAME); insect = !sect }
     /^```/ { fence = !fence; next }
     fence { next }
     /^## / { if (sect) insect = ($0 ~ /^## Rows( |$)/); next }
     !insect { next }
-    /^- \[ \] / {
+    /^- \[[ x]\] / {
       s = substr($0, 7); hold = "-"
       if (match(s, /^hold-(decision|blocked)(\([^)]*\))? /)) {
         hold = substr(s, 1, RLENGTH - 1); sub(/\(.*/, "", hold); s = substr(s, RLENGTH + 1)
       }
       split(s, w, " "); id = w[1]; gsub(/\*/, "", id); sub(/[:.]$/, "", id)
+      if (substr($0, 4, 1) == "x") { print id "\tdone"; next }
       deps = "?"; acc = "none"; atext = ""; caps = ""; qa = ""
       n = split($0, parts, " — ")
       for (i = 2; i <= n; i++) {
@@ -93,11 +94,15 @@ plan_rows() {
     }' "$root/$f"
   done
 }
-plan=$(plan_rows)
+rows=$(plan_rows)
+checked=$(printf '%s\n' "$rows" | awk -F'\t' '$2 == "done" {print $1}')
+plan=$(printf '%s\n' "$rows" | awk -F'\t' '$2 != "done"')
+is_checked() { printf '%s\n' "$checked" | grep -Fxq -- "$1"; }
 field_of() { printf '%s\n' "$plan" | awk -F'\t' -v r="$1" -v k="$2" '$1 "" == r "" { print $k; found = 1; exit } END { exit found ? 0 : 1 }'; }
 plan_of() {
   local h
-  if h=$(field_of "$1" 2); then
+  if is_checked "$1"; then echo done
+  elif h=$(field_of "$1" 2); then
     if [ "$h" = "-" ]; then echo open; else echo "$h"; fi
   else
     echo none
@@ -131,6 +136,7 @@ git rev-parse --verify -q "refs/heads/$target" >/dev/null || die "Target branch 
 # Read target-side Row: trailers once to identify dependencies closed by a merge.
 row_trailers=""; have_trailers=0
 closed_known() {
+  is_checked "$1" && return 0
   case "$(rec_of "$1")" in done|cancelled) return 0 ;; esac
   if [ "$have_trailers" = 0 ]; then
     row_trailers=$(git log --format='%(trailers:key=Row,valueonly)' "refs/heads/$target" 2>/dev/null | sed '/^$/d')
@@ -143,7 +149,7 @@ can_start() {
   h=$(field_of "$1" 2) || { echo "No open row $1 in plan files ($glob)"; return 1; }
   [ "$h" = "-" ] || { echo "Row $1 is $h. Remove the hold prefix before starting it."; return 1; }
   rec=$(rec_of "$1")
-  case "$rec" in done|cancelled) echo "Row $1 is recorded as $rec but remains in the plan. Remove the closed row."; return 1 ;; esac
+  case "$rec" in done|cancelled) echo "Row $1 is recorded as $rec but remains in the plan. Check the closed row."; return 1 ;; esac
   deps=$(field_of "$1" 3)
   [ "$deps" != "?" ] || { echo "Row $1 is missing — depends: <ID, …|none>"; return 1; }
   for d in $(printf '%s' "$deps" | tr ',' ' '); do
@@ -227,14 +233,14 @@ EOF
     fi
     case "$rec" in
       in-progress|"merge-pending"|"pr-pending") okp="open" ;;
-      done|cancelled) okp="none" ;;
+      done|cancelled) okp="none"; [ "$plst" != done ] || okp=done ;;
       hold-*) okp="$rec"; if [ -n "$prmode" ] && [ "$plst" = open ]; then okp="open"; fi ;;
       *) okp="" ;;
     esac
     if [ -n "$okp" ] && [ "$okp" != "$plst" ]; then
       case "$okp" in
         open) add "Record is $rec but the plan row is $plst. The plan needs an open row without a hold." ;;
-        none) add "Record is $rec but the plan row is still $plst. Remove the completed row." ;;
+        none) add "Record is $rec but the plan row is still $plst. Remove the completed row from the open list by checking it." ;;
         *) add "Record is $rec but the plan row is $plst. The hold must match." ;;
       esac
     fi
@@ -283,7 +289,7 @@ done <<EOF
 $ids
 EOF
 
-summary=$(printf '%s\n' "$plan" | awk -F'\t' 'NF { k = ($2 == "-") ? "open" : "held"; n[k]++ } END { for (k in n) printf "%s %d  ", k, n[k] }')
+summary=$(printf '%s\n' "$rows" | awk -F'\t' 'NF { k = ($2 == "-") ? "open" : ($2 == "done" ? "done" : "held"); n[k]++ } END { for (k in n) printf "%s %d  ", k, n[k] }')
 echo "Target branch: $target / State directory: $state_dir"
 echo "Plan rows: ${summary:-none} (table lists recorded rows and row branches; use --next for runnable rows)"
 { printf 'Row\tPlan\tRecord\tBranch\tHead\tWorktree\tPID\tResult\n'; printf '%s' "$rows_out"; } | sed $'s/\t/  /g'

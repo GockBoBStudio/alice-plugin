@@ -1,6 +1,6 @@
 #!/bin/bash
 # Schema and read/write helper for machine state in <main repository>/.autopilot/rows/<row>.json (gitignored).
-# Plans contain open, held or removed rows. This file defines machine state. ap-status.sh compares the two.
+# Plans contain open, held or checked rows. This file defines machine state. ap-status.sh compares the two.
 #   rowstate.sh [--root <dir>] [--state-dir <dir>] <command> ...
 #     dir                         Print the state directory (default .autopilot/rows in the main worktree).
 #     migrate-status [--dry-run]  Migrate legacy status values (migrate-en.sh).

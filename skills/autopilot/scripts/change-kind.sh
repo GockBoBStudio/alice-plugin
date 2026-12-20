@@ -5,7 +5,7 @@
 # First matching rule wins.
 #   code: Project instructions (CLAUDE.md, AGENTS.md, GEMINI.md), .claude/ and "t1 paths" (shell patterns g, g/* and g*).
 #         Also matches "code paths" globs for Markdown code such as SKILL.md and prompts. See changeset.sh for glob syntax.
-#   plan: A "plan files" glob matches.
+#   plan: A plan file or its roadmap.
 #   test: Under test, tests, testdata or __tests__, or named *_test.*, *.test.*, *_spec.* or *.spec.*.
 #   docs: *.md or *.rst.
 #   code: All remaining files, including .txt baselines.
@@ -34,7 +34,7 @@ paths=$(sed '/^$/d')
 nl=$'\n'
 code_hits=""
 [ -z "$code_globs" ] || code_hits=$(printf '%s\n' "$paths" | gfilter match "$(printf '%s\n' "$code_globs" | tr -s ' ' '\n')") || exit 2
-plan_hits=$(printf '%s\n' "$paths" | gfilter match "$plan_glob") || exit 2
+plan_hits=$(printf '%s\n' "$paths" | gfilter match "$plan_glob"$'\n'docs/autopilot/roadmap.md) || exit 2
 kind_of() {
   local f="$1" b="${1##*/}" g
   case "$b" in CLAUDE.md|AGENTS.md|GEMINI.md) echo code; return ;; esac

@@ -38,8 +38,9 @@ Classify each executor proposal, review finding and main agent choice. Raise unc
 
 ## 2. State
 
-- Keep state outside the plan. Open rows represent remaining work. Only holds get `hold-decision(…)` or `hold-blocked(…)` prefixes. The `record status` step of `merge-row.sh` removes completed rows. If unconfigured, the main agent removes them on target after merge.
-- In PR mode the completion commit made by `pr-row.sh submit` on the row branch (trailer `Row: <row>`) removes the row upon merge. Keep holds only in row state.
+- Add small work as rows in the related plan. Create a plan only for a new roadmap item (`- [ ] <title> — plan: <plan file>`).
+- Keep live state outside the plan. Only holds get `hold-decision(…)` or `hold-blocked(…)` prefixes. In PR mode keep holds in row state.
+- Record completion with `[x]` and a `Row: <row>` trailer. When no open rows remain, delete the plan and check its item in `docs/autopilot/roadmap.md` if present. Keep the roadmap.
 - Cancel a row by deleting it only with user approval.
 
 ## 3. Row loop for the coordinating main agent

@@ -1,0 +1,12 @@
+# Roadmap
+
+- [ ] keep Actions artifact storage from filling the shared quota — plan: plan_artifact-quota.md
+- [ ] trim comments that restate code — plan: plan_comments.md
+- [ ] review gate reuses CI for acceptance equal to check — plan: plan_gate-dedup.md
+- [ ] make alice ready for the Claude Code plugin marketplace — plan: plan_market.md
+- [ ] P1 검수 시험 (review-split) — plan: plan_p1.md
+- [ ] checked plan rows, plan tree and progress pane — plan: plan_plan-tree.md
+- [ ] PR mode leaves full checks to the PR — plan: plan_pr-light.md
+- [ ] hands-on AI QA reaches projects through init and plan rows — plan: plan_qa-adoption.md
+- [ ] AI 실사용 QA 실제 시험 (review-split 13g) — plan: plan_qa.md
+- [ ] remove report collection and retro — plan: plan_reports-remove.md

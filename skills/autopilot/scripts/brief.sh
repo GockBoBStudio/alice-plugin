@@ -199,8 +199,8 @@ if [ -n "$plan_files" ]; then
   hits=$(cd "$root" && printf '%s\n' "$plan_files" | while IFS= read -r f; do
     awk -v id="$row" '
       function rowmatch(s,   c) {
-        if (substr(s, 1, 3) == "- [" && substr(s, 5, 2) == "] ") {
-          kind = "c"; s = substr(s, 7)
+        if (s ~ /^- \[[ x]\] /) {
+          kind = substr(s, 4, 1) == "x" ? "done" : "c"; s = substr(s, 7)
           if (match(s, /^hold-(decision|blocked)(\([^)]*\))? /)) s = substr(s, RLENGTH + 1)
         }
         else if (substr(s, 1, 2) == "| ") { kind = "t"; s = substr(s, 3) }
@@ -216,7 +216,7 @@ if [ -n "$plan_files" ]; then
       !fence && /^## / { if (sect) insect = ($0 ~ /^## Rows( |$)/); next }
       !fence && insect && rowmatch($0) { print FILENAME "\t" FNR "\t" kind }' "$f" "$f"
   done)
-  if printf '%s\n' "$hits" | awk -F'\t' '$3 == "c" { f = 1 } END { exit !f }'; then
+  if printf '%s\n' "$hits" | awk -F'\t' '$3 != "t" && NF { f = 1 } END { exit !f }'; then
     hits=$(printf '%s\n' "$hits" | awk -F'\t' -v OFS='\t' '$3 == "c" { print $1, $2 }')
   else
     hits=$(printf '%s\n' "$hits" | awk -F'\t' -v OFS='\t' 'NF { print $1, $2 }')

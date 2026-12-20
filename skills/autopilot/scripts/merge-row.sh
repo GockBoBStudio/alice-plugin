@@ -114,6 +114,7 @@ if [ -n "$shrink_cfg" ]; then
 fi
 recorded=0
 # Status recording may only write paths matched by the configured plan file pathspecs.
+. "$here/plan-record.bash"
 plan_in=(); plan_out=()
 if [ -n "$record_cmd" ]; then
   plan_glob=$(cfg "plan files") || exit 2
@@ -507,6 +508,9 @@ $left" >&2
     work=$(mktemp -d) || fail4 "④ Could not create the temporary directory"
     : > "$work/trailers"
     if [ -n "$record_cmd" ]; then
+      if mg cat-file -e "$snap:$roadmap" 2>/dev/null; then
+        own_in+=("$roadmap"); own_out+=(":(exclude)$roadmap")
+      fi
       c="${record_cmd//<row>/$row}"; c="${c//<tip>/$tip}"; c="${c//<trailers>/$work/trailers}"
       out_dir="$(dirname "$state_dir")/runs/$row/$(date -u +%Y%m%dT%H%M%SZ)-merge-record"
       say "④ Recording status in the merge tree: $c"
@@ -527,6 +531,8 @@ $left" >&2
       [ -z "$outside" ] || fail4 "④ Status recording changed paths outside the configured plan files. Left those paths in place: $(echo $outside)"
       fresh=$(mg ls-files --others --exclude-standard | grep -Fvx -f <(printf '%s\n' "$untracked0") || true)
       [ -z "$fresh" ] || fail4 "④ Status recording left new untracked files. Left them in place: $(echo $fresh)"
+      (cd "$main_wt" && changed=() && record_plans "$snap" "$plan_glob" "$row" "$work/plan" &&
+        { [ "${#changed[@]}" = 0 ] || git add -A -- "${changed[@]}"; }) || fail4 "④ Could not record plan completion"
       bad=$(grep -v '^[[:space:]]*$' "$work/trailers" | grep -Ev '^[A-Za-z][A-Za-z0-9-]*: .*[^[:space:]]' || true)
       [ -z "$bad" ] || fail4 "④ Status recording produced a trailer without the 'key: value' format: $bad"
       if grep -Eiq '^(Row|Accept-Red):' "$work/trailers"; then
@@ -637,9 +643,9 @@ say "Done: $row → $target $merged (removed branch $branch)"
 if [ "$recorded" -eq 1 ]; then
   echo "Plan file: merge commit $merged contains the status record for row $row"
 elif [ -n "$record_cmd" ]; then
-  echo "Plan file: row $row was already done. Remove any remaining row entry from the target plan (merge $merged)."
+  echo "Plan file: row $row was already done. Check any remaining open entry in the target plan (merge $merged)."
 else
-  echo "Plan file: \"record status\" is unset. Remove row $row from the target plan (merge $merged)."
+  echo "Plan file: \"record status\" is unset. Check row $row in the target plan and close the plan if finished (merge $merged)."
 fi
 exit 0
 }
