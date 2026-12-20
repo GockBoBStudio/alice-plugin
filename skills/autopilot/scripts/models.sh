@@ -1,8 +1,8 @@
 #!/bin/bash
 # Read both the model table (tools and models to use) and the executor table (how to invoke them).
 #   models.sh list                          List enabled tool names, one per line in table order.
-#   models.sh list --role high|mid|low|자문  List tools enabled for that role (cell other than -).
-#   models.sh get <tool> <high|mid|low|자문>  Print a model, model@effort or -. Exit 1 for unknown tools. An omitted low column falls back to mid.
+#   models.sh list --role high|mid|low|advisory  List tools enabled for that role (cell other than -).
+#   models.sh get <tool> <high|mid|low|advisory>  Print a model, model@effort or -. Exit 1 for unknown tools. An omitted low column falls back to mid.
 #   models.sh def <tool>                    Print the tool's seven-column executor row or exit 1.
 #   models.sh cli <tool>                    Print the first word of the start template. Agent tools print nothing.
 #   models.sh file                          Print the model table path.
@@ -10,7 +10,8 @@
 #   models.sh table                         Show the enabled tools, models and commands.
 #   models.sh detect                        Suggest a model table for installed CLIs without writing files.
 # Use ${XDG_CONFIG_HOME:-~/.config}/alice/models.tsv or the plugin's models.default.tsv (Claude only).
-# Use four tab-separated columns (tool, high, mid, advisory), with optional low last. Skip comments and the "도구" header.
+# Use four tab-separated columns (tool, high, mid, advisory), with optional low last. Skip comments and the "tool" header.
+# Korean aliases remain accepted: the "도구" header and the 자문 role.
 # Only listed tools are enabled. Prefer more remaining weekly quota and use row order to break ties. Use - to disable a role.
 # high, mid and low are executor grades. Configure all or disable all with -. The advisory model serves consult and adversarial review.
 # The main agent invokes Claude via Agent, so use its model alias (such as opus, sonnet or haiku) and effort.
@@ -29,12 +30,12 @@ mf=$(models_file)
 tsv="$skill/executors.tsv"
 user_tsv="$cfg_dir/executors.tsv"; [ -f "$user_tsv" ] || user_tsv=""
 
-body() { grep -v '^#' "$1" | awk -F'\t' -v h="$2" 'NF == 0 || $1 == h { next } { print }'; }
+body() { grep -v '^#' "$1" | awk -F'\t' -v h="$2" -v a="${3:-}" 'NF == 0 || $1 == h || (a != "" && $1 == a) { next } { print }'; }
 def_rows() { # Merge defaults and overrides in bundled row order, appending newly defined tools.
   { body "$tsv" 실행자; [ -z "$user_tsv" ] || body "$user_tsv" 실행자; } |
     awk -F'\t' '!($1 in o) { ord[++n] = $1 } { o[$1] = $0 } END { for (i = 1; i <= n; i++) print o[ord[i]] }'
 }
-model_rows() { body "$mf" 도구; }
+model_rows() { body "$mf" tool 도구; }
 def_of() { def_rows | awk -F'\t' -v n="$1" '$1 == n { print; f = 1; exit } END { exit !f }'; }
 cli_of() { local d t; d=$(def_of "$1") || return 1; t=$(printf '%s\n' "$d" | cut -f2); [ "$t" = "-" ] || printf '%s\n' "${t%% *}"; }
 
@@ -71,16 +72,16 @@ check() {
   [ -z "$bad" ] || { printf '%s' "$bad" >&2; return 2; }
 }
 
-[ $# -ge 1 ] || die "Usage: models.sh list [--role high|mid|low|자문] | get <tool> <role> | def <tool> | cli <tool> | file | check | table | detect"
+[ $# -ge 1 ] || die "Usage: models.sh list [--role high|mid|low|advisory] | get <tool> <role> | def <tool> | cli <tool> | file | check | table | detect"
 case "$1" in
   list)
     if [ "${2:-}" = --role ]; then
-      case "${3:-}" in high) c=2 ;; mid) c=3 ;; low) c=5 ;; 자문) c=4 ;; *) die "--role requires high, mid, low or 자문" ;; esac
+      case "${3:-}" in high) c=2 ;; mid) c=3 ;; low) c=5 ;; advisory|자문) c=4 ;; *) die "--role requires high, mid, low or advisory" ;; esac
       model_rows | awk -F'\t' -v c="$c" '{ v = (c == 5 && NF < 5) ? $3 : $c } v != "-" { print $1 }'
     else model_rows | cut -f1; fi ;;
   get)
-    [ $# -eq 3 ] || die "Usage: models.sh get <tool> <high|mid|low|자문>"
-    case "$3" in high) c=2 ;; mid) c=3 ;; low) c=5 ;; 자문) c=4 ;; *) die "Role must be high, mid, low or 자문" ;; esac
+    [ $# -eq 3 ] || die "Usage: models.sh get <tool> <high|mid|low|advisory>"
+    case "$3" in high) c=2 ;; mid) c=3 ;; low) c=5 ;; advisory|자문) c=4 ;; *) die "Role must be high, mid, low or advisory" ;; esac
     model_rows | awk -F'\t' -v n="$2" -v c="$c" '$1 == n { print ((c == 5 && NF < 5) ? $3 : $c); f = 1; exit } END { exit !f }' ;;
   def) [ $# -eq 2 ] || die "Usage: models.sh def <tool>"; def_of "$2" ;;
   cli) [ $# -eq 2 ] || die "Usage: models.sh cli <tool>"; cli_of "$2" ;;
@@ -98,7 +99,7 @@ case "$1" in
       done < <(model_rows); } | sed $'s/\t/  /g' ;;
   detect)
     # Suggest entries for defined tools with an available command, using placeholders for user-selected models. Always include Claude.
-    printf '도구\thigh\tmid\t자문\n'
+    printf 'tool\thigh\tmid\tadvisory\n'
     def_rows | cut -f1 | while IFS= read -r n; do
       f=$(cli_of "$n")
       if [ -z "$f" ]; then printf '%s\topus@high\tsonnet@medium\topus@high\n' "$n"

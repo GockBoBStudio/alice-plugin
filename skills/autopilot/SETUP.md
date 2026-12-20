@@ -2,18 +2,18 @@
 
 - [ ] Follow the [installation instructions](../../README.md). After installation or updates run `/alice:init` in a fresh session to see the actual plugin root and suggested allowlist. The root contains `.claude-plugin/plugin.json`.
 - [ ] For an optional status line, copy the suggested `statusLine` with its actual path to `~/.claude/settings.json`. To keep an existing command, prefix `command` with `ALICE_STATUSLINE_BASE='<existing command>' `. Claude runs without quota checks if the status line cache is missing or `rate_limits` is empty, for example with API key usage.
-- [ ] Use the row format in the `plan files` entry of `scripts/ap-config.sh --table`. Append `— area: <glob> — grade: high|mid|low`. Without a grade `dispatch.sh` refuses the row. Use `--grade` only for projects without plan format checks. `scripts/plan-lint.sh` checks common syntax. Project `check` and `docs check` enforce local rules.
-- [ ] List tools and models in `~/.config/alice/models.tsv` as suggested by `/alice:init`. Use tab-separated columns `도구 high mid 자문` (tool, high, mid, advisory) and optionally append `low`. Use `-` for disabled roles. Executors prefer the tool with the most weekly quota remaining.
+- [ ] Use the row format in the `plan files` entry of `scripts/ap-config.sh --table`. Append `— area: <glob> — grade: high|mid|low`. Without a grade `dispatch.sh` refuses the row. Optionally append `— kind: feature|bug|refactor|ops` to choose the executor principles. Without a kind briefs use the default principles. `brief.sh` warns about an unknown kind and also uses the default. Use `--grade` only for projects without plan format checks. `scripts/plan-lint.sh` checks common syntax. Project `check` and `docs check` enforce local rules.
+- [ ] List tools and models in `~/.config/alice/models.tsv` as suggested by `/alice:init`. Use tab-separated columns `tool high mid advisory` and optionally append `low`. The Korean header `도구 high mid 자문` is still accepted. Use `-` for disabled roles. Executors prefer the tool with the most weekly quota remaining.
 
   ```
-  도구	high	mid	자문
+  tool	high	mid	advisory
   claude	opus@medium	sonnet@medium	opus@high
   codex	<model>@medium	<model>@medium	<model>@low
   ```
 
   Without this file only claude runs. If an enabled CLI is missing from PATH, `ap-start.sh` and `dispatch.sh` exit 2. Verify with `scripts/models.sh table` and `scripts/models.sh check`.
 - [ ] Add the per-script `Bash(<absolute path> *)` rules from `/alice:init` to `permissions.allow` in this machine's Claude Code settings. Invoke scripts with paths written exactly as in the rules. Quote paths containing spaces like `'/path/plugin copy/skills/autopilot/scripts/ap-start.sh'`. Other unattended commands include configured checks, read-only Git commands and enabled CLIs. Plugin scripts handle external effects such as pushes and PRs. Update status line and allowlist paths if the plugin moves.
-- [ ] Configure `## autopilot` in CLAUDE.md. List keys with `scripts/ap-config.sh --table` and validate with `--check`.
+- [ ] Configure `## autopilot` in CLAUDE.md. List keys with `scripts/ap-config.sh --table` and validate with `--check`. Mark each entry in the optional `cautions` file `- [active]`, `- [main-only]` or `- [expired(<date>, <replacement line>)]`. Briefs include only active entries.
 - [ ] Configure `env setup` for dependency installation and `env doctor` as needed. Setup must be safe to repeat for new worktrees and after each target update.
 - [ ] Optionally set an absolute `check target` in seconds. `row-check.sh` also warns when checks slow significantly against their own baseline.
 - [ ] In PR mode, missing or `on` `serial prs` defers submission while another row is pr-pending (exit 31). Use `off` for concurrent reviews with multiple runners.
