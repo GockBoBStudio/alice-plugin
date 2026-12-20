@@ -515,7 +515,7 @@ if [ "$qa_json" != null ]; then
     | "#### Interactive AI QA (\($plat)): **\(.result // .state)**\n\n- Scenario: \($scn | gsub("\n"; " "))\n- \(.summary // .error // "" | gsub("\n"; " "))"
       + ([.findings[] | "\n- Finding: \(.claim | gsub("\n"; " "))" + (if .screenshot then " (`\(.screenshot)`)" else "" end)] | join(""))
       + (if (.shots | length) == 0 then ""
-         elif $pub == "ok" then "\n\n" + ([.shots[] | "<img src=\"\($u[.file])\" width=\"480\" alt=\"\(.caption | gsub("\""; "&quot;"))\"><br><sub>\(.file | split("/") | last): \(.caption)</sub>"] | join("\n\n")) + "\n\n<sub>Screenshots live on alice-qa and expire about 30 days after the PR closes. Artifacts are retained for 30 days.</sub>"
+         elif $pub == "ok" then "\n\n" + ([.shots[] | "<img src=\"\($u[.file])\" width=\"480\" alt=\"\(.caption | gsub("\""; "&quot;"))\"><br><sub>\(.file | split("/") | last): \(.caption)</sub>"] | join("\n\n")) + "\n\n<sub>Screenshots live on alice-qa and expire about 30 days after the PR closes. Artifacts are retained for 7 days.</sub>"
          else "\n- Screenshots \(.shots | length) in artifact alice-gate-\($plat) under qa/shots" + (if $run != "" then " (\($run))" else "" end) + (if $pub != "" then " · Image upload failed: \($pub)" else "" end) end)
       + "\n\n<sub>The QA report comes from the gate that runs PR code. The reviewer considers it alongside the code.</sub>"')
 fi

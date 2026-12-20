@@ -4431,7 +4431,7 @@ EOF
   expect "Upload the screenshot as a blob" 0 "POST repos/o/r/git/blobs" cat "$sandbox/ghs-api-x"
   expect "A new QA branch gets one commit with .since and the PR path" 0 "1 .since pr-5/" sh -c 'grep -c "POST repos/o/r/git/commits" "$1" | tr -d "\n"; printf " "; grep -o "\.since" -m1 "$1" | head -1 | tr -d "\n"; printf " "; grep -o "pr-5/" -m1 "$1" | head -1' _ "$sandbox/ghs-api-x"
   expect "Create the QA branch ref when it is missing" 0 "POST repos/o/r/git/refs " cat "$sandbox/ghs-api-x"
-  expect "Comment explains screenshot retention" 0 "expire about 30 days" cat "$o/comment.md"
+  expect "Comment explains screenshot and artifact retention" 0 "Screenshots live on alice-qa and expire about 30 days after the PR closes. Artifacts are retained for 7 days." cat "$o/comment.md"
   # Keep open and recent PRs while rebuilding the legacy QA branch, then append normally.
   echo tip-old > "$sandbox/ghs-qa-tip"; printf 'pr-1\tt1\npr-2\tt2\n' > "$sandbox/ghs-qa-tree"; echo drop > "$sandbox/ghs-qa-pr-2"; rm -f "$sandbox/ghs-api-x"
   expect "Rotate old alice-qa before upload" 0 "Verdict PASS" run judge --gates "$gs"

@@ -59,3 +59,4 @@ jobs:
           name: alice-review-${{ github.event.pull_request.number }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/alice-review
           if-no-files-found: ignore
+          retention-days: 7
