@@ -17,7 +17,7 @@ Write review reports, PR verdict comments, final reports and questions in the us
 | `gates.retention` | Artifact retention violation or `null`. A violation forces FAIL before prerequisite, T1 or intent escalation |
 | `gates_ok` | Whether all gates passed |
 | `error` | Why gates could not run, including output tail for setup or diagnostics failures. Forces ERROR |
-| `prerequisite` | First `alice: 전제 없음: <reason>` line in check or acceptance output. Forces ESCALATE with that line as note |
+| `prerequisite` | First `alice: missing prerequisite: <reason>` line in check or acceptance output. Forces ESCALATE with that line as note |
 | `needs_judgment`, `t1` | Changeset judgment items (T1 candidates, intent diff, outside area, overlap) and whether any qualify as T1 |
 | `findings` | List of `{id, axis, block, claim, where?, evidence?}`. Axes are `spec`, `standards`, `gate`, `adversarial` |
 | `evidence` | Required nonblank string for local PASS. Include verified acceptance and check results and verification per finding or state there were none |
@@ -41,7 +41,7 @@ Local PASS requires response `value` PASS. T1 or irreversible work requires both
 ## Environment errors and missing prerequisites
 
 - Failed `env setup` or `env doctor` means ERROR. Include the output tail in `error`. Restore the environment and retry review only.
-- If an external machine prerequisite prevents checks or acceptance, the command prints `alice: 전제 없음: <reason>` on its own line. ESCALATE via `prerequisite` and exclude from rework and FAIL counts.
+- If an external machine prerequisite prevents checks or acceptance, the command prints `alice: missing prerequisite: <reason>` on its own line. ESCALATE via `prerequisite` and exclude from rework and FAIL counts.
 - Without that marker, any failed check or acceptance means FAIL regardless of exit code (including 77).
 
 ## Blocking criteria

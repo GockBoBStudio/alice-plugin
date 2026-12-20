@@ -90,7 +90,7 @@ Install tools for project checks and acceptance in gate jobs. See [GitHub Action
 
 With `review env` set to `github-pr`, autopilot pushes each row branch and opens a PR via `pr-row.sh submit` with `Row: <row>` and the submission report in the body. This replaces local review and merge. `pr-row.sh wait` reads the first-line verdict marker `<!-- alice-verdict value=… head=… base=… merge=… -->`.
 
-- The main agent's completion commit `완료 기록: <row>` removes the row block and dependencies on that row and includes the trailer `Row: <row>`. Plan changes are exempt from area checks only for those exact deletions.
+- The main agent's completion commit `Record completion: <row>` removes the row block and dependencies on that row and includes the trailer `Row: <row>`. Plan changes are exempt from area checks only for those exact deletions.
 - `--merge-on-pass` merges only if the reviewed target (first parent of the merge ref) still equals the target tip. Otherwise it records `merge=held-base` and autopilot updates the row branch for another review.
 - Human or paid acceptance escalates even after PASS unless the user wrote an `approved:` line under the row in the target plan.
 

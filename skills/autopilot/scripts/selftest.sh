@@ -166,7 +166,7 @@ t_environment() {
   expect "Run in the row worktree" 0 "" test -f "$w/ready"
   rm -f "$w/ready" "$w/prepared"
   expect "Run setup, diagnosis, and check in the preview" 0 "gates_ok=true" env_review
-  env_cfg 'echo mention alice: 전제 없음: GUI; exit 77'
+  env_cfg 'echo mention alice: missing prerequisite: GUI; exit 77'
   expect "An inline marker and exit 77 yield FAIL" 1 "check failed" env_row
   expect "Review also treats exit 77 without a marker as FAIL" 1 "check=77" env_review
   env_cfg 'touch ran' 'preview setup=echo setup-failed >&2; exit 77' 'env doctor=touch ran'
@@ -178,17 +178,19 @@ t_environment() {
   vf=$(ls -t "$sandbox/envst/verdicts/RW1/"*.json | head -1)
   expect "Preserve diagnosis log and last error line" 0 true jq -e '.gates.doctor.exit == 2 and .gates.check == null and (.error | contains("SDK-missing"))' "$vf"
   expect "Environment errors cannot be finalized as FAIL" 2 "ERROR" "$here/verdict.sh" --root "$d" finalize "$vf" FAIL --sink none
-  env_cfg 'echo alice: 전제 없음: GUI >&2; exit 2'
-  expect "Recognize the marker even when make exits 2" 10 "alice: 전제 없음: GUI" env_row
+  env_cfg 'echo alice: missing prerequisite: GUI >&2; exit 2'
+  expect "Recognize the marker even when make exits 2" 10 "alice: missing prerequisite: GUI" env_row
   expect "ERROR and ESCALATE preserve the cumulative FAIL count" 0 1 "$here/rowstate.sh" --state-dir "$sd" get RW1 check_fails
-  expect "A check marker also yields ESCALATE in review" 10 "alice: 전제 없음: GUI" env_review
+  expect "A check marker also yields ESCALATE in review" 10 "alice: missing prerequisite: GUI" env_review
   vf=$(ls -t "$sandbox/envst/verdicts/RW1/"*.json | head -1)
   expect "A prerequisite marker cannot be finalized as FAIL" 2 "ESCALATE" "$here/verdict.sh" --root "$d" finalize "$vf" FAIL --sink none
   expect "Finalize the verdict from the prerequisite marker" 10 "final.json" "$here/verdict.sh" --root "$d" finalize "$vf" ESCALATE --sink none
-  expect "Preserve the exact marker line" 0 true jq -e '.note == "alice: 전제 없음: GUI"' "${vf%.json}.final.json"
+  expect "Preserve the exact marker line" 0 true jq -e '.note == "alice: missing prerequisite: GUI"' "${vf%.json}.final.json"
+  env_cfg 'echo alice: 전제 없음: GUI >&2; exit 2'
+  expect "The retired Korean marker yields FAIL, not ESCALATE" 1 "check=2" env_review
   echo .prepared >> "$d/.gitignore"
   env_cfg true 'env setup=touch .prepared' 'env doctor=test -f .prepared && echo tool-missing; exit 1'
-  sed -i.bak 's/test -f RW1.txt/echo alice: 전제 없음: display; exit 77/' "$d/docs/plans/plan_rv.md"
+  sed -i.bak 's/test -f RW1.txt/echo alice: missing prerequisite: display; exit 77/' "$d/docs/plans/plan_rv.md"
   rm -f "$d/docs/plans/plan_rv.md.bak"
   mr_main "$d" moved.txt moved || { fails=$((fails+1)); return; }
   expect "Local integration setup failure" 5 "tool-missing" env_merge
@@ -198,10 +200,10 @@ t_environment() {
   expect "GitHub environment ERROR" 3 "tool-missing" env_gh
   rm -f "$sandbox/envpv/.prepared"
   expect "GitHub --no-prep skips diagnosis and escalates acceptance without reviewer" 10 "value=ESCALATE" env_gh --no-prep
-  expect "Include the reason in the PR comment" 0 "alice: 전제 없음: display" cat "$o/comment.md"
+  expect "Include the reason in the PR comment" 0 "alice: missing prerequisite: display" cat "$o/comment.md"
   expect "--no-prep also skips setup" 1 "" test -e "$sandbox/envpv/.prepared"
   mr_cfg "$d" -e '/env setup/d' -e '/env doctor/d' -e 's|`check`: `true`|`check`: `./check.sh`|' || { fails=$((fails+1)); return; }
-  expect "Recognize the local integration acceptance marker" 11 "alice: 전제 없음: display" env_merge
+  expect "Recognize the local integration acceptance marker" 11 "alice: missing prerequisite: display" env_merge
 }
 
 t_row-commit() {
@@ -595,7 +597,7 @@ t_brief() {
   expect "Include the work procedure" 0 "" grep -qxF "## Work procedure" "$out"
   expect "Include rules for classifying task entry" 0 "" grep -qF "Classify the start first" "$out"
   expect "Cite the work procedure and principles table" 0 "" grep -qE "^<!-- 출처: .*/skills/work/principles.tsv sha256:" "$out"
-  expect "Use the default principles if no kind is specified" 0 "" grep -qxF "## Principles (kind: 기본)" "$out"
+  expect "Use the default principles if no kind is specified" 0 "" grep -qxF "## Principles (kind: default)" "$out"
   expect "Always include common principles" 0 "" grep -qxF "### Minimal changes" "$out"
   expect "Omit source principle headers" 1 "" grep -qF "disable-model-invocation" "$out"
   expect "Cite included principle files" 0 "" grep -qE "^<!-- 출처: .*/skills/work/principles/prove-it-works.md sha256:" "$out"
@@ -617,7 +619,16 @@ t_brief() {
   brief R6 > "$out" 2>/dev/null
   expect "An unknown kind uses the default principles" 0 "" grep -qxF "### Test observable behavior" "$out"
   expect "An unknown kind omits feature principles" 1 "" grep -qxF "### Model the domain" "$out"
-  sed -i.bak 's/ — kind: nonsense/ — kind: 버그/' "$sandbox/docs/plans/plan_a.md"
+  # Only a real "— kind:" field selects the kind, not "kind:" in the row text.
+  sed -i.bak 's/ — kind: nonsense/ — Header reads (kind: nonsense)`;/' "$sandbox/docs/plans/plan_a.md"
+  brief R6 > "$out" 2> "$sandbox/brief-err"
+  expect "Ignore kind: inside row text" 1 "" grep -qF "unknown row kind" "$sandbox/brief-err"
+  expect "Row text kind: keeps the default principles" 0 "" grep -qxF "## Principles (kind: default)" "$out"
+  sed -i.bak 's/(kind: nonsense)`;/(kind: nonsense)`; — kind: bug/' "$sandbox/docs/plans/plan_a.md"
+  brief R6 > "$out" 2> "$sandbox/brief-err"
+  expect "Read the kind field after row text with kind:" 0 "" grep -qxF "## Principles (kind: bug)" "$out"
+  expect "The kind field after row text prints no warning" 1 "" grep -qF "unknown row kind" "$sandbox/brief-err"
+  sed -i.bak 's/ — Header reads.*$/ — kind: 버그/' "$sandbox/docs/plans/plan_a.md"
   brief R6 > "$out" 2>&1
   expect "--check validates procedures and principles" 0 "" brief --check "$out"
   sed '/^## Work procedure$/d' "$out" > "$sandbox/out2.md"
@@ -1135,6 +1146,12 @@ JSON
   case "$out" in *"grok"*"Lookup failed"*) echo "ok   List executors missing from the response as lookup failures" ;; *) echo "FAIL Missing grok lookup failure row: $out"; fails=$((fails+1)) ;; esac
   expect "Show an ineligible executor in the quota table" 0 "Ineligible" "$as" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd"
   expect "Display the model table" 0 "gpt-6.3-astra@medium" "$as" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd"
+  # List main-only cautions in English and Korean, but not active ones.
+  cs_cfg '- `cautions`: `docs/cautions.md`'
+  printf '## General\n- [active] Shared A\n- [main-only] English main M\n- [메인 전용] Korean main K\n' > "$d/docs/cautions.md"
+  out=$("$as" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd" 2>&1 | awk '/^== Main-agent cautions/ { on = 1; next } /^==/ { on = 0 } on')
+  [ "$out" = "$(printf -- '- [main-only] English main M\n- [메인 전용] Korean main K')" ] && echo "ok   List English and Korean main-only cautions only" || { echo "FAIL Main-agent cautions: $out"; fails=$((fails+1)); }
+  git -C "$d" checkout -q -- CLAUDE.md; rm -f "$d/docs/cautions.md"
   # An enabled tool missing from PATH exits 2 immediately.
   rm -f "$sandbox/startbin/agy"
   PATH="$sandbox/startbin:/usr/bin:/bin:$(dirname "$(command -v jq)")" expect "A missing enabled executable exits 2" 2 "command agy is missing from PATH" "$as" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd"
@@ -1889,6 +1906,14 @@ t_dispatch-start() {
   expect "Read the advisory role by its English name" 0 "opus@high" env XDG_CONFIG_HOME="$sandbox/mten" "$here/models.sh" get claude advisory
   expect "Keep the Korean advisory role as an alias" 0 "opus@high" env XDG_CONFIG_HOME="$sandbox/mten" "$here/models.sh" get claude 자문
   expect "Suggest a table with the English header" 0 "" sh -c '"$1" detect | head -1 | grep -qx "$(printf "tool\thigh\tmid\tadvisory")"' _ "$here/models.sh"
+  # The user executor table skips the English header and the Korean alias header.
+  printf 'executor\tstart\tresume\tsession\tresult\tadvisory\tadvisory result\n' > "$sandbox/mten/alice/executors.tsv"
+  expect "Skip the English executor table header" 0 "" env XDG_CONFIG_HOME="$sandbox/mten" "$here/models.sh" check
+  printf '실행자\t시작\t재개\t세션\t결과\t자문\t자문결과\n' > "$sandbox/mten/alice/executors.tsv"
+  expect "Skip the Korean executor table header" 0 "" env XDG_CONFIG_HOME="$sandbox/mten" "$here/models.sh" check
+  printf 'other\tstart\tresume\tsession\tresult\tadvisory\tadvisory result\n' > "$sandbox/mten/alice/executors.tsv"
+  expect "Treat any other first column as an executor row" 2 "lacks {prompt}" env XDG_CONFIG_HOME="$sandbox/mten" "$here/models.sh" check
+  rm -f "$sandbox/mten/alice/executors.tsv"
   # User executor entries override only the command template.
   awk -F'\t' -v OFS='\t' '$1 == "grok" { sub(/--trust/, "--trust --user-override", $2); print }' "$here/../executors.tsv" > "$sandbox/home/.config/alice/executors.tsv"
   expect "A same-name user executor overrides the built-in row" 0 "--user-override" dp R5 --dry-run --quota-json "$(quota grok)"
@@ -2577,7 +2602,7 @@ t_light() {
   expect "Show the failed check exit code" 0 "Check exit=8" echo "$output"
   expect "Keep raw check output private" 1 "" grep -q private-sentinel <<< "$output"
   git -C "$d" switch -qc prereq
-  printf '%s\n' '## autopilot' '- `check`: `echo alice: 전제 없음: private-sentinel`' > "$d/CLAUDE.md"
+  printf '%s\n' '## autopilot' '- `check`: `echo alice: missing prerequisite: private-sentinel`' > "$d/CLAUDE.md"
   git -C "$d" commit -qam prerequisite
   git -C "$d" switch -q main
   output=$(light prereq..topic 2>&1)
@@ -4294,7 +4319,7 @@ SH
   : > "$FAKE_GH/calls"
   expect "Push rework to the existing PR" 0 "Pushed PR #7 head" "$p" --root "$d" --state-dir "$sd" submit P1 --report "$rep"
   expect "A rework submission uses the existing PR" 0 "" sh -c '! grep -q "pr create" "$1/calls"' _ "$FAKE_GH"
-  expect "A rework submission keeps the completion commit" 0 "1" sh -c 'git -C "$1" log --format=%s main..ap-P1 | grep -c "완료 기록"' _ "$d"
+  expect "A rework submission keeps the completion commit" 0 "1" sh -c 'git -C "$1" log --format=%s main..ap-P1 | grep -c "^Record completion: P1$"' _ "$d"
   tip=$(git -C "$d-P1" rev-parse HEAD)
   pr_view OPEN "$tip" "[$(vc C1 FAIL 0000000 none), $(vc C2 FAIL "$tip" none '| S2 | spec | 예 | Second finding (same axis and path) |')]"
   expect "Repeated FAIL for the same issue trips the circuit breaker" 12 "Circuit breaker" "$p" --root "$d" --state-dir "$sd" wait P1 --interval 0
@@ -4397,6 +4422,7 @@ SH
   expect "Update checks only P6 on the target plan" 0 "" sh -c 'git -C "$1" show origin/main:docs/plans/plan_p.md | sed "s/^- \[ \] P6 /- [x] P6 /" | cmp -s - "$1-P6/docs/plans/plan_p.md"' _ "$d"
   expect "Update preserves dependency removals on both branches" 0 "depends: none — area: Q2.txt" cat "$d-P6/docs/plans/plan_q.md"
   expect "Update merges and keeps the previous tip as an ancestor" 0 "" git -C "$d-P6" merge-base --is-ancestor "$tip" HEAD
+  expect "Name the target merge in English" 0 "" test "$(git -C "$d-P6" log -1 --format=%s)" = "Sync target: origin/main"
   expect "Update returns the row to in-progress" 0 "in-progress" $rsh get P6 status
   expect "PR mode confirms the updated row without running checks" 0 "PR mode: skipped" "$here/row-check.sh" --root "$d" --state-dir "$sd" P6
   expect "PR mode does not run the environment setup" 0 "" test ! -f "$d-P6/.gitignored-ready"
@@ -4464,6 +4490,7 @@ SH
   expect "A new integration path in the staged merge requires a full check" 0 "Running the full check." "$here/row-check.sh" --root "$d" --state-dir "$sd" P8
   expect "Complete the staged merge and open a PR after the check" 0 "Opened PR #14" "$p" --root "$d" --state-dir "$sd" submit P8 --report "$rep"
   expect "The completion commit follows the integration of origin/main" 0 "$(git -C "$o" rev-parse main)" git -C "$d-P8" rev-parse HEAD~1^2
+  expect "Name the completed staged merge and the completion commit in English" 0 "" test "$(git -C "$d-P8" log -2 --format=%s | paste -sd '|' -)" = "Record completion: P8|Sync target: origin/main"
   expect "The remote row branch points to the new tip after submission" 0 "$(git -C "$d-P8" rev-parse HEAD)" git -C "$o" rev-parse ap-P8
   # After rework on a staged merge, check and finish the merge with row-commit.
   expect "Keep a target merge staged after hook rejection" 0 "Leaving the merge from origin/main staged" "$p" --root "$d" --state-dir "$sd" update P9
@@ -4900,7 +4927,7 @@ t_gh-review-pr() {
   mkpr() {
     git -C "$d" checkout -q -b "srd-$1" "$base" && echo x > "$d/$1.txt" && git -C "$d" add -A && git -C "$d" commit -q --no-verify -m "$1" &&
       sed "s/^- \[ \] $1 /- [x] $1 /" "$d/docs/plans/plan_h.md" > "$d/plan.tmp" && mv "$d/plan.tmp" "$d/docs/plans/plan_h.md" &&
-      git -C "$d" commit -q --no-verify -am "완료 기록: $1" -m "Row: $1" && git -C "$d" checkout -q main &&
+      git -C "$d" commit -q --no-verify -am "Record completion: $1" -m "Row: $1" && git -C "$d" checkout -q main &&
       head=$(git -C "$d" rev-parse "srd-$1") && rm -rf "$pv" && git -C "$d" worktree add -q --detach "$pv" "$base" &&
       git -C "$pv" merge -q --no-ff --no-edit --no-verify "$head" >/dev/null &&
       jq -n --arg h "$head" --arg b "$base" --arg br "srd-$1" '{headRefOid: $h, baseRefOid: $b, baseRefName: "main", headRefName: $br, title: "t", body: ""}' > "$sandbox/ghp-view.json"

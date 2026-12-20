@@ -24,7 +24,7 @@ gate_environment_error() {
 
 # Read the first prerequisite marker with a nonempty reason anywhere in the command output.
 gate_marker() {
-  LC_ALL=C awk '/^alice: 전제 없음: [[:space:]]*[^[:space:]]/ { sub(/\r$/, ""); print; exit }' "$1"
+  LC_ALL=C awk '/^alice: missing prerequisite: [[:space:]]*[^[:space:]]/ { sub(/\r$/, ""); print; exit }' "$1"
 }
 
 # run_gate <config root> <working directory> <log path> <command> calls ap-run and returns {cmd, exit, out}. If the run does not start, exit is null.
