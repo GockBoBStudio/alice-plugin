@@ -11,7 +11,7 @@ unset GITHUB_EVENT_PATH GITHUB_EVENT_NAME
 # Clear settings inherited from dispatch.sh before testing the main agent's behavior.
 unset GIT_CONFIG_PARAMETERS AUTOPILOT_GIT_COMMON_DIR AUTOPILOT_EXECUTOR AUTOPILOT_ROW XDG_CONFIG_HOME CLAUDE_PROJECT_DIR CODEX_HOME
 here=$(cd "$(dirname "$0")" && pwd)
-NAMES=(migrate-en environment row-commit ap-config changeset rowstate status status-json start brief brief-cautions brief-sources brief-check skill-text ap-run executor-hooks exec-tests dispatch dispatch-run dispatch-start claude-hook claude-quota review light verdict verdict-sink selftest-fork-guard artifact-retention init-artifact-retention init-upgrade gh-review gh-review-pr gh-split gh-hosted plan-row pr-row merge merge-2 merge-record merge-record-2 merge-shrink doc-check row-check abort script-form script-live)
+NAMES=(migrate-en environment row-commit ap-config changeset rowstate status status-json start brief brief-cautions brief-sources brief-check skill-text manifests ap-run executor-hooks exec-tests dispatch dispatch-run dispatch-start claude-hook claude-quota review light verdict verdict-sink selftest-fork-guard artifact-retention init-artifact-retention init-upgrade gh-review gh-review-pr gh-split gh-hosted plan-row pr-row merge merge-2 merge-record merge-record-2 merge-shrink doc-check row-check abort script-form script-live)
 fails=0
 sandbox=""
 cleanup() { [ -n "$sandbox" ] && rm -rf "$sandbox"; }
@@ -64,12 +64,13 @@ t_migrate-en() {
 - `보호 원칙`: `원칙`
 - `시간 한도`: `60`
 - `검수 환경`: `로컬`
+- `주의사항`: `notes/cautions.md`
 ## 원칙
 - `검사`: `그대로`
 MD
   cat > "$d/plans/a.md" <<'MD'
 ## 행
-- [ ] 보류-결정(질문) A 제목 등급: 상 — 인수: 사람: 확인: 검사 — 의존: 없음 — 영역: a — 등급: 상 — 능력: ios — 확인: 없음
+- [ ] 보류-결정(질문) A 제목 등급: 상 — 인수: 사람: 확인: 검사 — 의존: 없음 — 영역: a — 등급: 상 — 능력: ios — 확인: 없음 — 종류: 버그
   결정: 설명 승인: 없음
   - 승인: 사람: 사용자
   설명: 결정: 등급: 중
@@ -81,7 +82,7 @@ MD
 MD
   cat > "$d/expected" <<'MD'
 ## Rows
-- [ ] hold-decision(질문) A 제목 등급: 상 — accept: human: 확인: 검사 — depends: none — area: a — grade: high — caps: ios — verify: 없음
+- [ ] hold-decision(질문) A 제목 등급: 상 — accept: human: 확인: 검사 — depends: none — area: a — grade: high — caps: ios — verify: 없음 — kind: bug
   decision: 설명 승인: 없음
   - approved: 사람: 사용자
   설명: 결정: 등급: 중
@@ -91,6 +92,7 @@ MD
 ## 기타
 - [ ] 무관 — 의존: 없음
 MD
+  mkdir -p "$d/notes" && printf '## 공통\n- [유효] 유효 설명\n- [메인 전용] M\n- [만료(2026-12-01, 줄)] E\n' > "$d/notes/cautions.md"
   cp "$d/CLAUDE.md" "$d/original"
   expect "Reject legacy key" 2 "" "$here/ap-config.sh" --root "$d" "계획 파일"
   expect "Preview the diff" 0 "+## Rows" "$script" --root "$d" --dry-run
@@ -101,6 +103,7 @@ MD
   expect "Preserve commands and explanations" 0 '- `check`: `echo 검사` (검사)' cat "$d/CLAUDE.md"
   expect "Preserve content outside settings" 0 '- `검사`: `그대로`' cat "$d/CLAUDE.md"
   expect "Preserve row prose, examples, and other sections" 0 "" diff -u "$d/expected" "$d/plans/a.md"
+  expect "Migrate caution markers and keep their text" 0 "" sh -c 'printf "## 공통\n- [active] 유효 설명\n- [main-only] M\n- [expired(2026-12-01, 줄)] E\n" | diff -u - "$1"' _ "$d/notes/cautions.md"
   printf '## 기타\n- [ ] 보류-막힘 B 설명 — 인수: 비용: 검토 — 의존: A — 영역: b — 등급: 중' > "$d/plans/b.md"
   expect "Migrate plans with English settings" 0 "" "$script" --root "$d"
   expect "Migrate a plan without a Rows section" 0 "hold-blocked B 설명 — accept: cost: 검토 — depends: A — area: b — grade: mid" cat "$d/plans/b.md"
@@ -602,6 +605,20 @@ t_brief() {
   expect "Include the requested bug principle bundle" 0 "" grep -qxF "## Principles (kind: 버그)" "$out"
   expect "Bug principles include root-cause investigation" 0 "" grep -qxF "### Fix root causes" "$out"
   expect "Deduplicate repeated principles" 0 "1" sh -c 'grep -cxF "### Prove it works" "$1"' _ "$out"
+  sed -i.bak 's/ — kind: 버그/ — kind: feature/' "$sandbox/docs/plans/plan_a.md"
+  brief R6 > "$out" 2> "$sandbox/brief-err"
+  expect "Include the English feature kind's principles" 0 "" grep -qxF "### Model the domain" "$out"
+  expect "A known kind prints no warning" 1 "" grep -qF "unknown row kind" "$sandbox/brief-err"
+  sed -i.bak 's/ — kind: feature/ — kind: 리팩터/' "$sandbox/docs/plans/plan_a.md"
+  brief R6 > "$out" 2>&1
+  expect "Map a Korean kind alias to its English bundle" 0 "" grep -qxF "### Subtract before adding" "$out"
+  sed -i.bak 's/ — kind: 리팩터/ — kind: nonsense/' "$sandbox/docs/plans/plan_a.md"
+  expect "Warn about an unknown kind" 0 "unknown row kind 'nonsense'" brief R6
+  brief R6 > "$out" 2>/dev/null
+  expect "An unknown kind uses the default principles" 0 "" grep -qxF "### Test observable behavior" "$out"
+  expect "An unknown kind omits feature principles" 1 "" grep -qxF "### Model the domain" "$out"
+  sed -i.bak 's/ — kind: nonsense/ — kind: 버그/' "$sandbox/docs/plans/plan_a.md"
+  brief R6 > "$out" 2>&1
   expect "--check validates procedures and principles" 0 "" brief --check "$out"
   sed '/^## Work procedure$/d' "$out" > "$sandbox/out2.md"
   expect "Report a missing Work procedure section" 2 "Work procedure section" brief --check "$sandbox/out2.md"
@@ -622,6 +639,11 @@ t_brief-cautions() {
   brief_box
   sed -i.bak 's/^- \[유효\] 2026-11-28/- [유요] 2026-11-28/' "$sandbox/docs/plans/cautions.md"
   expect "Reject an unknown caution marker" 2 "missing or invalid marker" brief R5
+  printf '# Cautions\n\n## General\n\n- [active] English active\n- [main-only] English main\n- [expired(2026-12-08, line)] English expired\n' > "$sandbox/docs/plans/cautions.md"
+  brief R5 > "$out" 2>&1
+  expect "Print English active cautions" 0 "" grep -qxF -- '- English active' "$out"
+  expect "Omit English main-only cautions" 1 "" grep -qF "English main" "$out"
+  expect "Omit English expired cautions" 1 "" grep -qF "English expired" "$out"
   brief_box
   printf '# 주의사항\n\n## 공통\n\n- [메인 전용] M\n' > "$sandbox/docs/plans/cautions.md"
   expect "Require an active caution entry" 2 "has no active entries" brief R5
@@ -686,6 +708,20 @@ t_skill-text() {
   expect "Treat exit 31 as waiting for an occupied slot" 0 "" grep -qF 'A busy executor (dispatch exit 31) also means wait' "$ap"
   expect "Failed and PR-pending rows do not occupy a slot" 0 "" grep -qF 'awaiting FAIL fixes or pr-pending release their executor' "$ap"
   expect "Include the interruption recovery procedure" 0 "" grep -qF 'interrupted status `interrupted`' "$ap"
+}
+
+t_manifests() {
+  local root plugin market ver
+  root=$(cd "$here/../../.." && pwd)
+  plugin="$root/.claude-plugin/plugin.json"
+  market="$root/.claude-plugin/marketplace.json"
+  expect "plugin.json parses" 0 "" jq -e . "$plugin"
+  expect "marketplace.json parses" 0 "" jq -e . "$market"
+  ver=$(jq -r '.version // empty' "$plugin" 2>/dev/null)
+  expect "plugin.json carries a semver version" 0 "" bash -c '[[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]' _ "$ver"
+  expect "marketplace.json carries a semver version" 0 "" bash -c '[[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]' _ "$(jq -r '.plugins[0].version // empty' "$market" 2>/dev/null)"
+  expect "marketplace plugin version matches plugin.json" 0 "" test "$ver" = "$(jq -r '.plugins[0].version // empty' "$market" 2>/dev/null)"
+  expect "CHANGELOG.md has an entry for the plugin version" 0 "" grep -E "^## \\[?$(printf '%s' "$ver" | sed 's/\./\\./g')\\]?" "$root/CHANGELOG.md"
 }
 
 wrapped_form() {
@@ -1745,6 +1781,13 @@ t_dispatch-start() {
   awk -F'\t' -v OFS='\t' '$1 == "grok" { $2 = "grok-user-model" } { print }' "$mt" > "$mt.new" && mv "$mt.new" "$mt"
   expect "Read the executor model from the model table" 0 "--model grok-user-model" dp R5 --dry-run --quota-json "$(quota grok)"
   models_fixture > "$mt"
+  # The model table accepts the English header and advisory role, keeping the Korean ones as aliases.
+  mkdir -p "$sandbox/mten/alice" && printf 'tool\thigh\tmid\tadvisory\nclaude\topus@medium\tsonnet@medium\topus@high\n' > "$sandbox/mten/alice/models.tsv"
+  expect "Accept the English model table header" 0 "" env XDG_CONFIG_HOME="$sandbox/mten" "$here/models.sh" check
+  expect "List only tools, not the English header" 0 "" sh -c 'test "$(XDG_CONFIG_HOME="$1" "$2" list --role advisory)" = claude' _ "$sandbox/mten" "$here/models.sh"
+  expect "Read the advisory role by its English name" 0 "opus@high" env XDG_CONFIG_HOME="$sandbox/mten" "$here/models.sh" get claude advisory
+  expect "Keep the Korean advisory role as an alias" 0 "opus@high" env XDG_CONFIG_HOME="$sandbox/mten" "$here/models.sh" get claude 자문
+  expect "Suggest a table with the English header" 0 "" sh -c '"$1" detect | head -1 | grep -qx "$(printf "tool\thigh\tmid\tadvisory")"' _ "$here/models.sh"
   # User executor entries override only the command template.
   awk -F'\t' -v OFS='\t' '$1 == "grok" { sub(/--trust/, "--trust --user-override", $2); print }' "$here/../executors.tsv" > "$sandbox/home/.config/alice/executors.tsv"
   expect "A same-name user executor overrides the built-in row" 0 "--user-override" dp R5 --dry-run --quota-json "$(quota grok)"
@@ -1904,11 +1947,12 @@ t_claude-quota() {
 }
 
 t_claude-hook() {
-  local h="$here/claude-hook.sh" d="$sandbox/hook-proj"
+  local h="$here/claude-hook.sh" d="$sandbox/hook-proj" real_jq
+  real_jq=$(command -v jq) || { echo "FAIL jq is missing"; fails=$((fails+1)); return; }
   # hk <tool> <agent ID or -> <command or prompt>: Run the PreToolUse hook and print its result.
   hk() {
     local tool="$1" aid="$2" body="$3" json out rc
-    json=$(jq -n --arg t "$tool" --arg a "$aid" --arg b "$body" --arg cwd "${HKCWD:-$d}" \
+    json=$("$real_jq" -n --arg t "$tool" --arg a "$aid" --arg b "$body" --arg cwd "${HKCWD:-$d}" \
       '{tool_name:$t, cwd:$cwd} + (if $a == "-" then {} else {agent_id:$a} end)
        + (if $t == "Bash" then {tool_input:{command:$b}} elif $t == "REPL" then {tool_input:{code:$b}} else {tool_input:{prompt:$b}} end)')
     # A five-second alarm catches hangs before the hook's own limit.
@@ -1926,13 +1970,12 @@ t_claude-hook() {
       case "$got" in *"$frag"*) echo "ok   $desc" ;; *) echo "FAIL $desc: output lacks '$frag': $got"; fails=$((fails+1)) ;; esac
     fi
   }
-  command -v jq >/dev/null || { echo "FAIL jq is missing"; fails=$((fails+1)); return; }
   rm -rf "$d"; mkdir -p "$d" && git -C "$d" init -q && printf '## autopilot\n' > "$d/CLAUDE.md"
   mkdir -p "$sandbox/apdir" && printf '## autopilot\n' > "$sandbox/apdir/CLAUDE.md"
   export CLAUDE_PROJECT_DIR="$sandbox/apdir"
   rm -f "$XDG_CACHE_HOME/alice/hook-seen"
   chk "Skip when neither project directory nor cwd identifies an autopilot project" '' "$(CLAUDE_PROJECT_DIR= HKCWD=/ hk Bash sub1 'git commit --no-verify -m x')"
-  if [ -s "$XDG_CACHE_HOME/alice/hook-seen" ]; then echo "ok   Skipped evaluation still writes hook-seen"; else echo "FAIL Missing hook-seen marker"; fails=$((fails+1)); fi
+  expect "Skipped evaluation writes no hook-seen marker" 0 "" test ! -e "$XDG_CACHE_HOME/alice/hook-seen"
   mkdir -p "$sandbox/apcrlf" && printf '# x\r\n\r\n## autopilot\r\n' > "$sandbox/apcrlf/CLAUDE.md"
   chk "Find the autopilot section in a CRLF CLAUDE.md" '--no-verify is blocked' "$(CLAUDE_PROJECT_DIR="$sandbox/apcrlf" HKCWD=/ hk Bash - 'git commit --no-verify -m x')"
   rm -rf "$sandbox/apcrlf"
@@ -1952,7 +1995,7 @@ t_claude-hook() {
   local failed_cache="$sandbox/failed-hook-cache" real_perl
   real_perl=$(command -v perl)
   mkdir -p "$sandbox/badscan"
-  printf '#!/bin/bash\n[ "$1" = -e ] || exit 1\nexec "$REAL_PERL" "$@"\n' > "$sandbox/badscan/perl"
+  printf '#!/bin/bash\ncase "$1" in */cmdscan.pl) exit 1 ;; esac\nexec "$REAL_PERL" "$@"\n' > "$sandbox/badscan/perl"
   chmod +x "$sandbox/badscan/perl"
   chk "Allow the command when the Perl scanner fails" '' "$(XDG_CACHE_HOME="$failed_cache" REAL_PERL="$real_perl" PATH="$sandbox/badscan:$PATH" hk Bash - 'git commit --no-verify -m x')"
   expect "A failed Perl command check writes no hook-seen marker" 0 "" test ! -e "$failed_cache/alice/hook-seen"
@@ -2113,8 +2156,15 @@ MD
   printf '{"row":"R8","status":"in-progress","worktree":"%s"}\n' "$sandbox/hk-ghost" > "$d/.autopilot/rows/R8.json"
   printf '{"row":"R9","status":"in-progress","worktree":"%s"}\n' "$d-wt" > "$d/.autopilot/rows/R9.json"
   printf '{invalid\n' > "$d/.autopilot/rows/Zbad.json"
+  mkdir -p "$d/café"
+  chk "Warn about a decision error from a UTF-8 cwd in an in-progress project" 'Autopilot hook decision failed' "$(CLAUDE_PROJECT_DIR= HKCWD="$d/café" XDG_CACHE_HOME="$failed_cache" REAL_PERL="$real_perl" PATH="$sandbox/badscan:$PATH" hk Bash - 'git status')"
   chk "Protect known paths despite corrupt row state" "$W" "$(XDG_CACHE_HOME="$failed_cache" hk Bash sub1 "rm -rf $d-wt")"
-  chk "Refuse unchecked acceptance on corrupt row state" 'full check (make verify)' "$(XDG_CACHE_HOME="$failed_cache" hk Bash sub1 'make verify')"
+  local incomplete
+  incomplete=$(XDG_CACHE_HOME="$failed_cache" hk Bash sub1 'make verify')
+  chk "Refuse unchecked acceptance on corrupt row state" 'full check (make verify)' "$incomplete"
+  expect "The incomplete decision conveys both denial and session warning" 0 "" jq -e '
+    .hookSpecificOutput | .permissionDecision == "deny" and (.additionalContext | contains("Autopilot hook decision failed"))
+  ' <<< "${incomplete#exit=0 }"
   expect "Corrupt row state writes no hook-seen marker" 0 "" test ! -e "$failed_cache/alice/hook-seen"
   rm -f "$d/.autopilot/rows/Zbad.json"
   chk "Protect row worktree ancestors from an outside cwd" "$W" "$(HKCWD=/ CLAUDE_PROJECT_DIR="$d" hk Bash sub1 "rm -rf $sandbox")"
@@ -2234,7 +2284,9 @@ EOF')"
   chk "Recognize -n in bundled git commit options" '--no-verify is blocked' "$(hk Bash - 'git commit -nm x')"
   chk "Allow n as the commit message argument" '' "$(hk Bash - 'git commit -mn')"
   # Simulate a hung jq to verify timeout fail-open behavior.
-  mkdir -p "$sandbox/slowjq" && printf '#!/bin/sh\nsleep 4\n' > "$sandbox/slowjq/jq" && chmod +x "$sandbox/slowjq/jq"
+  mkdir -p "$sandbox/slowjq" && mkfifo "$sandbox/slowjq/blocked"
+  printf '%s\n' '#!/bin/sh' 'read -r line < "${0%/*}/blocked"' > "$sandbox/slowjq/jq"
+  chmod +x "$sandbox/slowjq/jq"
   local t0 t1 so
   t0=$(date +%s)
   rm -f "$XDG_CACHE_HOME/alice/hook-seen"
@@ -2242,6 +2294,14 @@ EOF')"
   t1=$(date +%s)
   if [ "$rc" = 0 ] && [ -z "$so" ] && [ $((t1 - t0)) -le 3 ]; then echo "ok   The hook fails open on timeout"; else echo "FAIL Hook timeout: exit $rc, output '$so', $((t1 - t0)) seconds"; fails=$((fails+1)); fi
   expect "A timed-out check writes no hook-seen marker" 0 "" test ! -e "$XDG_CACHE_HOME/alice/hook-seen"
+  printf '{"row":"R9","status":"in-progress","worktree":"%s"}\n' "$d-wt" > "$d/.autopilot/rows/R9.json"
+  so=$(XDG_CACHE_HOME="$failed_cache" AP_HOOK_TIMEOUT=1 PATH="$sandbox/slowjq:$PATH" hk Bash sub1 'make verify')
+  chk "Warn about a decision timeout during an in-progress row" 'Autopilot hook decision timed out' "$so"
+  expect "The timeout warning reaches the session and allows the command" 0 "" jq -e '
+    .hookSpecificOutput | .hookEventName == "PreToolUse" and
+    (has("permissionDecision") | not) and (.additionalContext | contains("decision timed out"))
+  ' <<< "${so#exit=0 }"
+  expect "A warned timeout writes no hook-seen marker" 0 "" test ! -e "$failed_cache/alice/hook-seen"
   git -C "$d" worktree remove --force "$d-wt"
   rm -rf "$d" "$d-wt"
   # The Git hook and brief tests do not rely on this supplementary hook.

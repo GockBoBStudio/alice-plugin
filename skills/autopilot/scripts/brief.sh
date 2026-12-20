@@ -42,14 +42,17 @@ work_dir=$(cd "$here/../../work" 2>/dev/null && pwd -P) || work_dir="$here/../..
 executor_md="$work_dir/executor.md"; principles_tsv="$work_dir/principles.tsv"
 [ -f "$executor_md" ] || err "Work procedure file $executor_md is missing. Check the plugin installation."
 [ -f "$principles_tsv" ] || err "Principles table $principles_tsv is missing. Check the plugin installation."
-# bundle <kind> prints unique principle names, shared entries first, falling back to the default kind.
+# kind_key <kind> prints the principles.tsv key, mapping the Korean aliases to the English kinds.
+kind_key() { case "$1" in 기본) echo default ;; 기능) echo feature ;; 버그) echo bug ;; 리팩터) echo refactor ;; 운영) echo ops ;; *) printf '%s\n' "$1" ;; esac; }
+# has_kind <key> succeeds when principles.tsv defines that row kind.
+has_kind() { [ "$1" != common ] && awk -F '\t' -v k="$1" '!/^#/ && NF >= 2 && $1 == k { f = 1 } END { exit !f }' "$principles_tsv"; }
+# bundle <key> prints unique principle names, shared entries first.
 bundle() {
   awk -F '\t' -v k="$1" '
     /^#/ || NF < 2 { next }
     { m[$1] = $2 }
     END {
-      if (!(k in m)) k = "기본"
-      n = split(m["공통"] "," m[k], a, ",")
+      n = split(m["common"] "," m[k], a, ",")
       for (i = 1; i <= n; i++) if (a[i] != "" && !seen[a[i]]++) print a[i]
     }' "$principles_tsv"
 }
@@ -103,8 +106,8 @@ cautions() {
       i = index($0, "] ")
       if (substr($0, 1, 3) != "- [" || i == 0) { print "BAD\t" NR; next }
       m = substr($0, 4, i - 4); text = substr($0, i + 2)
-      if (m != "유효" && m != "메인 전용" && m !~ /^만료\(.+\)$/) { print "BAD\t" NR; next }
-      if (m == "유효") print NR "\t" s "\t" text
+      if (m != "active" && m != "유효" && m != "main-only" && m != "메인 전용" && m !~ /^(expired|만료)\(.+\)$/) { print "BAD\t" NR; next }
+      if (m == "active" || m == "유효") print NR "\t" s "\t" text
     }' "$cautions_file"
 }
 load_cautions() {
@@ -115,7 +118,7 @@ load_cautions() {
   while IFS="$TAB" read -r n rest; do
     case "$n" in
       "") ;;
-      BAD) err "Cautions $(rel "$cautions_file"):$rest: missing or invalid marker(- [유효] / - [메인 전용] / - [만료(<date>, <replacement line>)])" ;;
+      BAD) err "Cautions $(rel "$cautions_file"):$rest: missing or invalid marker(- [active] / - [main-only] / - [expired(<date>, <replacement line>)])" ;;
       *) cautions_ok="$cautions_ok$n$TAB$rest
 " ;;
     esac
@@ -244,6 +247,11 @@ for t in $targets; do
 done
 kind=$(awk -v n="$row_line" 'NR == n' "$root/$plan_file" 2>/dev/null | grep -o 'kind: *[^ ,—|*]*' | head -1 | sed 's/^kind: *//')
 [ -n "$kind" ] || kind="기본"
+kind_k=$(kind_key "$kind")
+if ! has_kind "$kind_k"; then
+  echo "brief: unknown row kind '$kind'. Using the default principles. Known kinds: feature, bug, refactor, ops, default." >&2
+  kind="기본"; kind_k=default
+fi
 principle_files=""
 if [ -f "$principles_tsv" ]; then
   while IFS= read -r p; do
@@ -252,7 +260,7 @@ if [ -f "$principles_tsv" ]; then
 "
     else err "Principle $p has no file at $work_dir/principles/$p.md"; fi
   done <<EOF
-$(bundle "$kind")
+$(bundle "$kind_k")
 EOF
 fi
 die_if_errs
