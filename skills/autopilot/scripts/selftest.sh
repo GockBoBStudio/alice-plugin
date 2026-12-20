@@ -11,7 +11,7 @@ unset GITHUB_EVENT_PATH GITHUB_EVENT_NAME
 # Clear settings inherited from dispatch.sh before testing the main agent's behavior.
 unset GIT_CONFIG_PARAMETERS AUTOPILOT_GIT_COMMON_DIR AUTOPILOT_EXECUTOR AUTOPILOT_ROW XDG_CONFIG_HOME CLAUDE_PROJECT_DIR CODEX_HOME
 here=$(cd "$(dirname "$0")" && pwd)
-NAMES=(migrate-en environment row-commit ap-config changeset rowstate status status-json start brief brief-cautions brief-sources brief-check skill-text ap-run executor-hooks exec-tests dispatch dispatch-run dispatch-start claude-hook claude-quota review light verdict verdict-sink artifact-retention init-artifact-retention init-upgrade gh-review gh-review-pr gh-split gh-hosted plan-row pr-row merge merge-2 merge-record merge-record-2 merge-shrink doc-check row-check abort script-form script-live)
+NAMES=(migrate-en environment row-commit ap-config changeset rowstate status status-json start brief brief-cautions brief-sources brief-check skill-text manifests ap-run executor-hooks exec-tests dispatch dispatch-run dispatch-start claude-hook claude-quota review light verdict verdict-sink artifact-retention init-artifact-retention init-upgrade gh-review gh-review-pr gh-split gh-hosted plan-row pr-row merge merge-2 merge-record merge-record-2 merge-shrink doc-check row-check abort script-form script-live)
 fails=0
 sandbox=""
 cleanup() { [ -n "$sandbox" ] && rm -rf "$sandbox"; }
@@ -708,6 +708,20 @@ t_skill-text() {
   expect "Treat exit 31 as waiting for an occupied slot" 0 "" grep -qF 'A busy executor (dispatch exit 31) also means wait' "$ap"
   expect "Failed and PR-pending rows do not occupy a slot" 0 "" grep -qF 'awaiting FAIL fixes or pr-pending release their executor' "$ap"
   expect "Include the interruption recovery procedure" 0 "" grep -qF 'interrupted status `interrupted`' "$ap"
+}
+
+t_manifests() {
+  local root plugin market ver
+  root=$(cd "$here/../../.." && pwd)
+  plugin="$root/.claude-plugin/plugin.json"
+  market="$root/.claude-plugin/marketplace.json"
+  expect "plugin.json parses" 0 "" jq -e . "$plugin"
+  expect "marketplace.json parses" 0 "" jq -e . "$market"
+  ver=$(jq -r '.version // empty' "$plugin" 2>/dev/null)
+  expect "plugin.json carries a semver version" 0 "" bash -c '[[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]' _ "$ver"
+  expect "marketplace.json carries a semver version" 0 "" bash -c '[[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]' _ "$(jq -r '.plugins[0].version // empty' "$market" 2>/dev/null)"
+  expect "marketplace plugin version matches plugin.json" 0 "" test "$ver" = "$(jq -r '.plugins[0].version // empty' "$market" 2>/dev/null)"
+  expect "CHANGELOG.md has an entry for the plugin version" 0 "" grep -E "^## \\[?$(printf '%s' "$ver" | sed 's/\./\\./g')\\]?" "$root/CHANGELOG.md"
 }
 
 wrapped_form() {
@@ -2085,6 +2099,31 @@ MD
   chk "Allow make verify outside the configured repository" '' "$(HKCWD=/ hk Bash sub1 'make verify')"
   # Resolve equivalent script paths in other worktrees.
   git -C "$d" add -A >/dev/null && git -C "$d" -c user.name=t -c user.email=t@t commit -qm hk && git -C "$d" worktree add -q -b hkw "$d-wt"
+  local target deny='"permissionDecision": "deny"' opt
+  target=$(git -C "$d" symbolic-ref --short HEAD)
+  for opt in --force -f --force-with-lease --force-with-lease=row:abc --delete -uf; do
+    chk "Refuse push $opt" "$deny" "$(hk Bash - "git push origin $opt row")"
+    chk "Allow push option data $opt" '' "$(hk Bash - "git push -o $opt origin row")"
+  done
+  chk "Refuse a forced refspec" "$deny" "$(hk Bash - 'git push origin row +HEAD:other')"
+  chk "Refuse force with an unresolved destination" "$deny" "$(HKCWD="$d-wt" hk Bash - 'git push origin "+HEAD:$(branch)"')"
+  chk "Allow a normal refspec" '' "$(hk Bash - 'git push origin HEAD:other')"
+  chk "Refuse a deletion refspec" "$deny" "$(hk Bash - 'git push origin :refs/heads/row')"
+  chk "Allow a remote containing a colon" '' "$(hk Bash - 'git push host:repo row')"
+  chk "Refuse a target push from a row" "$deny" "$(HKCWD="$d-wt" hk Bash - "git push origin $target")"
+  chk "Refuse a qualified target destination" "$deny" "$(hk Bash - "git push origin row HEAD:refs/heads/$target")"
+  chk "Refuse a wildcard covering the target" "$deny" "$(hk Bash - "git push origin 'refs/heads/*:refs/heads/*'")"
+  chk "Allow pushing tags only" '' "$(hk Bash - 'git push origin --tags')"
+  chk "Allow the target as a source" '' "$(hk Bash - "git push origin $target:row")"
+  chk "Refuse implicit push on target" "$deny" "$(hk Bash - 'git push origin')"
+  chk "Allow HEAD push on row" '' "$(HKCWD="$d-wt" hk Bash - 'git push origin HEAD')"
+  chk "Refuse hard reset on target" "$deny" "$(HKCWD="$d-wt" hk Bash - "git -C '$d' reset --hard")"
+  chk "Allow hard reset on row" '' "$(hk Bash - "cd '$d-wt' && git reset --hard")"
+  chk "Allow soft reset on target" '' "$(hk Bash - 'git reset --soft HEAD')"
+  chk "Refuse admin merge" "$deny" "$(hk Bash - 'gh pr merge 42 --admin')"
+  chk "Allow admin text in PR body" '' "$(hk Bash - 'gh pr merge 42 --body --admin')"
+  chk "Allow regular PR merge" '' "$(hk Bash - 'gh pr merge 42 --merge')"
+  chk "Allow PR and merge scripts" '' "$(hk Bash - "'$here/pr-row.sh' submit row && '$here/merge-row.sh' row")"
   chk "Refuse the full check script in another worktree" 'full check (scripts/verify.sh)' "$(hk Bash sub1 "$d-wt/scripts/verify.sh")"
   chk "Refuse make -C verify in another worktree" 'full check (make verify)' "$(hk Bash sub1 "make -C $d-wt verify")"
   # Allow a script with the same basename in an unrelated directory.
