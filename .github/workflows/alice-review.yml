@@ -1,11 +1,11 @@
-# alice 검수 workflow (skills/review/github/alice-review-split.yml을 복사, judge 병합 켬). 틀을 고치면 이 파일도 맞춘다.
+# alice 검수 workflow (plugin/skills/review/github/alice-review-split.yml을 복사, judge 병합 켬). 틀을 고치면 이 파일도 맞춘다.
 # job: route(능력 판별) → gate-linux · gate-macos(능력에 gui-macos·ios가 있을 때만, 동시에) → judge(판정·코멘트·병합).
 #   PR 코드는 게이트 job에서만 돈다(토큰 없음). judge는 게이트 결과(artifact)에서 실행 결과만 받고 T1·영역·능력은 대상 쪽에서 다시 계산한다.
 #   설정 "check runs"가 있으면 검사는 CI가 정본이다: 게이트는 검사를 돌리지 않고 judge가 그 check 결과를 읽는다(README "나눈 job").
 # runner 라벨: 게이트는 PR 코드를 돌리는 계정, judge는 토큰을 쥔 계정에 둔다(같은 계정이면 게이트가 남긴 파일이 판정 때 토큰을 가진 채 돈다).
 # AI 실사용 QA(옵트인): 계획 행 칸 "verify"과 설정 "qa setup"가 있으면 gate-linux의 "AI 실사용 QA" 단계가 앱을 Xvfb에 띄우고 claude가 화면을 조작해
 #   보고·스크린샷을 게이트 결과에 남긴다(qa.sh). claude 토큰은 그 단계에만 준다. judge가 보고를 증거로 싣고 스크린샷을 alice-qa 브랜치에 올려 코멘트에 건다.
-# ALICE_PLUGIN_DIR: 플러그인 경로(저장소 변수 vars.ALICE_PLUGIN_DIR, 없으면 ~/.claude/skills/alice).
+# ALICE_PLUGIN_DIR: 플러그인 저장소 경로(저장소 변수 vars.ALICE_PLUGIN_DIR, 없으면 ~/.claude/skills/alice).
 name: alice review
 
 on:
@@ -41,7 +41,9 @@ jobs:
         shell: bash
         run: |
           d="${ALICE_PLUGIN_DIR:-$HOME/.claude/skills/alice}"
-          "$d/skills/review/github/gh-review.sh" route --dir .
+          review="$d/plugin/skills/review/github"
+          [ -d "$d/plugin" ] || review="$d/skills/review/github"
+          "$review/gh-review.sh" route --dir .
 
   gate-linux:
     needs: route
@@ -62,7 +64,9 @@ jobs:
         shell: bash
         run: |
           d="${ALICE_PLUGIN_DIR:-$HOME/.claude/skills/alice}"
-          "$d/skills/review/github/gh-review.sh" gate --platform linux --dir . --out "$RUNNER_TEMP/alice-gate"
+          review="$d/plugin/skills/review/github"
+          [ -d "$d/plugin" ] || review="$d/skills/review/github"
+          "$review/gh-review.sh" gate --platform linux --dir . --out "$RUNNER_TEMP/alice-gate"
       # AI 실사용 QA: route가 qa=linux일 때만(행 칸 "verify" + 설정 "qa setup"). 브라우저 앱(설정 "qa url")은 node로 Playwright MCP·chromium을 받는다.
       # 앱을 띄우는 데 필요한 도구는 위 도구 설치 단계가 준다. 장비에는 Xvfb·xdotool·ImageMagick·claude CLI가 있어야 한다(README "AI 실사용 QA").
       - uses: actions/setup-node@v4
@@ -78,7 +82,9 @@ jobs:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
         run: |
           d="${ALICE_PLUGIN_DIR:-$HOME/.claude/skills/alice}"
-          "$d/skills/review/github/qa.sh" --dir . --gate "$RUNNER_TEMP/alice-gate/gate-linux"
+          review="$d/plugin/skills/review/github"
+          [ -d "$d/plugin" ] || review="$d/skills/review/github"
+          "$review/qa.sh" --dir . --gate "$RUNNER_TEMP/alice-gate/gate-linux"
       - name: 게이트 결과
         if: always()
         uses: actions/upload-artifact@v4
@@ -108,7 +114,9 @@ jobs:
         shell: bash
         run: |
           d="${ALICE_PLUGIN_DIR:-$HOME/.claude/skills/alice}"
-          "$d/skills/review/github/gh-review.sh" gate --platform macos --dir . --out "$RUNNER_TEMP/alice-gate"
+          review="$d/plugin/skills/review/github"
+          [ -d "$d/plugin" ] || review="$d/skills/review/github"
+          "$review/gh-review.sh" gate --platform macos --dir . --out "$RUNNER_TEMP/alice-gate"
       # AI 실사용 QA(iOS 시뮬레이터): route가 qa=macos일 때만(능력 ios 행의 칸 "verify" + 설정 "qa setup ios" 또는 "qa setup").
       # QA마다 alice-e2e-qa-* 기기를 만들어 쓰고 지운다. 장비에는 Xcode·AXe·claude CLI가 있어야 한다. 맥 데스크톱 앱(gui-macos) QA는 아직 없다(ERROR).
       - name: AI 실사용 QA (iOS)
@@ -120,7 +128,9 @@ jobs:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
         run: |
           d="${ALICE_PLUGIN_DIR:-$HOME/.claude/skills/alice}"
-          "$d/skills/review/github/qa.sh" --dir . --gate "$RUNNER_TEMP/alice-gate/gate-macos"
+          review="$d/plugin/skills/review/github"
+          [ -d "$d/plugin" ] || review="$d/skills/review/github"
+          "$review/qa.sh" --dir . --gate "$RUNNER_TEMP/alice-gate/gate-macos"
       - name: 시뮬레이터 정리
         # QA가 취소·시간 초과로 끊겨 qa.sh가 지우지 못한 alice-e2e-qa-* 기기만 지운다(맥미니 runner는 하나라 다른 job의 기기를 건드리지 않는다)
         if: always() && needs.route.outputs.qa == 'macos'
@@ -161,14 +171,16 @@ jobs:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
         run: |
           d="${ALICE_PLUGIN_DIR:-$HOME/.claude/skills/alice}"
-          test -x "$d/skills/review/github/gh-review.sh" || { echo "플러그인이 없다: $d"; exit 1; }
+          review="$d/plugin/skills/review/github"
+          [ -d "$d/plugin" ] || review="$d/skills/review/github"
+          test -x "$review/gh-review.sh" || { echo "플러그인이 없다: $d"; exit 1; }
           # 설치본이 고쳐지지 않았는지: 커밋하지 않은 변경·새 파일이 있으면 멈춘다(게이트가 같은 기계에서 PR 코드를 돌린다)
           real=$(cd "$d" && pwd -P)
           dirty=$(git -c safe.directory="$real" -C "$real" status --porcelain 2>&1) || { echo "설치본 상태를 읽지 못했다: $dirty"; exit 1; }
           [ -z "$dirty" ] || { echo "설치본($real)에 커밋하지 않은 변경이 있다:"; echo "$dirty" | head -20; exit 1; }
-          [ ! -w "$real/skills/review/github/gh-review.sh" ] || echo "::warning title=alice 검수::판정 계정이 설치본($real)을 쓸 수 있다: 설치본은 다른 계정 소유로 두고 읽기만 한다"
+          [ ! -w "$review/gh-review.sh" ] || echo "::warning title=alice 검수::판정 계정이 설치본($real)을 쓸 수 있다: 설치본은 다른 계정 소유로 두고 읽기만 한다"
           echo "설치본 $real @ $(git -c safe.directory="$real" -C "$real" rev-parse --short HEAD)"
-          "$d/skills/review/github/claude-reviewer.sh" --ping
+          "$review/claude-reviewer.sh" --ping
       - name: Linux 게이트 결과 받기
         continue-on-error: true
         uses: actions/download-artifact@v4
@@ -190,9 +202,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           d="${ALICE_PLUGIN_DIR:-$HOME/.claude/skills/alice}"
+          review="$d/plugin/skills/review/github"
+          [ -d "$d/plugin" ] || review="$d/skills/review/github"
           mkdir -p "$RUNNER_TEMP/alice-gates"
           rc=0
-          "$d/skills/review/github/gh-review.sh" judge --gates "$RUNNER_TEMP/alice-gates" --dir . --out "$RUNNER_TEMP/alice-review" --merge-on-pass || rc=$?
+          "$review/gh-review.sh" judge --gates "$RUNNER_TEMP/alice-gates" --dir . --out "$RUNNER_TEMP/alice-review" --merge-on-pass || rc=$?
           # ESCALATE(10)는 실패가 아니다: 사람 결정은 라벨 alice:decision-needed와 판정 코멘트로 알리고 job은 성공(초록)으로 끝낸다.
           # 빨간불은 FAIL(1)·ERROR(3)·환경 오류(2)뿐이다. ESCALATE는 병합하지 않는다(--merge-on-pass는 PASS만 병합).
           if [ "$rc" -eq 10 ]; then echo "::notice title=alice 검수::ESCALATE: 사람 결정이 필요하다(라벨 alice:decision-needed, PR 코멘트). 병합은 사람이 한다"; exit 0; fi

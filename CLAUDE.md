@@ -1,9 +1,9 @@
 # alice-plugin
 
 ## autopilot
-이 저장소의 PR 검수(.github/workflows/alice-review.yml, 나눈 job 틀)가 읽는 설정이다. 키 정의는 `skills/autopilot/scripts/ap-config.sh --table`.
+이 저장소의 PR 검수(.github/workflows/alice-review.yml, 나눈 job 틀)가 읽는 설정이다. 키 정의는 `plugin/skills/autopilot/scripts/ap-config.sh --table`.
 - `plan files`: `docs/autopilot/plan_*.md` (docs/plans/의 작업 계획은 autopilot 행 형식이 아니라 따로 둔다)
-- `check`: `bash skills/autopilot/scripts/selftest.sh`
+- `check`: `bash plugin/skills/autopilot/scripts/selftest.sh`
 - `check runs`: `selftest; selftest-linux` (.github/workflows/selftest.yml의 job. 검수는 검사를 다시 돌리지 않고 이 결과를 읽는다)
 - `branch`: `ap-{row}`
 - `guardrails`: `서브에이전트 브리프에 항상 넣을 규칙`

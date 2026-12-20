@@ -47,7 +47,10 @@ jobs:
       - name: Detect capabilities
         id: route
         run: |
-          "$GITHUB_WORKSPACE/alice-plugin/skills/review/github/gh-review.sh" route --dir .
+          d="$GITHUB_WORKSPACE/alice-plugin"
+          review="$d/plugin/skills/review/github"
+          [ -d "$d/plugin" ] || review="$d/skills/review/github"
+          "$review/gh-review.sh" route --dir .
 
   gate-linux:
     needs: route
@@ -70,7 +73,10 @@ jobs:
       # Init proposes tool installation for the project's checks and acceptance commands.
       - name: alice gate
         run: |
-          "$GITHUB_WORKSPACE/alice-plugin/skills/review/github/gh-review.sh" gate --platform linux --dir . --out "$RUNNER_TEMP/alice-gate"
+          d="$GITHUB_WORKSPACE/alice-plugin"
+          review="$d/plugin/skills/review/github"
+          [ -d "$d/plugin" ] || review="$d/skills/review/github"
+          "$review/gh-review.sh" gate --platform linux --dir . --out "$RUNNER_TEMP/alice-gate"
       - name: Upload gate results
         if: always()
         uses: actions/upload-artifact@v4
@@ -102,7 +108,10 @@ jobs:
           persist-credentials: false
       - name: alice gate
         run: |
-          "$GITHUB_WORKSPACE/alice-plugin/skills/review/github/gh-review.sh" gate --platform macos --dir . --out "$RUNNER_TEMP/alice-gate"
+          d="$GITHUB_WORKSPACE/alice-plugin"
+          review="$d/plugin/skills/review/github"
+          [ -d "$d/plugin" ] || review="$d/skills/review/github"
+          "$review/gh-review.sh" gate --platform macos --dir . --out "$RUNNER_TEMP/alice-gate"
       - name: Upload gate results
         if: always()
         uses: actions/upload-artifact@v4
@@ -160,7 +169,10 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/alice-gates"
           rc=0
-          "$GITHUB_WORKSPACE/alice-plugin/skills/review/github/gh-review.sh" judge --gates "$RUNNER_TEMP/alice-gates" --dir . --out "$RUNNER_TEMP/alice-review" --merge-on-pass || rc=$?
+          d="$GITHUB_WORKSPACE/alice-plugin"
+          review="$d/plugin/skills/review/github"
+          [ -d "$d/plugin" ] || review="$d/skills/review/github"
+          "$review/gh-review.sh" judge --gates "$RUNNER_TEMP/alice-gates" --dir . --out "$RUNNER_TEMP/alice-review" --merge-on-pass || rc=$?
           if [ "$rc" -eq 10 ]; then echo "::notice title=alice review::ESCALATE: A human decision is required. See the alice:decision-needed label and PR comment. A person must merge."; exit 0; fi
           exit "$rc"
       - name: Upload review records
