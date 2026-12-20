@@ -108,8 +108,15 @@ With `review env` set to `github-pr`, autopilot pushes each row branch and opens
 3. List costly-to-reverse paths such as CI settings and DB migrations in `t1 paths`.
 4. Sync dependencies via `env setup`. Templates omit stack-specific installs. Init proposes required installation steps as a diff.
 
+### Auto-merge prerequisite
+
+The hosted template enables `--merge-on-pass` by default. The self-hosted split template uses manual merges. Before using merge-on-PASS, open **Settings → Branches → Branch protection rules** in GitHub and add or edit the rule for the target branch. Enable **Require status checks to pass before merging** and select the GitHub Actions check for the review job. The check is `judge` in the hosted and split templates and `review` in the legacy template. Save the rule.
+
+Init and autopilot startup look up branch protection when an installed review workflow uses `--merge-on-pass`. If the lookup fails, verify the rule in GitHub with an account that can read branch protection.
+
 ## Safety
 
+- PR content can contain prompt injections that steer the model into issuing an incorrect PASS. Automatic merging can land unsafe changes on that verdict even with a required review check.
 - Job conditions exclude fork PRs. Skipped jobs count as passing required checks, so repositories accepting fork PRs need human intervention to block those merges.
 - Both templates use `pull_request` and trust users with same-repository branch push access. Those users can edit the workflow in a PR. See [GitHub Actions security](https://docs.github.com/en/actions/reference/security/secure-use).
 - The reviewer loads no settings so hooks in PR-controlled `.claude/settings.json` cannot run with the token. The prompt includes project rules from target CLAUDE.md.

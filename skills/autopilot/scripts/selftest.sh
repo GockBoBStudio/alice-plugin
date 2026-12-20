@@ -11,7 +11,7 @@ unset GITHUB_EVENT_PATH GITHUB_EVENT_NAME
 # Clear settings inherited from dispatch.sh before testing the main agent's behavior.
 unset GIT_CONFIG_PARAMETERS AUTOPILOT_GIT_COMMON_DIR AUTOPILOT_EXECUTOR AUTOPILOT_ROW XDG_CONFIG_HOME CLAUDE_PROJECT_DIR CODEX_HOME
 here=$(cd "$(dirname "$0")" && pwd)
-NAMES=(migrate-en environment row-commit ap-config changeset rowstate status status-json start brief brief-cautions brief-sources brief-check skill-text manifests ap-run executor-hooks exec-tests dispatch dispatch-run dispatch-start claude-hook claude-quota review light verdict verdict-sink selftest-fork-guard artifact-retention init-artifact-retention init-upgrade gh-review gh-review-pr gh-split gh-hosted plan-row pr-row merge merge-2 merge-record merge-record-2 merge-shrink doc-check row-check abort script-form script-live)
+NAMES=(migrate-en environment row-commit ap-config changeset rowstate status status-json start review-protection brief brief-cautions brief-sources brief-check skill-text manifests ap-run executor-hooks exec-tests dispatch dispatch-run dispatch-start claude-hook claude-quota review light verdict verdict-sink selftest-fork-guard artifact-retention init-artifact-retention init-upgrade gh-review gh-review-pr gh-split gh-hosted plan-row pr-row merge merge-2 merge-record merge-record-2 merge-shrink doc-check row-check abort script-form script-live)
 fails=0
 sandbox=""
 cleanup() { [ -n "$sandbox" ] && rm -rf "$sandbox"; }
@@ -1190,6 +1190,73 @@ JSON
   kill "$sleeper" 2>/dev/null; wait "$sleeper" 2>/dev/null
   fi
   PATH="$oldpath"; unset XDG_CONFIG_HOME
+}
+
+t_review-protection() {
+  local d="$sandbox/cs" q="$sandbox/quota.json" wf="$sandbox/cs/.github/workflows/alice-review.yml" entry result out
+  local templates="$here/../../review/github" init="$here/../../init/scripts/init.sh"
+  cs_repo || { echo "FAIL Could not create the test repository"; fails=$((fails+1)); return; }
+  git -C "$d" switch -qc release/stable
+  git -C "$d" remote add origin https://github.com/owner/project.git
+  git -C "$d" update-ref refs/remotes/origin/release/stable HEAD
+  cs_cfg '- `review env`: `github-pr`'
+  mkdir -p "$(dirname "$wf")" "$sandbox/bin"
+  local PATH="$sandbox/bin:$PATH"
+  export XDG_CONFIG_HOME="$sandbox/config"
+  ln -s "$(type -P true)" "$sandbox/bin/claude"
+  printf '{}\n' > "$q"
+  cat > "$sandbox/bin/gh" <<'SH'
+#!/bin/sh
+[ "$#" = 2 ] && [ "$1" = api ] &&
+  [ "$GH_REPO" = github.com/owner/project ] &&
+  [ "$2" = 'repos/{owner}/{repo}/branches/release%2Fstable/protection' ] || exit 2
+printf '%s\n' "$PROTECTION" >> "$PROTECTION_LOG"
+case "$PROTECTION" in
+  missing) exit 1 ;;
+  unrelated) echo '{"required_status_checks":{"contexts":["build"]}}' ;;
+  checks) echo '{"required_status_checks":{"checks":[{"context":"judge","app_id":15368}]}}' ;;
+  contexts) echo '{"required_status_checks":{"contexts":["judge"]}}' ;;
+esac
+SH
+  chmod +x "$sandbox/bin/gh"
+  local PROTECTION_LOG="$sandbox/protection-requests"
+  export PROTECTION_LOG
+  protection_entry() {
+    case "$entry" in
+      init) "$init" --root "$d" --check-cmd true ;;
+      upgrade) "$init" --root "$d" --upgrade ;;
+      startup)
+        seen_now
+        "$here/ap-start.sh" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sandbox/state"
+        ;;
+    esac
+  }
+  protection_with() { PROTECTION="$1" protection_entry; }
+  for entry in init upgrade startup; do
+    cp "$templates/alice-review-hosted.yml" "$wf"
+    expect "$entry warns when protection cannot be verified" 0 "could not verify branch protection" \
+      protection_with missing
+    expect "$entry requires the review job, even with another required check" 0 \
+      'Enable “Require status checks to pass before merging” and require `judge` from GitHub Actions.' \
+      protection_with unrelated
+    for result in checks contexts; do
+      out=$(protection_with "$result" 2>&1)
+      expect "$entry succeeds with a required judge $result" 0 "" test "$?" -eq 0
+      expect "$entry accepts the required judge $result" 1 "" grep -q '^Warning: --merge-on-pass' <<< "$out"
+    done
+    cp "$templates/alice-review-split.yml" "$wf"
+    : > "$PROTECTION_LOG"
+    out=$(protection_with missing 2>&1)
+    expect "$entry succeeds with a manual workflow" 0 "" test "$?" -eq 0
+    expect "$entry skips protection lookup for a manual workflow" 0 "" test ! -s "$PROTECTION_LOG"
+    expect "$entry omits the warning for a manual workflow" 1 "" grep -q '^Warning: --merge-on-pass' <<< "$out"
+  done
+  entry=startup
+  sed -e '/^  judge:/a\
+    name: Release review
+' -e 's/ --merge-on-pass ||/ "--merge-on-pass" ||/' "$templates/alice-review-hosted.yml" > "$wf"
+  expect "Startup names the installed review job with a quoted merge flag" 0 \
+    'require `Release review` from GitHub Actions' protection_with contexts
 }
 
 t_ap-run() {
