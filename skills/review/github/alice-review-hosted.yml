@@ -2,7 +2,7 @@
 # route runs before the Linux and conditional macOS gates, followed by judge. Each job runs in a fresh VM.
 # Gates run PR code. Checkout uses read access and leaves no credentials in the checkout.
 # The judge review step reads the CLAUDE_CODE_OAUTH_TOKEN repository secret provisioned with claude setup-token.
-# Set vars.ALICE_PLUGIN_REF to a trusted plugin commit or tag.
+# Pin vars.ALICE_PLUGIN_REF to a release tag so hosted review uses a published plugin version.
 name: alice review
 
 on:
