@@ -569,8 +569,7 @@ t_brief() {
   expect "Skip completed rows in briefs" 2 "" brief R4
   expect "Assemble the brief for R5" 0 "" brief R5
   brief R5 > "$out" 2>&1
-  expect "Header contains the row and plan" 0 "" grep -qF "<!-- brief.sh 행=R5 계획=docs/plans/plan_a.md -->" "$out"
-  expect "Header includes source hashes" 0 "" grep -qE "^<!-- 출처: docs/plans/cautions.md sha256:[0-9a-f]{64} -->$" "$out"
+  expect "Header contains the row and plan" 0 "" grep -qxF "<!-- brief.sh row=R5 plan=docs/plans/plan_a.md -->" "$out"
   expect "Find a row with a bold ID" 0 "" grep -qF "R5 Restore missing paths" "$out"
   expect "R5b does not match R5" 1 "" grep -qF "R5b Combat" "$out"
   expect "Include the heading for the requested row" 0 "" grep -qF "Details for row R5." "$out"
@@ -604,11 +603,11 @@ t_brief() {
   expect "Include the T1-2c guardrail from the table" 0 "T1-2c. Dice" brief T1-2c
   expect "Include the work procedure" 0 "" grep -qxF "## Work procedure" "$out"
   expect "Include rules for classifying task entry" 0 "" grep -qF "Classify the start first" "$out"
-  expect "Cite the work procedure and principles table" 0 "" grep -qE "^<!-- 출처: .*/skills/work/principles.tsv sha256:" "$out"
+  expect "Cite the work procedure and principles table" 0 "" grep -qE "^<!-- source: .*/skills/work/principles.tsv sha256:" "$out"
   expect "Use the default principles if no kind is specified" 0 "" grep -qxF "## Principles (kind: default)" "$out"
   expect "Always include common principles" 0 "" grep -qxF "### Minimal changes" "$out"
   expect "Omit source principle headers" 1 "" grep -qF "disable-model-invocation" "$out"
-  expect "Cite included principle files" 0 "" grep -qE "^<!-- 출처: .*/skills/work/principles/prove-it-works.md sha256:" "$out"
+  expect "Cite included principle files" 0 "" grep -qE "^<!-- source: .*/skills/work/principles/prove-it-works.md sha256:" "$out"
   expect "Default principles exclude bug-specific rules" 1 "" grep -qxF "### Fix root causes" "$out"
   sed -i.bak 's/^- \[ \] R6 Other work/- [ ] R6 Other work — kind: 버그/' "$sandbox/docs/plans/plan_a.md"
   brief R6 > "$out" 2>&1
@@ -672,6 +671,11 @@ t_brief-cautions() {
 
 t_brief-sources() {
   brief_box
+  local out="$sandbox/sources.md" hash
+  hash=$(shasum -a 256 "$sandbox/docs/plans/cautions.md" | cut -d' ' -f1)
+  brief R5 > "$out"
+  expect "Cite the cautions with their source hash" 0 "" grep -qxF "<!-- source: docs/plans/cautions.md sha256:$hash -->" "$out"
+  expect "Emit only English header markers" 1 "" grep -qE '^<!-- (brief\.sh 행=|출처:)' "$out"
   sed -i.bak 's/^## 서브에이전트 브리프에 항상 넣을 규칙$/## Executor rules/' "$sandbox/CLAUDE.md"
   expect "Report a missing guardrails section" 2 "Guardrails section '## 서브에이전트 브리프에 항상 넣을 규칙' is missing from CLAUDE.md" brief R5
   expect "Report a missing guardrails source during --check" 2 "Guardrails section" brief --check "$sandbox/CLAUDE.md"
@@ -1736,19 +1740,27 @@ Row worktree: $(cd "$d" && pwd -P)" dp --dry-run R5 --skip agy --skip grok --ski
   env HOME="$sandbox/home" "$here/brief.sh" --root "$d" R5 > "$sandbox/old-brief.md"
   printf '\nAdditional instruction: adapt to the row.\n' >> "$sandbox/old-brief.md"
   expect "Accept a brief with matching sources and appended instructions" 0 "Additional instruction: adapt to the row." dp --dry-run R5 --brief "$sandbox/old-brief.md" --quota-json "$(quota agy)"
-  sed -E 's|(<!-- 출처: .*/brief\.sh sha256:)[0-9a-f]{64}|\1aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|' "$sandbox/old-brief.md" > "$sandbox/stale-briefsh.md"
+  sed -E -e 's/^<!-- brief\.sh row=(.*) plan=/<!-- brief.sh 행=\1 계획=/' \
+    -e 's/^<!-- source:/<!-- 출처:/' \
+    "$sandbox/old-brief.md" > "$sandbox/legacy-brief.md"
+  expect "Accept a Korean-marker brief with matching sources" 0 "Additional instruction: adapt to the row." dp --dry-run R5 --brief "$sandbox/legacy-brief.md" --quota-json "$(quota agy)"
+  sed -E 's|(<!-- 출처: .*/brief\.sh sha256:)[0-9a-f]{64}|\13f300aa94a6cd22b4d69037804418a34e3470a247bf85ffcb18be329a94bea08|' \
+    "$sandbox/legacy-brief.md" > "$sandbox/stale-legacy-brief.md"
+  expect "Report a Korean-marker brief with the pre-upgrade generator hash as stale" 2 "brief.sh changed. Regenerate the brief" dp --dry-run R5 --brief "$sandbox/stale-legacy-brief.md" --quota-json "$(quota agy)"
+  sed -E 's|(<!-- source: .*/brief\.sh sha256:)[0-9a-f]{64}|\1aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|' "$sandbox/old-brief.md" > "$sandbox/stale-briefsh.md"
   expect "Reject a brief whose brief.sh source hash is stale" 2 "brief.sh changed. Regenerate the brief" dp --dry-run R5 --brief "$sandbox/stale-briefsh.md" --quota-json "$(quota agy)"
-  grep -v -E '^<!-- 출처: .*/brief\.sh sha256:[0-9a-f]{64} -->$' "$sandbox/old-brief.md" > "$sandbox/no-briefsh.md"
+  grep -v -E '^<!-- source: .*/brief\.sh sha256:[0-9a-f]{64} -->$' "$sandbox/old-brief.md" > "$sandbox/no-briefsh.md"
   expect "List brief.sh as missing for an older brief" 2 "- brief.sh" dp --dry-run R5 --brief "$sandbox/no-briefsh.md" --quota-json "$(quota agy)"
   mkdir -p "$sandbox/other"
   other="$sandbox/other/brief.sh"
   printf 'not the real script\n' > "$other"
   oh=$(shasum -a 256 "$other" | cut -d' ' -f1)
-  sed -E "s|(<!-- 출처: ).*/brief\\.sh sha256:[0-9a-f]{64}|\\1${other} sha256:${oh}|" "$sandbox/old-brief.md" > "$sandbox/other-path.md"
+  sed -E "s|(<!-- source: ).*/brief\\.sh sha256:[0-9a-f]{64}|\\1${other} sha256:${oh}|" "$sandbox/old-brief.md" > "$sandbox/other-path.md"
   expect "Check the installed brief.sh hash regardless of the recorded path" 2 "brief.sh changed. Regenerate the brief" dp --dry-run R5 --brief "$sandbox/other-path.md" --quota-json "$(quota agy)"
   printf -- '- [유효] 2026-12-08: "New caution"\n' >> "$d/docs/plans/cautions.md"
   expect "Refuse a stale brief after its source changes" 2 "Brief sources changed. Regenerate the brief" dp --dry-run R5 --brief "$sandbox/old-brief.md" --quota-json "$(quota agy)"
   expect "Name the stale source in the error" 2 "- docs/plans/cautions.md" dp --dry-run R5 --brief "$sandbox/old-brief.md" --quota-json "$(quota agy)"
+  expect "Name the stale source in a Korean-marker brief" 2 "- docs/plans/cautions.md" dp --dry-run R5 --brief "$sandbox/legacy-brief.md" --quota-json "$(quota agy)"
   expect "Reject a brief without its marker" 2 "lacks the brief.sh header" dp --dry-run R5 --brief "$fx" --quota-json "$(quota agy)"
   printf '%s\n' '- `preflight`: `test ! -e NOPRE`' > "$sandbox/pre.tmp"
   sed -i.bak -e '/^- .parallel./r '"$sandbox/pre.tmp" "$d/CLAUDE.md" && rm -f "$d/CLAUDE.md.bak"
@@ -1943,7 +1955,7 @@ t_dispatch-run() {
   expect "A pending Claude send occupies the executor" 0 "claude: busy with row R6" dp --dry-run R5 --quota-json "$(quota claude)"
   expect "Require a row run directory for --sent" 2 "run directory" dp R6 --sent "$sandbox" --session agent-1
   expect "--sent records Claude dispatch and session" 0 "Recorded send" dp R6 --sent "$(ls -d "$sandbox/runs/R6"/*-claude | tail -1)" --session agent-1
-  expect "--sent writes sent.md" 0 "brief.sh 행=R6" cat "$sandbox/runs/R6/sent.md"
+  expect "--sent writes sent.md" 0 "brief.sh row=R6" cat "$sandbox/runs/R6/sent.md"
   expect "--sent records the session" 0 "agent-1" "$here/rowstate.sh" --state-dir "$st" get R6 session
   expect "--sent records agent_at while the subagent is active" 0 "T" "$here/rowstate.sh" --state-dir "$st" get R6 agent_at
   "$here/rowstate.sh" --state-dir "$st" set R6 agent_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -2255,13 +2267,17 @@ git push origin x')"
   expect "A missing tool name writes no hook-seen marker" 0 "" test ! -e "$failed_cache/alice/hook-seen"
   chk "Allow empty input" '' "exit=0 $(printf '' | "$h" 2>&1)"
   # Compare Agent and SendMessage with the pending Claude dispatch hash and warn on mismatch.
-  local brief_p='<!-- brief.sh 행=R2 계획=x.md -->
+  local legacy_p='<!-- brief.sh 행=R2 계획=x.md -->
+<!-- 출처: x.md sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -->
+Work'
+  local brief_p='<!-- brief.sh row=R2 plan=x.md -->
 Work' psha
   psha=$(printf '%s' "$brief_p" | shasum -a 256 | cut -c1-64)
   chk "Allow unmarked review Agent prompts without a pending dispatch" '' "$(hk Agent - 'Review this diff')"
   mkdir -p "$d/.autopilot/rows" && printf '{"row":"R2","status":"in-progress"}\n' > "$d/.autopilot/rows/R2.json"
   chk "An in-progress row alone does not block a reviewer" '' "$(hk Agent - 'Review this diff')"
   chk "Warn when a brief marker arrives without a pending dispatch" 'without a pending dispatch.sh run' "$(hk Agent - "$brief_p")"
+  chk "Warn when a Korean brief marker arrives without a pending dispatch" 'without a pending dispatch.sh run' "$(hk Agent - "$legacy_p")"
   case "$(hk Agent - "$brief_p")" in *deny*) echo "FAIL D4 denied the command"; fails=$((fails+1)) ;; *) echo "ok   D4 produced only a warning" ;; esac
   printf '{"row":"R2","status":"in-progress","pending":"/runs/R2/x-claude","pending_sha":"%s"}\n' "$psha" > "$d/.autopilot/rows/R2.json"
   chk "Accept the exact pending prompt.md" '' "$(hk Agent - "$brief_p")"
@@ -2271,6 +2287,10 @@ Work' psha
   chk "Warn when a marked prompt differs from prompt.md" 'Prompt differs from dispatch.sh output' "$(hk Agent - "$brief_p extra text")"
   chk "Point the mismatch warning to the pending prompt file" 'R2 /runs/R2/x-claude/prompt.md' "$(hk Agent - "$brief_p extra text")"
   chk "Warn on an unmarked Agent prompt while dispatch is pending" 'Claude executor dispatch is pending' "$(hk Agent - 'Work on this')"
+  psha=$(printf '%s' "$legacy_p" | shasum -a 256 | cut -c1-64)
+  printf '{"row":"R2","status":"in-progress","pending":"/runs/R2/pre-upgrade-claude","pending_sha":"%s"}\n' "$psha" > "$d/.autopilot/rows/R2.json"
+  chk "Accept an exact pre-upgrade pending prompt" '' "$(hk Agent - "$legacy_p")"
+  chk "Warn when a Korean brief marker differs from prompt.md" 'Prompt differs from dispatch.sh output' "$(hk SendMessage - "$legacy_p extra text")"
   rm -rf "$d/.autopilot"
   chk "Allow unmarked work when row state is removed" '' "$(hk Agent - 'Work on this')"
   # Block configured full checks for subagents while allowing the main agent and other commands.

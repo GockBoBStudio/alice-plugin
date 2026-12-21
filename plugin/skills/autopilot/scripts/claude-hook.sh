@@ -418,12 +418,12 @@ hook_main() {
       if [ -n "$pend" ]; then
         printf '%s\n' "$pend" | cut -f2 | grep -Fxq -- "$sha" && return 0
         case "$prompt" in
-          *"<!-- brief.sh 행="*) emit_warn "Prompt differs from dispatch.sh output (pending: $(printf '%s\n' "$pend" | awk -F'\t' '{ printf "%s%s %s/prompt.md", (NR > 1 ? ", " : ""), $1, $3 }')). Send the entire unmodified prompt.md to the executor." ;;
+          *"<!-- brief.sh row="*|*"<!-- brief.sh 행="*) emit_warn "Prompt differs from dispatch.sh output (pending: $(printf '%s\n' "$pend" | awk -F'\t' '{ printf "%s%s %s/prompt.md", (NR > 1 ? ", " : ""), $1, $3 }')). Send the entire unmodified prompt.md to the executor." ;;
           *) emit_warn "Claude executor dispatch is pending ($(printf '%s\n' "$pend" | awk -F'\t' '{ printf "%s%s %s/prompt.md", (NR > 1 ? ", " : ""), $1, $3 }')). If this is that dispatch, send the full prompt.md. For a review or investigation subagent, ignore this warning." ;;
         esac
       else
         case "$prompt" in
-          *"<!-- brief.sh 행="*) emit_warn "A brief.sh brief was supplied without a pending dispatch.sh run. Call dispatch.sh <row>, then send its prompt.md and use --sent after exit 20." ;;
+          *"<!-- brief.sh row="*|*"<!-- brief.sh 행="*) emit_warn "A brief.sh brief was supplied without a pending dispatch.sh run. Call dispatch.sh <row>, then send its prompt.md and use --sent after exit 20." ;;
         esac
       fi
       return $?

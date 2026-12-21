@@ -4,6 +4,10 @@ All notable changes to this plugin are documented in this file. The format follo
 
 ## [Unreleased]
 
+### Changed
+
+- Autopilot briefs use English row, plan and source markers. Dispatch and Claude hooks still recognize Korean markers in existing briefs and pending prompts.
+
 ### Fixed
 
 - Self-hosted review workflows redact artifacts again before upload, even if a gate, QA or judge step is interrupted. After updating the plugin, re-run init to preview the workflow update and apply it to pick up the fix.
