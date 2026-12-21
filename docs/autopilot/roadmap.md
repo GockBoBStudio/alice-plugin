@@ -13,4 +13,4 @@
 - [x] alice is fit for a public plugin marketplace release — plan: plan_release.md
 - [x] Post-0.9.0 hardening follow-ups — plan: plan_hardening.md
 - [x] Hosted review template redacts uploads, release 0.9.1 — plan: plan_hosted-redact.md
-- [ ] alice passes the claude.ai plugin directory checklist — plan: plan_directory.md
+- [x] alice passes the claude.ai plugin directory checklist — plan: plan_directory.md
