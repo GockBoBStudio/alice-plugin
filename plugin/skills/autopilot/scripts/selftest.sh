@@ -5136,7 +5136,8 @@ t_selftest-fork-guard() {
 }
 
 t_gh-hosted() {
-  local yml="$here/../../review/github/alice-review-hosted.yml" layout ref
+  local yml="$here/../../review/github/alice-review-hosted.yml" layout ref repo_root object_type
+  local -a repo_git
   layout=$(awk '
     /^jobs:$/ { jobs = 1; next }
     jobs && /^[^ #]/ { jobs = 0 }
@@ -5192,8 +5193,21 @@ runs-on: ubuntu-latest'
     END { finish_step(); exit (bad || uploads != 3) }
   ' "$yml"
   ref=$(awk -F "'" '/^  ALICE_PLUGIN_REF:/ { print $2 }' "$yml")
+  if ! [[ "$ref" =~ ^[0-9a-f]{40}$ ]]; then
+    echo "FAIL The default hosted plugin ref must be a commit SHA"
+    fails=$((fails+1))
+    return
+  fi
+  repo_root=$(cd "$here/../../../.." && pwd -P) || { fails=$((fails+1)); return; }
+  repo_git=(git -c "safe.directory=$repo_root" -C "$repo_root")
+  object_type=$(printf '%s\n' "$ref" | GIT_NO_LAZY_FETCH=1 "${repo_git[@]}" cat-file --batch-check='%(objecttype)') || object_type=
+  case "$object_type" in
+    "$ref missing") echo "ok   The default hosted plugin ref provides redact-upload (skipped: commit not in local history)"; return ;;
+    commit) ;;
+    *) echo "FAIL Could not read the default hosted plugin ref as a commit"; fails=$((fails+1)); return ;;
+  esac
   expect "The default hosted plugin ref provides redact-upload" 0 "" \
-    git -C "$here/../../../.." grep -qF -e ' = redact-upload ]; then' "$ref" -- plugin/skills/review/github/gh-review.sh
+    "${repo_git[@]}" grep -qF -e ' = redact-upload ]; then' "$ref" -- plugin/skills/review/github/gh-review.sh
 }
 
 # t_gh-review-pr covers completion recording, human or cost approval, and stale-target handling.
