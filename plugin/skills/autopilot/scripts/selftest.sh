@@ -5136,7 +5136,7 @@ t_selftest-fork-guard() {
 }
 
 t_gh-hosted() {
-  local yml="$here/../../review/github/alice-review-hosted.yml" layout
+  local yml="$here/../../review/github/alice-review-hosted.yml" layout ref
   layout=$(awk '
     /^jobs:$/ { jobs = 1; next }
     jobs && /^[^ #]/ { jobs = 0 }
@@ -5175,6 +5175,25 @@ runs-on: ubuntu-latest'
     /^[[:space:]]+persist-credentials: false$/ { disabled++ }
     END { exit !(checkouts && checkouts == disabled) }
   ' "$yml"
+  expect "Every hosted upload uses the preceding successful redaction step output" 0 "" awk -v guard="always() && steps.redact.outcome == 'success'" '
+    function finish_step() {
+      if (upload && !(previous_redacts && guarded && staged_path)) bad = 1
+      previous_redacts = redact_id && always && redacts
+      upload = guarded = staged_path = redact_id = always = redacts = 0
+    }
+    /^  [a-z-]+:$/ { finish_step(); previous_redacts = 0 }
+    /^      - / { finish_step() }
+    /^        id: redact$/ { redact_id = 1 }
+    /^        if: always\(\)$/ { always = 1 }
+    /^          .*gh-review\.sh" redact-upload / { redacts = 1 }
+    $0 == "        if: " guard { guarded = 1 }
+    /^          path: / { staged_path = ($0 == "          path: ${{ steps.redact.outputs.path }}") }
+    /^      (- |  )uses: actions\/upload-artifact@/ { upload = 1; uploads++ }
+    END { finish_step(); exit (bad || uploads != 3) }
+  ' "$yml"
+  ref=$(awk -F "'" '/^  ALICE_PLUGIN_REF:/ { print $2 }' "$yml")
+  expect "The default hosted plugin ref provides redact-upload" 0 "" \
+    git -C "$here/../../../.." grep -qF -e ' = redact-upload ]; then' "$ref" -- plugin/skills/review/github/gh-review.sh
 }
 
 # t_gh-review-pr covers completion recording, human or cost approval, and stale-target handling.
