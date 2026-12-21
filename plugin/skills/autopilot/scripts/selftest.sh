@@ -2860,19 +2860,37 @@ t_redact() {
 safe ghp_plantedValue github_pat_plantedValue sk-ant-api03-plantedValue sk-proj-plantedValue AKIAFAKEPLANTEDVALUE
 KEY=plantedValue API_TOKEN="planted value" AWS_SECRET_ACCESS_KEY=plantedValue
 TOKEN=`planted value` KEY="planted value
+PASSWORD=plantedValue dbPasswd='planted value' APP_SECRET="planted \"value\"" DB_CREDENTIALS=`planted value`
+Authorization: Bearer fixture.bearer-token
+authorization: bAsIc Zml4dHVyZQ==
+the password field and secret sauce
+PASSWORD_HINT=public CREDENTIALS_FILE=public
+Authorization: Digest public
 -----BEGIN RSA PRIVATE KEY-----
 plantedValue
 -----END RSA PRIVATE KEY-----
 safe
 EOF
   "$here/redact.sh" < "$input" > "$output"
-  expect "Mask credentials and preserve surrounding text" 0 "" cmp -s "$output" - <<'EOF'
+  cat > "$sandbox/expected" <<'EOF'
 safe [REDACTED] [REDACTED] [REDACTED] [REDACTED] [REDACTED]
 KEY=[REDACTED] API_TOKEN=[REDACTED] AWS_SECRET_ACCESS_KEY=[REDACTED]
 TOKEN=[REDACTED] KEY=[REDACTED]
+PASSWORD=[REDACTED] dbPasswd=[REDACTED] APP_SECRET=[REDACTED] DB_CREDENTIALS=[REDACTED]
+Authorization: Bearer [REDACTED]
+authorization: bAsIc [REDACTED]
+the password field and secret sauce
+PASSWORD_HINT=public CREDENTIALS_FILE=public
+Authorization: Digest public
 [REDACTED]
 safe
 EOF
+  expect "Mask credentials and preserve surrounding text" 0 "" cmp -s "$output" "$sandbox/expected"
+
+  expect "Redact a JSON string and preserve valid JSON" 0 "" bash -o pipefail -c '
+    jq -Rs "{message: .}" "$1" | "$2" --json | jq -j .message > "$3"
+  ' _ "$input" "$here/redact.sh" "$output"
+  expect "Mask credentials and preserve surrounding text in JSON" 0 "" cmp -s "$output" "$sandbox/expected"
 }
 
 t_gh-review() {

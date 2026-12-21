@@ -9,13 +9,15 @@ from pathlib import Path
 
 private = re.compile(r"-----BEGIN [A-Z0-9 -]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 -]*PRIVATE KEY-----|\Z)", re.S)
 assignment = re.compile(
-    r"""(?i)(\b(?:[\w-]+_)?(?:KEY|TOKEN)(?!\w)[ \t]*=[ \t]*)"""
+    r"""(?i)(\b(?:(?:[\w-]+_)?(?:KEY|TOKEN)|[\w-]*(?:PASSWORD|PASSWD|SECRET|CREDENTIALS))[ \t]*=[ \t]*)"""
     r"""(?:(["'\x60])(?:\\[^\r\n]?|(?!\2)[^\\\r\n])*\2?|[^\s,;'"\x60]+)"""
 )
+authorization = re.compile(r"(?i)(?<![\w-])(Authorization:[ \t]*(?:Bearer|Basic)[ \t]+)[a-z0-9._~+/=-]+")
 token = re.compile(r"\b(?:gh[pousr]_|github_pat_|sk-)[a-zA-Z0-9_-]{8,}|(?:AKIA|ASIA)[A-Z0-9]{16}")
 
 def redact(text):
     text = private.sub("[REDACTED]", text)
+    text = authorization.sub(r"\1[REDACTED]", text)
     text = assignment.sub(r"\1[REDACTED]", text)
     return token.sub("[REDACTED]", text)
 
