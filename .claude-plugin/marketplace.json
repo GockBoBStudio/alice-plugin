@@ -8,7 +8,7 @@
     {
       "name": "alice",
       "source": "./plugin",
-      "version": "0.9.0",
+      "version": "0.9.1",
       "description": "Work skill that advances plan rows, review skill that judges in a separate context, autopilot skill that runs both in sequence to complete a plan file, and the guard hook",
       "keywords": ["claude-code", "autopilot", "code-review", "planning"]
     }
