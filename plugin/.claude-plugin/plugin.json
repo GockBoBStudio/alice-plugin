@@ -4,6 +4,7 @@
   "version": "0.9.1",
   "description": "Work skill that advances plan rows, review skill that judges in a separate context, autopilot skill that runs both in sequence to complete a plan file, and the guard hook",
   "license": "MIT",
+  "icon": "./.claude-plugin/icon.png",
   "types": "./hooks/types/index.d.ts",
   "repository": "https://github.com/GockBoBStudio/alice-plugin",
   "network": {
