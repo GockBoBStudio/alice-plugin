@@ -287,13 +287,13 @@ base_tests=$(cfg --optional "baseline tests") || exit 2
 prmode=$(cfg --optional "review env") || exit 2
 cmd_list() { printf '%s' "$1" | tr ';' '\n' | sed -e 's/^ *//' -e 's/ *$//' -e '/^$/d' -e 's/.*/`&`/' | paste -sd ',' - | sed 's/,/, /g'; }
 
-printf '<!-- brief.sh 행=%s 계획=%s -->\n' "$row" "$plan_file"
-printf '<!-- 출처: %s sha256:%s -->\n' "$(rel "$here/brief.sh")" "$(sha "$here/brief.sh")"
+printf '<!-- brief.sh row=%s plan=%s -->\n' "$row" "$plan_file"
+printf '<!-- source: %s sha256:%s -->\n' "$(rel "$here/brief.sh")" "$(sha "$here/brief.sh")"
 for f in "$md" ${cautions_file:+"$cautions_file"} "$root/$plan_file" "$executor_md" "$principles_tsv"; do
-  printf '<!-- 출처: %s sha256:%s -->\n' "$(rel "$f")" "$(sha "$f")"
+  printf '<!-- source: %s sha256:%s -->\n' "$(rel "$f")" "$(sha "$f")"
 done
 while IFS= read -r f; do
-  [ -n "$f" ] && printf '<!-- 출처: %s sha256:%s -->\n' "$(rel "$f")" "$(sha "$f")"
+  [ -n "$f" ] && printf '<!-- source: %s sha256:%s -->\n' "$(rel "$f")" "$(sha "$f")"
 done <<EOF
 $principle_files
 EOF

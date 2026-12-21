@@ -232,15 +232,13 @@ stale_sources() { # <brief>: print changed sources or return 1 for no markers. C
     if [ ! -f "$f" ]; then echo "$p (missing)"; continue; fi
     cur=$("$here/sha256.sh" "$f")
     [ "$cur" = "$h" ] || echo "$p"
-  done <<EOF
-$(sed -n -E 's/^<!-- 출처: (.*) sha256:([0-9a-f]{64}) -->$/\2 \1/p' "$1")
-EOF
+  done < <(sed -n -E 's/^<!-- (source|출처): (.*) sha256:([0-9a-f]{64}) -->$/\3 \2/p' "$1")
   [ "$saw_self" -eq 1 ] || echo "brief.sh"
   [ "$n" -gt 0 ]
 }
 if [ -n "$brief_in" ]; then
   [ -f "$brief_in" ] || die "Brief $brief_in is missing"
-  grep -qF "<!-- brief.sh 행=$row " "$brief_in" || die "Brief $brief_in lacks the brief.sh header for row $row"
+  grep -qF -e "<!-- brief.sh row=$row " -e "<!-- brief.sh 행=$row " "$brief_in" || die "Brief $brief_in lacks the brief.sh header for row $row"
   changed=$(stale_sources "$brief_in") || die "Brief $brief_in has no source markers. Rebuild it with brief.sh $row."
   if [ -n "$changed" ]; then
     selfc="" otherc=""
