@@ -4,6 +4,19 @@ All notable changes to this plugin are documented in this file. The format follo
 
 ## [Unreleased]
 
+## [0.9.2] - 2026-12-22
+
+### Added
+
+- Added `plugin/README.md` with a description of each skill and disclosure of what the guard hook, Plans pane module, and external CLIs run, send, and fetch, including where data is sent.
+- Declared network hosts in `plugin.json` under `network.hosts`.
+- Added a plugin listing icon at `plugin/.claude-plugin/icon.png`.
+
+### Changed
+
+- Split `selftest.sh` into a driver and sourced parts under `scripts/selftest/` so each shipped text file stays under 256 KiB.
+- The manifests selftest enforces size limits of 256 KiB for text files and 2 MB for images.
+
 ## [0.9.1] - 2026-12-21
 
 ### Changed
