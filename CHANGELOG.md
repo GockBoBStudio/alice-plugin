@@ -4,6 +4,8 @@ All notable changes to this plugin are documented in this file. The format follo
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-21
+
 ### Changed
 
 - Autopilot briefs use English row, plan and source markers. Dispatch and Claude hooks still recognize Korean markers in existing briefs and pending prompts.
