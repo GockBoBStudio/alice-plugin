@@ -56,11 +56,22 @@ jobs:
           # FAIL (1), ERROR (3), and environment errors (2) fail the job. --merge-on-pass applies only to PASS.
           if [ "$rc" -eq 10 ]; then echo "::notice title=alice review::ESCALATE: A human decision is required. See the alice:decision-needed label and PR comment. A person must merge."; exit 0; fi
           exit "$rc"
-      - name: Upload review records
+      - name: Redact upload artifacts
+        id: redact
         if: always()
+        shell: bash
+        run: |
+          d="${ALICE_PLUGIN_DIR:-$HOME/.claude/skills/alice}"
+          review="$d/plugin/skills/review/github"
+          [ -d "$d/plugin" ] || review="$d/skills/review/github"
+          dest=$(mktemp -d "$RUNNER_TEMP/alice-upload.XXXXXX")
+          "$review/gh-review.sh" redact-upload "$RUNNER_TEMP/alice-review" "$dest"
+          printf 'path=%s\n' "$dest/artifacts" >> "$GITHUB_OUTPUT"
+      - name: Upload review records
+        if: always() && steps.redact.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
           name: alice-review-${{ github.event.pull_request.number }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/alice-review
+          path: ${{ steps.redact.outputs.path }}
           if-no-files-found: ignore
           retention-days: 7

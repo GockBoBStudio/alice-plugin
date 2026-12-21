@@ -5029,6 +5029,31 @@ EOF
   printf '#!/bin/bash\nexit "$FAKE_RC"\n' > "$wf/plugin/skills/review/github/gh-review.sh"; chmod +x "$wf/plugin/skills/review/github/gh-review.sh"
   awk '/- name: alice review$/ { on = 1; next } on && /^      - name:/ { exit } on && /^        run: \|$/ { run = 1; next } on && run { sub(/^          /, ""); print }' "$yml" > "$wf/step.sh"
   expect "Find the new workflow's judge step" 0 "gh-review.sh\" judge" cat "$wf/step.sh"
+  local upload_step="$wf/redact.sh" upload_root="$wf/alice-gate/gate-linux" upload_path plugin_root
+  plugin_root=$(cd "$here/../../../.." && pwd)
+  awk '/- name: Redact upload artifacts$/ { on = 1; next } on && /^      - / { exit } on && /^        run: \|$/ { run = 1; next } on && run { sub(/^          /, ""); print }' "$yml" > "$upload_step"
+  mkdir -p "$upload_root/qa/shots"
+  printf '%s\n' 'TOKEN=plantedUploadValue' > "$upload_root/qa/app.log"
+  printf '%s\n' '{"summary":"TOKEN=plantedUploadValue"}' > "$upload_root/gate.json"
+  printf '\211PNG\r\n\032\nfake' > "$upload_root/qa/shots/screen.png"
+  stage_gate() {
+    : > "$wf/upload-output"
+    env ALICE_PLUGIN_DIR="$plugin_root" RUNNER_TEMP="$wf" GITHUB_OUTPUT="$wf/upload-output" QA_OUTCOME="$1" bash -eo pipefail "$upload_step"
+  }
+  expect "Stage an unpublished gate after interrupted QA" 0 "" stage_gate failure
+  upload_path=$(sed -n 's/^path=//p' "$wf/upload-output")
+  upload_path=${upload_path:-"$wf/missing-upload"}
+  expect "Mask the interrupted QA log in the upload directory" 0 "" grep -qxF 'TOKEN=[REDACTED]' "$upload_path/qa/app.log"
+  expect "Mask gate JSON strings and retain valid JSON" 0 "TOKEN=[REDACTED]" jq -r .summary "$upload_path/gate.json"
+  expect "Leave the planted secret out of the upload directory" 1 "" grep -rqF plantedUploadValue "$upload_path"
+  expect "Withhold screenshots from interrupted QA" 0 "" test ! -e "$upload_path/qa/shots/screen.png"
+  expect "Stage results after successful QA" 0 "" stage_gate success
+  upload_path=$(sed -n 's/^path=//p' "$wf/upload-output")
+  upload_path=${upload_path:-"$wf/missing-upload"}
+  expect "Preserve screenshots from successful QA byte for byte" 0 "" cmp -s "$upload_root/qa/shots/screen.png" "$upload_path/qa/shots/screen.png"
+  printf '%s\n' '{"summary":' > "$upload_root/gate.json"
+  expect "Stop staging on a redaction error" 2 "Could not redact upload artifacts" stage_gate failure
+  expect "Do not expose an upload path on a redaction error" 0 "" test ! -s "$wf/upload-output"
   for step in "10 0 ESCALATE" "0 0 PASS" "1 1 FAIL" "3 3 ERROR"; do
     set -- $step
     expect "New workflow: $3 (gh-review exit $1) yields job exit $2" "$2" "" env ALICE_PLUGIN_DIR="$wf" RUNNER_TEMP="$wf" FAKE_RC="$1" bash -eo pipefail "$wf/step.sh"

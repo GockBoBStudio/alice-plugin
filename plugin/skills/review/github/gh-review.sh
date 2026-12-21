@@ -42,6 +42,8 @@
 #         for GH_REVIEW_CI_WAIT seconds (default 2700). A check failure supports FAIL. An unfinished or missing check yields ERROR.
 #         Required interactive QA must finish on its platform. Missing, errored or blocked QA yields ERROR. Include the report as PR-side evidence
 #         in the reviewer prompt and link screenshots from alice-qa or the workflow artifact.
+#   redact-upload <source> <destination> [QA step outcome]
+#         Stage a redacted copy for Actions. Keep screenshots only after QA completes successfully.
 # Reuse a previous PASS from a trusted account ("review accounts", default github-actions) for the same git patch-id in "<!-- alice-patch <id> -->"
 # when current gates pass and there are no T1 or judgment items. This covers an updated branch with an unchanged patch.
 # Exit 0 PASS, 10 ESCALATE (workflow success with human decision requested), 1 FAIL, 3 ERROR, or 2 for usage or environment errors.
@@ -51,6 +53,35 @@ here=$(cd "$(dirname "$0")" && pwd)
 lib=$(cd "$here/../../autopilot/scripts" && pwd) || { echo "gh-review: Could not find the plugin scripts" >&2; exit 2; }
 die() { echo "gh-review: $*" >&2; exit 2; }
 say() { echo "gh-review: $*" >&2; }
+redact_upload() {
+  local source="$1" dest="$2" qa_outcome="${3:-}" path rel mode
+  [ ! -L "$source" ] || die "Unexpected link in review artifacts"
+  [ -e "$source" ] || return 0
+  [ -d "$source" ] || die "Expected a review artifact directory"
+  find "$source" -type f -print0 > "$dest/files" || die "Could not list review artifacts"
+  while IFS= read -r -d '' path; do
+    rel="${path#"$source"/}"
+    mkdir -p "$(dirname "$dest/artifacts/$rel")" || die "Could not stage review artifacts"
+    case "$rel" in
+      qa/shots/*.png|qa/shots/*.jpg|qa/shots/*.jpeg)
+        case "$(head -c 4 "$path" | od -An -tx1 | tr -d ' \n')" in
+          89504e47|ffd8ff*)
+            if [ "$qa_outcome" = success ]; then
+              cp "$path" "$dest/artifacts/$rel" || die "Could not stage QA screenshot"
+            fi
+            continue ;;
+        esac ;;
+    esac
+    mode=()
+    case "$rel" in *.json) mode=(--json) ;; esac
+    "$lib/redact.sh" ${mode[@]+"${mode[@]}"} < "$path" > "$dest/artifacts/$rel" || die "Could not redact upload artifacts"
+  done < "$dest/files"
+}
+if [ "${1:-}" = redact-upload ]; then
+  [ "$#" -ge 3 ] && [ "$#" -le 4 ] || die "Usage: redact-upload <source> <destination> [QA step outcome]"
+  redact_upload "${@:2}"
+  exit
+fi
 # qa_publish uploads screenshots from $qa_json to alice-qa and writes <file><TAB><image URL> rows to $qa_urls when the judge can write.
 # Use one Git Data API commit per QA run. Downscale the long edge to 1280px. qa_rotate recreates the branch once a week before upload.
 qa_publish() {
