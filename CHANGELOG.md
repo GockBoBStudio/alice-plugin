@@ -7,6 +7,7 @@ All notable changes to this plugin are documented in this file. The format follo
 ### Fixed
 
 - Self-hosted review workflows redact artifacts again before upload, even if a gate, QA or judge step is interrupted. After updating the plugin, re-run init to preview the workflow update and apply it to pick up the fix.
+- Redaction now masks assignments ending in `PASSWORD`, `PASSWD`, `SECRET` or `CREDENTIALS` and Bearer and Basic authorization header values in text and JSON.
 
 ## [0.9.0] - 2026-12-20
 
