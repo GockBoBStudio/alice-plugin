@@ -54,7 +54,7 @@ lib=$(cd "$here/../../autopilot/scripts" && pwd) || { echo "gh-review: Could not
 die() { echo "gh-review: $*" >&2; exit 2; }
 say() { echo "gh-review: $*" >&2; }
 redact_upload() {
-  local source="$1" dest="$2" qa_outcome="${3:-}" path rel mode
+  local source="$1" dest="$2" qa_outcome="${3:-}" path rel mode json_rc
   [ ! -L "$source" ] || die "Unexpected link in review artifacts"
   [ -e "$source" ] || return 0
   [ -d "$source" ] || die "Expected a review artifact directory"
@@ -63,7 +63,7 @@ redact_upload() {
     rel="${path#"$source"/}"
     mkdir -p "$(dirname "$dest/artifacts/$rel")" || die "Could not stage review artifacts"
     case "$rel" in
-      qa/shots/*.png|qa/shots/*.jpg|qa/shots/*.jpeg)
+      qa/shots/*.[Pp][Nn][Gg]|qa/shots/*.[Jj][Pp][Gg]|qa/shots/*.[Jj][Pp][Ee][Gg])
         case "$(head -c 4 "$path" | od -An -tx1 | tr -d ' \n')" in
           89504e47|ffd8ff*)
             if [ "$qa_outcome" = success ]; then
@@ -73,7 +73,25 @@ redact_upload() {
         esac ;;
     esac
     mode=()
-    case "$rel" in *.json) mode=(--json) ;; esac
+    case "$rel" in
+      *.json)
+        json_rc=0
+        python3 -I -c '
+import json
+import sys
+
+with open(0, encoding="utf-8", errors="replace") as source:
+    try:
+        json.load(source)
+    except ValueError:
+        sys.exit(65)
+' < "$path" || json_rc=$?
+        case "$json_rc" in
+          0) mode=(--json) ;;
+          65) ;;
+          *) die "Could not read upload JSON" ;;
+        esac ;;
+    esac
     "$lib/redact.sh" ${mode[@]+"${mode[@]}"} < "$path" > "$dest/artifacts/$rel" || die "Could not redact upload artifacts"
   done < "$dest/files"
 }

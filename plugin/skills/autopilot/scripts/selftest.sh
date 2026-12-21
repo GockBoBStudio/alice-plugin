@@ -5036,6 +5036,7 @@ EOF
   printf '%s\n' 'TOKEN=plantedUploadValue' > "$upload_root/qa/app.log"
   printf '%s\n' '{"summary":"TOKEN=plantedUploadValue"}' > "$upload_root/gate.json"
   printf '\211PNG\r\n\032\nfake' > "$upload_root/qa/shots/screen.png"
+  cp "$upload_root/qa/shots/screen.png" "$upload_root/qa/shots/uppercase.PNG"
   stage_gate() {
     : > "$wf/upload-output"
     env ALICE_PLUGIN_DIR="$plugin_root" RUNNER_TEMP="$wf" GITHUB_OUTPUT="$wf/upload-output" QA_OUTCOME="$1" bash -eo pipefail "$upload_step"
@@ -5047,12 +5048,28 @@ EOF
   expect "Mask gate JSON strings and retain valid JSON" 0 "TOKEN=[REDACTED]" jq -r .summary "$upload_path/gate.json"
   expect "Leave the planted secret out of the upload directory" 1 "" grep -rqF plantedUploadValue "$upload_path"
   expect "Withhold screenshots from interrupted QA" 0 "" test ! -e "$upload_path/qa/shots/screen.png"
+  expect "Withhold uppercase PNGs from interrupted QA" 0 "" test ! -e "$upload_path/qa/shots/uppercase.PNG"
   expect "Stage results after successful QA" 0 "" stage_gate success
   upload_path=$(sed -n 's/^path=//p' "$wf/upload-output")
   upload_path=${upload_path:-"$wf/missing-upload"}
   expect "Preserve screenshots from successful QA byte for byte" 0 "" cmp -s "$upload_root/qa/shots/screen.png" "$upload_path/qa/shots/screen.png"
-  printf '%s\n' '{"summary":' > "$upload_root/gate.json"
-  expect "Stop staging on a redaction error" 2 "Could not redact upload artifacts" stage_gate failure
+  expect "Preserve uppercase PNGs from successful QA byte for byte" 0 "" cmp -s "$upload_root/qa/shots/uppercase.PNG" "$upload_path/qa/shots/uppercase.PNG"
+  printf '%s\n' '{"summary":"TOKEN=plantedUploadValue' > "$upload_root/qa/partial.json"
+  expect "Stage a gate with truncated JSON left by interrupted QA" 0 "" stage_gate failure
+  upload_path=$(sed -n 's/^path=//p' "$wf/upload-output")
+  upload_path=${upload_path:-"$wf/missing-upload"}
+  expect "Mask truncated JSON as text" 0 "" grep -qxF '{"summary":"TOKEN=[REDACTED]' "$upload_path/qa/partial.json"
+  expect "Still stage the masked log when JSON is truncated" 0 "" grep -qxF 'TOKEN=[REDACTED]' "$upload_path/qa/app.log"
+  expect "Still stage valid JSON when another file is truncated" 0 "TOKEN=[REDACTED]" jq -r .summary "$upload_path/gate.json"
+  mkdir -p "$wf/failing-bin"
+  cat > "$wf/failing-bin/python3" <<'PYEOF'
+#!/bin/bash
+[ "${3:-}" != --json ] || exit 42
+exec "$REAL_PYTHON" "$@"
+PYEOF
+  chmod +x "$wf/failing-bin/python3"
+  REAL_PYTHON=$(command -v python3) PATH="$wf/failing-bin:$PATH" \
+    expect "Stop staging on a non-parsing redaction error" 2 "" stage_gate failure
   expect "Do not expose an upload path on a redaction error" 0 "" test ! -s "$wf/upload-output"
   for step in "10 0 ESCALATE" "0 0 PASS" "1 1 FAIL" "3 3 ERROR"; do
     set -- $step
