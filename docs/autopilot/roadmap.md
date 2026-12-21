@@ -12,4 +12,4 @@
 - [x] remove report collection and retro — plan: plan_reports-remove.md
 - [x] alice is fit for a public plugin marketplace release — plan: plan_release.md
 - [x] Post-0.9.0 hardening follow-ups — plan: plan_hardening.md
-- [ ] Hosted review template redacts uploads, release 0.9.1 — plan: plan_hosted-redact.md
+- [x] Hosted review template redacts uploads, release 0.9.1 — plan: plan_hosted-redact.md
