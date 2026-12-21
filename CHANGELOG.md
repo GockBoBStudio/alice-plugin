@@ -4,6 +4,10 @@ All notable changes to this plugin are documented in this file. The format follo
 
 ## [Unreleased]
 
+### Fixed
+
+- Self-hosted review workflows redact artifacts again before upload, even if a gate, QA or judge step is interrupted. After updating the plugin, re-run init to preview the workflow update and apply it to pick up the fix.
+
 ## [0.9.0] - 2026-12-20
 
 First public version. Work, review and autopilot skills for plan rows, with local and GitHub PR review.
