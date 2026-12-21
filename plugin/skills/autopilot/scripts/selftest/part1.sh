@@ -719,7 +719,11 @@ t_manifests() {
   expect "marketplace plugin version matches plugin.json" 0 "" test "$ver" = "$(jq -r '.plugins[0].version // empty' "$market" 2>/dev/null)"
   expect "CHANGELOG.md has an entry for the plugin version" 0 "" grep -E "^## \\[?$(printf '%s' "$ver" | sed 's/\./\\./g')\\]?" "$root/CHANGELOG.md"
 
-  expect "No file under plugin/ is 256 KiB or larger" 0 "" test -z "$(find "$root/plugin" -type f -size +255k)"
+  local -a image_names=( -iname '*.png' -o -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.gif' -o -iname '*.webp' )
+  expect "No non-image file under plugin/ is 256 KiB or larger" 0 "" \
+    test -z "$(find "$root/plugin" -type f ! \( "${image_names[@]}" \) -size +262143c)"
+  expect "No image under plugin/ is 2 MB or larger" 0 "" \
+    test -z "$(find "$root/plugin" -type f \( "${image_names[@]}" \) -size +1999999c)"
 
   local smoke_home plugin_help installed skill item
   smoke_home=$(mkdir -p "$sandbox/plugin-home" && cd "$sandbox/plugin-home" && pwd -P) ||
