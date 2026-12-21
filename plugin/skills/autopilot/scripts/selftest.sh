@@ -5136,7 +5136,8 @@ t_selftest-fork-guard() {
 }
 
 t_gh-hosted() {
-  local yml="$here/../../review/github/alice-review-hosted.yml" layout
+  local yml="$here/../../review/github/alice-review-hosted.yml" layout ref repo_root object_type
+  local -a repo_git
   layout=$(awk '
     /^jobs:$/ { jobs = 1; next }
     jobs && /^[^ #]/ { jobs = 0 }
@@ -5175,6 +5176,38 @@ runs-on: ubuntu-latest'
     /^[[:space:]]+persist-credentials: false$/ { disabled++ }
     END { exit !(checkouts && checkouts == disabled) }
   ' "$yml"
+  expect "Every hosted upload uses the preceding successful redaction step output" 0 "" awk -v guard="always() && steps.redact.outcome == 'success'" '
+    function finish_step() {
+      if (upload && !(previous_redacts && guarded && staged_path)) bad = 1
+      previous_redacts = redact_id && always && redacts
+      upload = guarded = staged_path = redact_id = always = redacts = 0
+    }
+    /^  [a-z-]+:$/ { finish_step(); previous_redacts = 0 }
+    /^      - / { finish_step() }
+    /^        id: redact$/ { redact_id = 1 }
+    /^        if: always\(\)$/ { always = 1 }
+    /^          .*gh-review\.sh" redact-upload / { redacts = 1 }
+    $0 == "        if: " guard { guarded = 1 }
+    /^          path: / { staged_path = ($0 == "          path: ${{ steps.redact.outputs.path }}") }
+    /^      (- |  )uses: actions\/upload-artifact@/ { upload = 1; uploads++ }
+    END { finish_step(); exit (bad || uploads != 3) }
+  ' "$yml"
+  ref=$(awk -F "'" '/^  ALICE_PLUGIN_REF:/ { print $2 }' "$yml")
+  if ! [[ "$ref" =~ ^[0-9a-f]{40}$ ]]; then
+    echo "FAIL The default hosted plugin ref must be a commit SHA"
+    fails=$((fails+1))
+    return
+  fi
+  repo_root=$(cd "$here/../../../.." && pwd -P) || { fails=$((fails+1)); return; }
+  repo_git=(git -c "safe.directory=$repo_root" -C "$repo_root")
+  object_type=$(printf '%s\n' "$ref" | GIT_NO_LAZY_FETCH=1 "${repo_git[@]}" cat-file --batch-check='%(objecttype)') || object_type=
+  case "$object_type" in
+    "$ref missing") echo "ok   The default hosted plugin ref provides redact-upload (skipped: commit not in local history)"; return ;;
+    commit) ;;
+    *) echo "FAIL Could not read the default hosted plugin ref as a commit"; fails=$((fails+1)); return ;;
+  esac
+  expect "The default hosted plugin ref provides redact-upload" 0 "" \
+    "${repo_git[@]}" grep -qF -e ' = redact-upload ]; then' "$ref" -- plugin/skills/review/github/gh-review.sh
 }
 
 # t_gh-review-pr covers completion recording, human or cost approval, and stale-target handling.

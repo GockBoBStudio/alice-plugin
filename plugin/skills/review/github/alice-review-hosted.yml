@@ -16,7 +16,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  ALICE_PLUGIN_REF: ${{ vars.ALICE_PLUGIN_REF || '6815224d5b2de1c38ba12cd6ab53d459e96d7b5c' }}
+  ALICE_PLUGIN_REF: ${{ vars.ALICE_PLUGIN_REF || '2bcb784fdb2584305fb5c39e7650e86bf4b00a89' }}
 
 defaults:
   run:
@@ -77,12 +77,23 @@ jobs:
           review="$d/plugin/skills/review/github"
           [ -d "$d/plugin" ] || review="$d/skills/review/github"
           "$review/gh-review.sh" gate --platform linux --dir . --out "$RUNNER_TEMP/alice-gate"
-      - name: Upload gate results
+      - name: Redact upload artifacts
+        id: redact
         if: always()
+        shell: bash
+        run: |
+          d="$GITHUB_WORKSPACE/alice-plugin"
+          review="$d/plugin/skills/review/github"
+          [ -d "$d/plugin" ] || review="$d/skills/review/github"
+          dest=$(mktemp -d "$RUNNER_TEMP/alice-upload.XXXXXX")
+          "$review/gh-review.sh" redact-upload "$RUNNER_TEMP/alice-gate/gate-linux" "$dest"
+          printf 'path=%s\n' "$dest/artifacts" >> "$GITHUB_OUTPUT"
+      - name: Upload gate results
+        if: always() && steps.redact.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
           name: alice-gate-linux
-          path: ${{ runner.temp }}/alice-gate/gate-linux
+          path: ${{ steps.redact.outputs.path }}
           if-no-files-found: ignore
           retention-days: 7
           overwrite: true
@@ -112,12 +123,23 @@ jobs:
           review="$d/plugin/skills/review/github"
           [ -d "$d/plugin" ] || review="$d/skills/review/github"
           "$review/gh-review.sh" gate --platform macos --dir . --out "$RUNNER_TEMP/alice-gate"
-      - name: Upload gate results
+      - name: Redact upload artifacts
+        id: redact
         if: always()
+        shell: bash
+        run: |
+          d="$GITHUB_WORKSPACE/alice-plugin"
+          review="$d/plugin/skills/review/github"
+          [ -d "$d/plugin" ] || review="$d/skills/review/github"
+          dest=$(mktemp -d "$RUNNER_TEMP/alice-upload.XXXXXX")
+          "$review/gh-review.sh" redact-upload "$RUNNER_TEMP/alice-gate/gate-macos" "$dest"
+          printf 'path=%s\n' "$dest/artifacts" >> "$GITHUB_OUTPUT"
+      - name: Upload gate results
+        if: always() && steps.redact.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
           name: alice-gate-macos
-          path: ${{ runner.temp }}/alice-gate/gate-macos
+          path: ${{ steps.redact.outputs.path }}
           if-no-files-found: ignore
           retention-days: 7
           overwrite: true
@@ -175,11 +197,22 @@ jobs:
           "$review/gh-review.sh" judge --gates "$RUNNER_TEMP/alice-gates" --dir . --out "$RUNNER_TEMP/alice-review" --merge-on-pass || rc=$?
           if [ "$rc" -eq 10 ]; then echo "::notice title=alice review::ESCALATE: A human decision is required. See the alice:decision-needed label and PR comment. A person must merge."; exit 0; fi
           exit "$rc"
-      - name: Upload review records
+      - name: Redact upload artifacts
+        id: redact
         if: always()
+        shell: bash
+        run: |
+          d="$GITHUB_WORKSPACE/alice-plugin"
+          review="$d/plugin/skills/review/github"
+          [ -d "$d/plugin" ] || review="$d/skills/review/github"
+          dest=$(mktemp -d "$RUNNER_TEMP/alice-upload.XXXXXX")
+          "$review/gh-review.sh" redact-upload "$RUNNER_TEMP/alice-review" "$dest"
+          printf 'path=%s\n' "$dest/artifacts" >> "$GITHUB_OUTPUT"
+      - name: Upload review records
+        if: always() && steps.redact.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
           name: alice-review-${{ github.event.pull_request.number }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/alice-review
+          path: ${{ steps.redact.outputs.path }}
           if-no-files-found: ignore
           retention-days: 7
