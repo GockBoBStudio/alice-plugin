@@ -6,6 +6,29 @@
   "license": "MIT",
   "types": "./hooks/types/index.d.ts",
   "repository": "https://github.com/GockBoBStudio/alice-plugin",
+  "network": {
+    "hosts": [
+      "aicode.googleapis.com",
+      "api.anthropic.com",
+      "api.github.com",
+      "api.openai.com",
+      "api2.cursor.sh",
+      "api5.cursor.sh",
+      "businessaicode.googleapis.com",
+      "cdn.playwright.dev",
+      "chatgpt.com",
+      "claude.ai",
+      "cloudcode-pa.googleapis.com",
+      "cursor.com",
+      "daily-cloudcode-pa.googleapis.com",
+      "downloads.claude.ai",
+      "github.com",
+      "platform.claude.com",
+      "playwright.download.prss.microsoft.com",
+      "registry.npmjs.org",
+      "storage.googleapis.com"
+    ]
+  },
   "author": {
     "name": "5GockBoB"
   }
