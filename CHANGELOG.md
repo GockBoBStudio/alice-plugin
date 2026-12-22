@@ -4,6 +4,10 @@ All notable changes to this plugin are documented in this file. The format follo
 
 ## [Unreleased]
 
+### Added
+
+- Added `models.sh outdated` to report model availability, retirements, upgrades, and newly offered families for the active model table.
+
 ## [0.9.2] - 2026-12-22
 
 ### Added
