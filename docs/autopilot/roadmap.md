@@ -15,3 +15,4 @@
 - [x] Hosted review template redacts uploads, release 0.9.1 — plan: plan_hosted-redact.md
 - [x] alice passes the claude.ai plugin directory checklist — plan: plan_directory.md
 - [x] alice reports outdated and retired models — plan: plan_models.md
+- [ ] Release 0.9.3 with the model check — plan: plan_release-093.md
