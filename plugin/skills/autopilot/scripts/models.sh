@@ -9,6 +9,7 @@
 #   models.sh check                         Validate both tables and check enabled tool definitions and commands. Exit 2 for issues.
 #   models.sh table                         Show the enabled tools, models and commands.
 #   models.sh detect                        Suggest a model table for installed CLIs without writing files.
+#   models.sh outdated [--refresh] [--json]  Report model availability and updates. Exit 10 for gone or retiring models.
 # Use ${XDG_CONFIG_HOME:-~/.config}/alice/models.tsv or the plugin's models.default.tsv (Claude only).
 # Use four tab-separated columns (tool, high, mid, advisory), with optional low last. Skip comments and the "tool" header.
 # Korean aliases remain accepted: the "도구" and "실행자" headers and the 자문 role.
@@ -39,6 +40,11 @@ model_rows() { body "$mf" tool 도구; }
 def_of() { def_rows | awk -F'\t' -v n="$1" '$1 == n { print; f = 1; exit } END { exit !f }'; }
 cli_of() { local d t; d=$(def_of "$1") || return 1; t=$(printf '%s\n' "$d" | cut -f2); [ "$t" = "-" ] || printf '%s\n' "${t%% *}"; }
 
+model_format_errors() {
+  awk -F'\t' '{ if (NF != 4 && NF != 5) { print NR ": expected 4 or 5 columns, got " NF; next } for (i = 1; i <= NF; i++) if ($i == "") { print NR ": column " i " is empty"; next }
+    if (($2 == "-") != ($3 == "-") || (NF == 5 && ($2 == "-") != ($5 == "-"))) print NR ": configure all executor grades or use - for all of them" ; if (seen[$1]++) print NR ": duplicate tool " $1 }'
+}
+
 check() {
   local bad="" f n line i
   for f in "$tsv" ${user_tsv:+"$user_tsv"}; do
@@ -46,8 +52,7 @@ check() {
       if ($2 != "-" && index($2, "{prompt}") == 0) { print NR ": start column lacks {prompt}. For an old table, move the high and mid columns to models.tsv."; next } }')
     [ -z "$n" ] || bad="$bad$f format error (line numbers exclude comments and header. Use seven nonempty tab-separated columns and - for absent values): $n"$'\n'
   done
-  n=$(model_rows | awk -F'\t' '{ if (NF != 4 && NF != 5) { print NR ": expected 4 or 5 columns, got " NF; next } for (i = 1; i <= NF; i++) if ($i == "") { print NR ": column " i " is empty"; next }
-    if (($2 == "-") != ($3 == "-") || (NF == 5 && ($2 == "-") != ($5 == "-"))) print NR ": configure all executor grades or use - for all of them" ; if (seen[$1]++) print NR ": duplicate tool " $1 }')
+  n=$(model_rows | model_format_errors)
   [ -z "$n" ] || bad="$bad$mf format error (line numbers exclude comments and header. Use tool, high, mid, advisory and optional low, separated by tabs): $n"$'\n'
   if [ -z "$bad" ]; then
     [ -n "$(model_rows)" ] || bad="$bad$mf has no enabled tools"$'\n'
@@ -72,7 +77,7 @@ check() {
   [ -z "$bad" ] || { printf '%s' "$bad" >&2; return 2; }
 }
 
-[ $# -ge 1 ] || die "Usage: models.sh list [--role high|mid|low|advisory] | get <tool> <role> | def <tool> | cli <tool> | file | check | table | detect"
+[ $# -ge 1 ] || die "Usage: models.sh list [--role high|mid|low|advisory] | get <tool> <role> | def <tool> | cli <tool> | file | check | table | detect | outdated [--refresh] [--json]"
 case "$1" in
   list)
     if [ "${2:-}" = --role ]; then
@@ -87,6 +92,19 @@ case "$1" in
   cli) [ $# -eq 2 ] || die "Usage: models.sh cli <tool>"; cli_of "$2" ;;
   file) echo "$mf" ;;
   check) check ;;
+  outdated)
+    shift
+    raw=$(cat "$mf" && printf .) || die "Cannot read $mf"
+    raw=${raw%.}
+    rows=$(body /dev/stdin tool 도구 <<< "$raw")
+    errors=$(model_format_errors <<< "$rows")
+    [ -n "$rows" ] || die "$mf has no enabled tools"
+    [ -z "$errors" ] || die "$mf format error: $errors"
+    [ -n "$(awk -F'\t' '$2 != "-"' <<< "$rows")" ] || die "$mf has no enabled executor tools (high and mid)"
+    command -v python3 >/dev/null 2>&1 || die "outdated requires python3"
+    # Include comments and headers in the cache key, using the same snapshot as the checks.
+    key=$(printf '%s' "$raw" | cksum) || die "Cannot fingerprint $mf"
+    exec python3 -I "$here/model-watch.py" "$mf" "$key" "$@" <<< "$rows" ;;
   table)
     echo "Model table: $mf"
     { printf 'Tool\thigh\tmid\tlow\tAdvisory\tCommand\n'
