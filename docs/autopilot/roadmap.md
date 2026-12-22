@@ -14,3 +14,4 @@
 - [x] Post-0.9.0 hardening follow-ups — plan: plan_hardening.md
 - [x] Hosted review template redacts uploads, release 0.9.1 — plan: plan_hosted-redact.md
 - [x] alice passes the claude.ai plugin directory checklist — plan: plan_directory.md
+- [ ] alice reports outdated and retired models — plan: plan_models.md
