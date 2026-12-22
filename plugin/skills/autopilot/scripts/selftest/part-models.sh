@@ -1,3 +1,45 @@
+t_ask-model() {
+  local d="$sandbox/ask-model" table
+  rm -rf "$d"; mkdir -p "$d/bin" "$d/config/alice" "$d/root"
+  table="$d/config/alice/models.tsv"
+  printf '%s\n' $'tool\thigh\tmid\tadvisory' \
+    $'codex\ttable-model@high\ttable-model@medium\ttable-model@low' \
+    $'grok\ttable-grok\ttable-grok\t-' \
+    $'claude\topus@high\tsonnet\topus@high' > "$table"
+  cp "$table" "$d/original"
+  printf 'Question\n' > "$d/q.md"
+  cat > "$d/bin/codex" <<'CLI'
+#!/bin/bash
+printf '%s\n' "$@" > "$ASK_LOG"
+while [ $# -gt 0 ]; do [ "$1" != -o ] || { echo "stub codex answer" > "$2"; }; shift; done
+CLI
+  cat > "$d/bin/cursor-agent" <<'CLI'
+#!/bin/bash
+printf '%s\n' "$@" > "$ASK_LOG"
+printf '{"result":"stub grok answer"}\n'
+CLI
+  chmod +x "$d/bin/codex" "$d/bin/cursor-agent"
+  askm() {
+    rm -f "$d/log"
+    env PATH="$d/bin:$PATH" XDG_CONFIG_HOME="$d/config" ASK_LOG="$d/log" "$here/ask.sh" --root "$d/root" "$@" "$d/q.md"
+  }
+
+  expect "--model returns the candidate's answer" 0 "stub codex answer" askm --model new-model@xhigh codex
+  expect "--model passes the candidate model to the CLI" 0 "" grep -qx new-model "$d/log"
+  expect "--model passes the candidate effort to the CLI" 0 "" grep -qx model_reasoning_effort=xhigh "$d/log"
+  expect "--model leaves the model table unchanged" 0 "" cmp "$table" "$d/original"
+  expect "The next call succeeds without --model" 0 "stub codex answer" askm codex
+  expect "The next call uses the table model again" 0 "" grep -qx table-model "$d/log"
+  expect "--model tries a candidate for a tool with no advisory model" 0 "stub grok answer" askm --model new-grok grok
+  expect "A template without {effort} takes a bare candidate" 0 "" grep -qx new-grok "$d/log"
+  expect "--model is rejected for an Agent tool" 2 "has none" askm --model sonnet@high claude
+  expect "--model without @effort is rejected when the template needs it" 2 "lacks @effort" askm --model new-model codex
+  expect "A rejected candidate never reaches the CLI" 1 "" test -e "$d/log"
+  expect "--model with an empty effort is rejected" 2 "lacks @effort" askm --model new-model@ codex
+  expect "An empty effort never reaches the CLI" 1 "" test -e "$d/log"
+  expect "--model without a model name is rejected" 2 "requires model[@effort]" askm --model @high codex
+}
+
 t_models-start() {
   local table="$sandbox/home/.config/alice/models.tsv" as="$here/ap-start.sh"
   local listing="$sandbox/model-codex/models_cache.json" fix="$sandbox/fix.md"

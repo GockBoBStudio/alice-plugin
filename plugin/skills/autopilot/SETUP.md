@@ -11,7 +11,7 @@
   codex	<model>@medium	<model>@medium	<model>@low
   ```
 
-  Without this file only claude runs. If an enabled CLI is missing from PATH, `ap-start.sh` and `dispatch.sh` exit 2. Verify with `scripts/models.sh table` and `scripts/models.sh check`.
+  Without this file only claude runs. If an enabled CLI is missing from PATH, `ap-start.sh` and `dispatch.sh` exit 2. Verify with `scripts/models.sh table` and `scripts/models.sh check`. Run `scripts/models.sh outdated` to find gone, retiring and newer models. Before changing a model, follow [model replacement](executors.md#model-replacement): show the exact lines, get approval, try the candidate with `scripts/ask.sh --model`, then edit and check the table. If the trial fails, leave the table unchanged and report it. Never edit the table while unattended.
 - [ ] Add the per-script `Bash(<absolute path> *)` rules from `/alice:init` to `permissions.allow` in this machine's Claude Code settings. Invoke scripts with paths written exactly as in the rules. Quote paths containing spaces like `'/path/plugin copy/skills/autopilot/scripts/ap-start.sh'`. Other unattended commands include configured checks, read-only Git commands and enabled CLIs. Plugin scripts handle external effects such as pushes and PRs. Update status line and allowlist paths if the plugin moves.
 - [ ] Configure `## autopilot` in CLAUDE.md. List keys with `scripts/ap-config.sh --table` and validate with `--check`. Mark each entry in the optional `cautions` file `- [active]`, `- [main-only]` or `- [expired(<date>, <replacement line>)]`. Briefs include only active entries.
 - [ ] Optionally set a run budget under `## autopilot`.

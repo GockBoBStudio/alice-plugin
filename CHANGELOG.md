@@ -6,6 +6,7 @@ All notable changes to this plugin are documented in this file. The format follo
 
 ### Added
 
+- Added `ask.sh --model <model[@effort]>` to try a candidate advisory model for one call, and documented the approval procedure for replacing models in the model table.
 - Added `models.sh outdated` to report model availability, retirements, upgrades, and newly offered families for the active model table.
 - Autopilot startup reports model updates. New assignments and handovers skip executors whose model for the row grade is gone.
 
