@@ -339,7 +339,12 @@ git_verdict() {
     dest|hard) ;;
     *) return 0 ;;
   esac
-  target=$(git -C "$dir" worktree list --porcelain 2>/dev/null | awk '/^$/{exit} /^branch /{print substr($0, 8); exit}')
+  # Protect the remote default branch. The main worktree branch stands in only when origin/HEAD is missing.
+  if target=$(git -C "$dir" symbolic-ref -q refs/remotes/origin/HEAD 2>/dev/null); then
+    target="refs/heads/${target#refs/remotes/origin/}"
+  else
+    target=$(git -C "$dir" worktree list --porcelain 2>/dev/null | awk '/^$/{exit} /^branch /{print substr($0, 8); exit}')
+  fi
   [ -n "$target" ] || return 0
   current=$(git -C "$dir" symbolic-ref -q HEAD 2>/dev/null)
   if [ "$action" = hard ]; then
@@ -353,7 +358,7 @@ git_verdict() {
       dest="$current"
     fi
     if [[ "$target" == $dest || "${target#refs/heads/}" == $dest ]]; then
-      echo "Direct git push to $target is blocked. Use pr-row.sh or merge-row.sh."
+      echo "Direct git push to $target is blocked. Use pr-row.sh or merge-row.sh. For a change with no row, push a separate branch and open a PR."
       return 0
     fi
   done

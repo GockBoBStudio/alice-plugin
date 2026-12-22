@@ -516,6 +516,21 @@ MD
   chk "Allow the target as a source" '' "$(hk Bash - "git push origin $target:row")"
   chk "Refuse implicit push on target" "$deny" "$(hk Bash - 'git push origin')"
   chk "Allow HEAD push on row" '' "$(HKCWD="$d-wt" hk Bash - 'git push origin HEAD')"
+  # With origin/HEAD, the remote default branch is protected instead of the main worktree branch.
+  local rd="$sandbox/hook-remote"
+  rm -rf "$rd" "$rd-wt"
+  git -C "$sandbox" init -q "$rd" && git -C "$rd" commit -q --allow-empty -m base &&
+    git -C "$rd" update-ref refs/remotes/origin/release/trunk HEAD &&
+    git -C "$rd" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/release/trunk &&
+    git -C "$rd" checkout -q -b feature && git -C "$rd" worktree add -q -b release/trunk "$rd-wt"
+  chk "Allow pushing a feature branch checked out in the main worktree" '' "$(HKCWD="$rd" hk Bash - 'git push origin feature')"
+  chk "Allow implicit push of a main worktree feature branch" '' "$(HKCWD="$rd" hk Bash - 'git push origin')"
+  chk "Allow hard reset of a main worktree feature branch" '' "$(HKCWD="$rd" hk Bash - 'git reset --hard')"
+  chk "Refuse a default branch push from the main worktree" "$deny" "$(HKCWD="$rd" hk Bash - 'git push origin release/trunk')"
+  chk "Point a change without a row to a PR" 'push a separate branch and open a PR' "$(HKCWD="$rd" hk Bash - 'git push origin HEAD:release/trunk')"
+  chk "Refuse a default branch push from a linked worktree" "$deny" "$(HKCWD="$rd-wt" hk Bash - 'git push origin')"
+  chk "Refuse hard reset on the default branch in a linked worktree" "$deny" "$(HKCWD="$rd-wt" hk Bash - 'git reset --hard')"
+  rm -rf "$rd" "$rd-wt"
   chk "Refuse hard reset on target" "$deny" "$(HKCWD="$d-wt" hk Bash - "git -C '$d' reset --hard")"
   chk "Allow hard reset on row" '' "$(hk Bash - "cd '$d-wt' && git reset --hard")"
   chk "Allow soft reset on target" '' "$(hk Bash - 'git reset --soft HEAD')"

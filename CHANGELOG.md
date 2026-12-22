@@ -4,6 +4,11 @@ All notable changes to this plugin are documented in this file. The format follo
 
 ## [Unreleased]
 
+### Changed
+
+- The guard hook now protects the remote default branch (`origin/HEAD`) from direct pushes and hard resets, and falls back to the main worktree branch only when `origin/HEAD` is missing. A feature branch checked out in the main worktree can be pushed. A project whose autopilot target is not the default branch loses this guard on that target.
+- The direct push denial now explains what to do for a change with no row: push a separate branch and open a PR.
+
 ## [0.9.3] - 2026-12-22
 
 ### Added
