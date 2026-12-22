@@ -1,12 +1,14 @@
 #!/bin/bash
 # ask.sh sends a question file to one read-only advisory model and prints its answer for consult and adversarial review.
-#   ask.sh [--root <dir>] [--out <dir>] [--timeout <seconds>] <tool> <question file>
+#   ask.sh [--root <dir>] [--out <dir>] [--timeout <seconds>] [--model <model[@effort]>] <tool> <question file>
+#     --model replaces the advisory model for this call to try a candidate. It never changes the model table.
 #   ask.sh --panel lists eligible tools in model-table order as tool<TAB>model<TAB>invocation (Shell or Agent).
 # The model table supplies the advisory model. The executor table supplies the advisory command and answer selector.
 # Run via ap-run.sh from --root (Git root or cwd by default) with stdin closed and a 600-second default timeout. Save output under --out or a temporary directory.
 # Exit 0 after printing an answer to stdout.
 #      1 on tool failure (including timeout 142) or empty answer, with the reason and output tail on stderr.
-#      2 for usage or configuration errors, including a disabled advisory role, missing CLI or missing question file.
+#      2 for usage or configuration errors, including a disabled advisory role, missing CLI or missing question file,
+#        and --model for an Agent tool or without the @effort the advisory template needs.
 #      20 for a tool the main agent invokes through Agent. Stdout gives model and effort. Send the full question file to the fresh agent.
 main() {
 set -u
@@ -24,17 +26,20 @@ if [ "${1:-}" = --panel ]; then
   exit 0
 fi
 
-root=""; out=""; secs=600
+root=""; out=""; secs=600; override=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --root) [ $# -ge 2 ] || die "--root requires a directory"; root="$2"; shift 2 ;;
     --out) [ $# -ge 2 ] || die "--out requires a directory"; out="$2"; shift 2 ;;
     --timeout) [ $# -ge 2 ] || die "--timeout requires a duration in seconds"; secs="$2"; shift 2 ;;
+    --model) [ $# -ge 2 ] || die "--model requires model[@effort]"
+      case "$2" in ''|-*|@*) die "--model requires model[@effort], got '$2'" ;; esac
+      override="$2"; shift 2 ;;
     -*) die "Unknown option $1" ;;
     *) break ;;
   esac
 done
-[ $# -eq 2 ] || die "Usage: ask.sh [--root <dir>] [--out <dir>] [--timeout <seconds>] <tool> <question file> | --panel"
+[ $# -eq 2 ] || die "Usage: ask.sh [--root <dir>] [--out <dir>] [--timeout <seconds>] [--model <model[@effort]>] <tool> <question file> | --panel"
 tool="$1"; qf="$2"
 [ -f "$qf" ] || die "Question file not found: $qf"
 case "$secs" in ''|*[!0-9]*) die "--timeout must be a positive integer in seconds" ;; esac
@@ -42,10 +47,15 @@ case "$secs" in ''|*[!0-9]*) die "--timeout must be a positive integer in second
 root=$(cd "$root" && pwd -P) || die "Could not enter $root"
 
 cell=$(models get "$tool" 자문) || die "Tool $tool is missing from the model table ($(models file))"
+[ -z "$override" ] || cell="$override"
 [ "$cell" != "-" ] || die "Advisory role disabled for $tool (model table $(models file))"
 model="${cell%@*}"; effort=""; case "$cell" in *@*) effort="${cell#*@}" ;; esac
 line=$(models def "$tool") || die "Tool $tool is missing from the executor table"
 tpl=$(printf '%s\n' "$line" | cut -f6); res=$(printf '%s\n' "$line" | cut -f7)
+if [ -n "$override" ]; then
+  [ "$tpl" != "-" ] || die "--model needs an advisory command, and $tool has none. Try the candidate through Agent for Agent tools"
+  case "$tpl" in *"{effort}"*) case "$override" in *@?*) ;; *) die "--model '$override' lacks @effort required by the $tool advisory template" ;; esac ;; esac
+fi
 if [ "$tpl" = "-" ]; then
   printf 'model: %s\n' "$model"; [ -z "$effort" ] || printf 'effort: %s\n' "$effort"
   echo "ask: Invoke $tool through Agent with fresh context, using the model and effort above. Send the full question file $qf." >&2
