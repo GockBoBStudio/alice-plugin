@@ -10,6 +10,7 @@
 #   models.sh table                         Show the enabled tools, models and commands.
 #   models.sh detect                        Suggest a model table for installed CLIs without writing files.
 #   models.sh outdated [--refresh] [--json]  Report model availability and updates. Exit 10 for gone or retiring models.
+#                     [--cached-only]      Use fresh cached listings without refreshing or writing them.
 # Use ${XDG_CONFIG_HOME:-~/.config}/alice/models.tsv or the plugin's models.default.tsv (Claude only).
 # Use four tab-separated columns (tool, high, mid, advisory), with optional low last. Skip comments and the "tool" header.
 # Korean aliases remain accepted: the "도구" and "실행자" headers and the 자문 role.

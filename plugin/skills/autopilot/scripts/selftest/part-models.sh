@@ -1,3 +1,90 @@
+t_models-start() {
+  local table="$sandbox/home/.config/alice/models.tsv" as="$here/ap-start.sh"
+  local listing="$sandbox/model-codex/models_cache.json" fix="$sandbox/fix.md"
+  dp_box && cs_repo || { echo "FAIL Could not create test repositories"; fails=$((fails+1)); return; }
+  local -x XDG_CACHE_HOME="$sandbox/models-start-cache"
+  seen_now
+  local -x XDG_CONFIG_HOME="$sandbox/home/.config" CODEX_HOME="$sandbox/model-codex"
+  local -x MODEL_TEST_PYTHON="$(command -v python3)" MODEL_TEST_NOW=2030-01-01T00:00:00+00:00
+  mkdir -p "$CODEX_HOME"
+  cat > "$sandbox/toolbin/python3" <<'SH'
+#!/bin/bash
+if [ "${1:-}" = -I ] && [[ "${2:-}" == */model-watch.py ]]; then
+  shift
+  exec "$MODEL_TEST_PYTHON" -I - "$@" 3<&0 <<'PY'
+import datetime
+import os
+import runpy
+import sys
+
+class Clock(datetime.datetime):
+    @classmethod
+    def now(cls, tz=None):
+        stamp = os.environ["MODEL_TEST_NOW"]
+        if "--cached-only" in sys.argv:
+            stamp = os.environ.get("MODEL_TEST_SELECTION_NOW", stamp)
+        return cls.fromisoformat(stamp).astimezone(tz)
+
+datetime.datetime = Clock
+sys.argv.pop(0)
+sys.stdin = os.fdopen(3)
+runpy.run_path(sys.argv[0], run_name="__main__")
+PY
+fi
+exec "$MODEL_TEST_PYTHON" "$@"
+SH
+  chmod +x "$sandbox/toolbin/python3"
+  local -x PATH="$sandbox/fakebin:$sandbox/toolbin:$PATH"
+  startup() { "$as" --root "$sandbox/cs" --no-sleep-guard --quota-json "$(quota codex grok claude)"; }
+
+  expect "A preview can select an executor with a cold cache" 0 "Executor: codex" dp R5 --dry-run --quota-json "$(quota codex)"
+  expect "A cold preview creates no model cache" 1 "" test -e "$XDG_CACHE_HOME/alice/model-watch.json"
+  mkdir "$XDG_CACHE_HOME/alice/model-watch.json"
+  expect "Startup reports a cache error without blocking" 0 "Model update lookup failed." startup
+  rmdir "$XDG_CACHE_HOME/alice/model-watch.json"
+  cat > "$listing" <<'JSON'
+{"models":[{"slug":"gpt-6.3-astra"},{"slug":"gpt-6.2-sol"},{"slug":"gpt-6.4-astra"}]}
+JSON
+  expect "Startup places nonblocking upgrades after the model table" 0 "== Model updates
+codex high: gpt-6.3-astra@medium — newer → gpt-6.4-astra@medium" startup
+  expect "Startup shows failed listings and still exits zero" 0 "grok high: grok-4.7-xhigh — not checked (cursor-agent exited 1)" startup
+  expect "Dispatch can use an unchecked executor" 0 "stub grok response" dp R5 --quota-json "$(quota grok)"
+  dpreset
+
+  cat > "$listing" <<'JSON'
+{"models":[{"slug":"gpt-6.3-astra","upgrade":{"model":"gpt-6.4-astra","retirement_at":"2030-01-01T00:01:00Z"}},
+           {"slug":"gpt-6.2-sol"},{"slug":"gpt-6.4-astra"},{"slug":"new-family-1"}]}
+JSON
+  printf '# Refresh the listings\n' >> "$table"
+  expect "Startup reports a retiring model and exits ten" 10 "gpt-6.3-astra@medium — retiring" startup
+  mv "$listing" "$listing.off"
+  expect "A cached retiring model can still run before its deadline" 0 "stub Codex final message" dp R5 --quota-json "$(quota codex)"
+  dpreset
+
+  MODEL_TEST_SELECTION_NOW=2030-01-01T00:01:00+00:00 expect "Dispatch checks the deadline again at selection time" 2 "gpt-6.3-astra@medium is gone" dp R5 --quota-json "$(quota codex)"
+  MODEL_TEST_NOW=2030-01-01T00:01:00+00:00
+  expect "Startup reports the cached model as gone at its deadline" 10 "gpt-6.3-astra@medium — gone" startup
+  expect "A preview also skips the cached gone model" 0 "Executor: claude" dp R5 --dry-run --quota-json "$(quota codex claude)"
+  expect "Dispatch still selects Codex for a grade whose model is available" 0 "Executor: codex  Model: gpt-6.2-sol" dp R5b --grade mid --dry-run --quota-json "$(quota codex claude)"
+  expect "Dispatch names the gone model when no eligible model remains" 2 "codex: model gpt-6.3-astra@medium is gone (suggested replacement: gpt-6.4-astra)" dp R5 --quota-json "$(quota codex)"
+  expect "Dispatch moves to the next executor and prints the skip reason" 20 "codex: model gpt-6.3-astra@medium is gone (suggested replacement: gpt-6.4-astra)
+Claude dispatch (model opus" dp R5 --quota-json "$(quota codex claude)"
+  printf 'Review finding.\n' > "$fix"
+  expect "A handover also skips the gone model" 0 "gpt-6.3-astra@medium is gone" dp R5 --fix "$fix" --skip claude --quota-json "$(quota codex grok)"
+  expect "The handover records the unchecked executor" 0 "grok" "$here/rowstate.sh" --state-dir "$sandbox/dpst" get R5 executor
+
+  mv "$sandbox/fakebin/cursor-agent" "$sandbox/grok-executor"
+  printf '#!/bin/bash\nprintf "grok-4.8-xhigh - Grok 4.8\\n"\n' > "$sandbox/fakebin/cursor-agent"
+  chmod +x "$sandbox/fakebin/cursor-agent"
+  expect "If all eligible models are gone, name each and suggest available upgrades" 2 "codex: model gpt-6.3-astra@medium is gone (suggested replacement: gpt-6.4-astra)
+- grok: model grok-4.7-xhigh is gone (suggested replacement: grok-4.8-xhigh)" dp R5 --quota-json "$(quota codex grok)"
+  mv "$sandbox/grok-executor" "$sandbox/fakebin/cursor-agent"
+
+  printf '%s\n' '{"models":[{"slug":"gpt-6.3-astra"},{"slug":"gpt-6.2-sol"},{"slug":"another-family-1"}]}' > "$listing"
+  printf '# Refresh again\n' >> "$table"
+  expect "A new family alone leaves startup exit zero" 0 "codex: new family another-family" startup
+}
+
 t_models-outdated() {
   local d="$sandbox/model-watch" table
   mkdir -p "$d/bin" "$d/codex" "$d/config/alice"

@@ -13,6 +13,7 @@
 # A "sleep guard" command gets -w <session PID> appended. Use the default if the configured command includes -t, -d or -w.
 # An already guarded session keeps its existing guard.
 # models.sh table displays models. Exit 2 if models.sh check rejects configuration or an enabled tool is missing from PATH.
+# models.sh outdated reports model updates. Gone or retiring models set exit 10.
 # Render agent-quota.py JSON as a quota table for configured executors. Tests can supply the JSON with --quota-json.
 main() {
 set -u
@@ -58,6 +59,14 @@ fi
 echo "== Model table"
 "$here/models.sh" table
 "$here/models.sh" check || { echo "Fix the model or executor table using the errors above. To disable a tool, remove its model table row." >&2; exit 2; }
+
+echo "== Model updates"
+"$here/models.sh" outdated
+case "$?" in
+  0) ;;
+  10) rc=10 ;;
+  *) echo "Model update lookup failed." ;;
+esac
 
 echo "== Executor quota"
 quota_unknown=$("$here/ap-config.sh" --root "$root" --optional "quota unknown") || exit 2

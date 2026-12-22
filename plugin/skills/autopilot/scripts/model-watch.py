@@ -1,6 +1,7 @@
 """Look up and report models from the active table supplied by models.sh."""
 
 import argparse
+from contextlib import nullcontext
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 import fcntl
@@ -138,10 +139,13 @@ def read_listing(tool, seen, codex_home):
             "checked_at": datetime.now(timezone.utc).timestamp()}
 
 
-def cached_listings(path, key, tools, force, codex_home):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.with_suffix(".lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+def cached_listings(path, key, tools, force, codex_home, cached_only):
+    if not cached_only:
+        path.parent.mkdir(parents=True, exist_ok=True)
+    # Atomic replacement lets readers use a complete snapshot without a lock.
+    with nullcontext() if cached_only else path.with_suffix(".lock").open("a") as lock:
+        if lock is not None:
+            fcntl.flock(lock, fcntl.LOCK_EX)
         try:
             state = json.loads(path.read_text(encoding="utf-8"))
             if not isinstance(state, dict) or state.get("version") != 2:
@@ -158,13 +162,14 @@ def cached_listings(path, key, tools, force, codex_home):
                 continue
             entry = previous.get(tool)
             if entry is None or not 0 <= now - entry["checked_at"] < CACHE_AGE:
-                entry = read_listing(tool, seen, codex_home)
+                entry = ({"reason": "no fresh cached listing"} if cached_only
+                         else read_listing(tool, seen, codex_home))
             listings[tool] = entry
             if "models" in entry:
                 entries[tool] = entry
                 notices.extend(entry["notices"])
 
-        if same_table and entries == state.get("entries"):
+        if cached_only or (same_table and entries == state.get("entries")):
             return listings, notices
         state = {"version": 2, "key": key, "seen": seen, "entries": entries}
         # Replace the cache atomically so an interrupted write leaves the previous baseline intact.
@@ -232,7 +237,9 @@ def main():
     parser = argparse.ArgumentParser(prog="models.sh outdated", allow_abbrev=False)
     parser.add_argument("table")
     parser.add_argument("key")
-    parser.add_argument("--refresh", action="store_true")
+    lookup = parser.add_mutually_exclusive_group()
+    lookup.add_argument("--refresh", action="store_true")
+    lookup.add_argument("--cached-only", action="store_true")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
     rows = {}
@@ -246,7 +253,7 @@ def main():
     key = [args.table, args.key, str(codex_home)]
     try:
         listings, notices = cached_listings(cache_home / "alice" / "model-watch.json",
-                                            key, tools, args.refresh, codex_home)
+                                            key, tools, args.refresh, codex_home, args.cached_only)
     except (OSError, ValueError, KeyError, TypeError) as exc:
         print(f"models: cannot use model watch cache ({exc})", file=sys.stderr)
         return 2
