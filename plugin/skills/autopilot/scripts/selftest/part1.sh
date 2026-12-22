@@ -1114,6 +1114,7 @@ t_start() {
   rm -rf "$sd"
   seen_now
   # Use an isolated model table and put stubs for enabled tools first on PATH.
+  local -x CODEX_HOME="$sandbox/start-codex"
   export XDG_CONFIG_HOME="$sandbox/xdg-start"; mkdir -p "$XDG_CONFIG_HOME/alice" "$sandbox/startbin"
   models_fixture > "$XDG_CONFIG_HOME/alice/models.tsv"
   for i in agy cursor-agent codex; do ln -sf "$(type -P true)" "$sandbox/startbin/$i"; done
@@ -1441,7 +1442,9 @@ dp_box() {
   cat > "$fb/fake-executor" <<'SH'
 #!/bin/bash
 # The stub records arguments and environment, tries to commit, and prints a CLI-shaped response.
-name=$(basename "$0"); log="$FAKE_LOG/$name.$(date +%s).$$"
+name=$(basename "$0")
+case "$name:${1:-}" in agy:models|cursor-agent:--list-models) exit 1 ;; esac
+log="$FAKE_LOG/$name.$(date +%s).$$"
 {
   echo "cwd=$(pwd -P)"
   echo "GIT_CONFIG_PARAMETERS=${GIT_CONFIG_PARAMETERS:-}"

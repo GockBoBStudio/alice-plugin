@@ -7,6 +7,7 @@ All notable changes to this plugin are documented in this file. The format follo
 ### Added
 
 - Added `models.sh outdated` to report model availability, retirements, upgrades, and newly offered families for the active model table.
+- Autopilot startup reports model updates. New assignments and handovers skip executors whose model for the row grade is gone.
 
 ## [0.9.2] - 2026-12-22
 

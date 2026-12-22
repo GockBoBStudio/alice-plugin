@@ -36,6 +36,7 @@
 # Consider model-table tools with high and mid enabled. Prefer higher weekly_remaining_pct and pick the first eligible, unoccupied executor.
 #   Break ties by model table order. Tools without a quota reading go last.
 #   With "quota unknown" hold, a tool whose reading is unmetered (no reader or no quota data) is ineligible.
+#   Skip tools whose model for the row grade is gone. Dry runs use cached model listings only.
 # An executor is occupied when another row has a live dispatch.sh or ap-run.sh PID,
 #   or when an in-progress Claude row has a pending send or agent_at marker within "time limit".
 #   A Claude send older than the time limit counts as interrupted and releases the slot.
@@ -59,7 +60,7 @@
 #      1 for executor failure (including timeout 142), empty output or headless permission denial with an empty response.
 #        Report the reason and denied tools if available.
 #      2 for usage, configuration, preflight, brief, branch, lock or dispatch state errors.
-#        This includes a row already running or unable to start.
+#        This includes a row already running or unable to start, or all quota-eligible models being gone.
 #      20 for Claude. The main agent sends the prompt via Agent (or SendMessage on resume), then calls dispatch.sh <row> --sent <run directory>.
 #         Store pending and pending_sha for claude-hook.sh to compare the prompt hash, excluding trailing newline, before send.
 #         --sent clears those fields.
@@ -327,7 +328,7 @@ busy_by() {
   done
   return 1
 }
-# Read quota outside the lock because lookup can be slow.
+# Read quota and model listings outside the lock because lookup can be slow.
 if [ "$mode" = new ]; then
   if [ -n "$quota_json" ]; then q=$(cat "$quota_json") || die "Could not read quota file $quota_json"
   else q=$(python3 -I "$here/agent-quota.py" 2>/dev/null) || q="{}"; fi
@@ -336,11 +337,12 @@ if [ "$mode" = new ]; then
   if [ "$qu" = hold ]; then
     q=$(printf '%s' "$q" | jq -c 'with_entries(if (.value | type) == "object" and .value.unmetered == true then .value += {eligible: false, reason: "quota unknown (quota unknown: hold)"} else . end)')
   fi
+  [ "$dry" -eq 1 ] || models outdated >/dev/null
 fi
 # Hold the lock from here through reservation. Previews do not write and need no lock.
 if [ "$dry" -eq 0 ]; then take_lock; read_state; fi
 alive "$st_pid" && die "Row $row is already running (PID $st_pid, executor $st_exec)"
-why=""
+why=""; model_skips=""
 # Defer a new assignment while "max parallel" other rows are active ("parallel" off means 1).
 if [ "$mode" = new ]; then
   lim=$(cfg --optional "max parallel") || exit 2; label="max parallel $lim"
@@ -370,6 +372,15 @@ if [ "$mode" = new ] && [ "$handover" = 0 ]; then
   fi
 fi
 if [ "$mode" = new ]; then
+  # Recheck deadlines at selection time using a snapshot of the cache.
+  updates=$(models outdated --cached-only --json 2>/dev/null)
+  case "$?" in 0|10) ;; *) updates='{"findings":[]}' ;; esac
+  gone_models=$(jq -c --arg grade "$grade" '
+    [.findings[] | select(.role == $grade)] as $rows
+    | reduce ($rows[] | select(.status == "gone")) as $gone ({};
+        ($gone.replacement // (first($rows[] | select(.tool == $gone.tool and .status == "newer") | .replacement) // "")) as $replacement
+        | .[$gone.tool] = {model: $gone.model, replacement: $replacement})
+  ' <<< "$updates")
   any_ok=0
   # Sort by remaining weekly percentage, then table order. Missing quotas sort last with -1.
   by_remaining=$(i=0; for n in $(tsv_names); do
@@ -381,17 +392,31 @@ if [ "$mode" = new ]; then
     if [ "$ok" != true ]; then
       why="$why$n: quota ineligible($(printf '%s' "$q" | jq -r --arg n "$n" '.[$n].reason // .[$n].error // "lookup failed"'))"$'\n'; continue
     fi
+    gone_model=$(jq -r --arg n "$n" '.[$n].model // empty' <<< "$gone_models")
+    if [ -n "$gone_model" ] && [ "$(models get "$n" "$grade")" = "$gone_model" ]; then
+      replacement=$(jq -r --arg n "$n" '.[$n].replacement' <<< "$gone_models")
+      gone="$n: model $gone_model is gone${replacement:+ (suggested replacement: $replacement)}"
+      why="$why$gone"$'\n'; model_skips="$model_skips$gone"$'\n'; continue
+    fi
     any_ok=1
     if b=$(busy_by "$n"); then why="$why$n: busy with row $b"$'\n'; continue; fi
     executor="$n"; break
   done
-  if [ -z "$executor" ] && [ "$dry" -eq 0 ]; then
-    printf '%s' "$why" | sed 's/^/- /'
-    if [ "$any_ok" -eq 1 ]; then echo "dispatch: All quota-eligible executors are busy. Retry when one is free."; exit 31; fi
-    echo "dispatch: No executor passed the quota gate. Wait until the next recheck:"
-    if [ "$qu" = hold ]; then echo "dispatch: quota unknown is hold. Held executors have no recheck time. If none is listed below, stop dispatching and report."; fi
-    printf '%s' "$q" | jq -r 'to_entries[] | select((.value | type) == "object" and .value.recheck_at != null) | "- \(.key).recheck_at \(.value.recheck_at) (\(.value.recheck_at | todate))"'
-    exit 30
+  if [ -z "$executor" ]; then
+    selection_rc=30
+    if [ "$any_ok" -eq 1 ]; then selection_rc=31
+    elif [ -n "$model_skips" ]; then selection_rc=2; fi
+    if [ "$dry" -eq 0 ]; then
+      printf '%s' "$why" | sed 's/^/- /'
+      case "$selection_rc" in
+        31) echo "dispatch: All eligible executors with available models are busy. Retry when one is free."; exit 31 ;;
+        2) die "All quota-eligible executors have gone models. Review the model table." ;;
+      esac
+      echo "dispatch: No executor passed the quota gate. Wait until the next recheck:"
+      if [ "$qu" = hold ]; then echo "dispatch: quota unknown is hold. Held executors have no recheck time. If none is listed below, stop dispatching and report."; fi
+      printf '%s' "$q" | jq -r 'to_entries[] | select((.value | type) == "object" and .value.recheck_at != null) | "- \(.key).recheck_at \(.value.recheck_at) (\(.value.recheck_at | todate))"'
+      exit 30
+    fi
   fi
 else
   tsv_names | grep -qxF "$executor" || die "Recorded executor $executor is not enabled for high and mid in $(models file)"
@@ -511,7 +536,7 @@ if [ "$dry" -eq 1 ]; then
   echo "Row: $row  Mode: $([ "$mode" = resume ] && echo "resume (session $session)" || echo "new assignment$([ "$handover" = 1 ] && echo " (handover)")")  grade: $grade"
   [ -z "$why" ] || { echo "Executors skipped during selection:"; printf '%s' "$why" | sed 's/^/- /'; }
   if [ -z "$executor" ]; then
-    echo "Executor: none (a real dispatch would exit 30 or 31)"
+    echo "Executor: none (a real dispatch would exit $selection_rc)"
   elif [ "$tpl" = "-" ]; then
     echo "Executor: $executor  Model: $model  (main agent sends via $([ "$mode" = resume ] && echo SendMessage || echo Agent) (a real dispatch would exit 20))"
   else
@@ -527,6 +552,8 @@ if [ "$dry" -eq 1 ]; then
   cat "$prompt"
   exit 0
 fi
+
+[ -z "$model_skips" ] || { echo "Executors skipped during selection:"; printf '%s' "$model_skips" | sed 's/^/- /'; }
 
 # 8. Create the worktree for --start, validate branch and base, record the reservation, release the lock and launch.
 if [ -n "$start_dir" ]; then
