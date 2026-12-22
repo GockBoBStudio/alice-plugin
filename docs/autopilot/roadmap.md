@@ -16,3 +16,4 @@
 - [x] alice passes the claude.ai plugin directory checklist — plan: plan_directory.md
 - [x] alice reports outdated and retired models — plan: plan_models.md
 - [x] Release 0.9.3 with the model check — plan: plan_release-093.md
+- [ ] Release 0.9.4 with the push guard fix and upgrade guidance — plan: plan_release-094.md
