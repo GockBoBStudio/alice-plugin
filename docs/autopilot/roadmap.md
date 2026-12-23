@@ -17,3 +17,4 @@
 - [x] alice reports outdated and retired models — plan: plan_models.md
 - [x] Release 0.9.3 with the model check — plan: plan_release-093.md
 - [x] Release 0.9.4 with the push guard fix and upgrade guidance — plan: plan_release-094.md
+- [ ] Release 0.9.5 with the comment audit in PR review — plan: plan_release-095.md
