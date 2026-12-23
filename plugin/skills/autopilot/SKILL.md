@@ -84,7 +84,7 @@ Keep §3 steps 1–2 (delegate, confirm changes, commit). Run no `check` or `ful
 
 1. Save the submission report (changes, acceptance results, remaining work and T2 decision lines) in a fresh `mktemp -d` directory. Run `pr-row.sh submit <row> --report <file>`. On 31 (`serial prs`, another row pr-pending) leave this row committed. Submit one at a time after the earlier wait finishes. If it merged, run `pr-row.sh update <row>`, then `row-check.sh <row>` before submit. Serialize submission only. Implementation and checks remain parallel. Resubmit to the same PR after rework.
 2. Immediately after submit in the same turn, launch `pr-row.sh wait <row>` in the background and end the turn. This is mandatory. Follow the exit code.
-   - 0 merged → next row.
+   - 0 merged → relay any comment audit findings printed by `wait`, then continue to the next row.
    - 1 FAIL → send findings via `dispatch.sh <row> --fix <file>`, repeat from §3 step 2 and resubmit. On 12 use §4's circuit breaker.
    - 10 ESCALATE → record hold-decision and leave the PR open for human merge. Ask §4's question for missing prerequisites. Relay the question from the reason file, background `pr-row.sh wait <row> --until-merged` and proceed with independent work. Exit 0 completes the row and releases dependents. On 2 (closed unmerged) notify the user. Include PR number and reason in final report item 1.
    - 4 update required → run `pr-row.sh update <row>` then `row-check.sh <row>`. Submit only on success. With commit hooks, update leaves the merge staged for submit (or `row-commit.sh` after rework) to commit. Never rebuild the row branch manually. On update exit 3 (conflict) decide between one resolution attempt (`--fix`) and hold-blocked.
@@ -92,6 +92,7 @@ Keep §3 steps 1–2 (delegate, confirm changes, commit). Run no `check` or `ful
 3. Before selecting another row and after compaction or restart run `pr-row.sh sync`. Startup sync picks up merges made while the session was closed. Restart wait for `pr-pending` rows and `wait --until-merged` for open hold-decision PRs.
 
 - For human or paid acceptance the job merges only with a user-written `approved:` line on target. Agents never write it.
+- The PR job audits changed comments after a fresh reviewer verdict other than ERROR on the first full review. It skips the audit after a trusted PASS, FAIL or ESCALATE comment or when reusing a verdict. Audit findings are nonblocking, and audit failure is disclosed in the verdict comment. Relay findings from `wait --until-merged` after a human merge as well.
 - Never push to target. Keep holds in state and T2 decisions in submission reports. Submit plan changes via `pr-row.sh plan`. Write other user cautions to file, ask the user to commit and push, and pass them via `--brief` until then.
 
 ## 4. Stops and circuit breakers

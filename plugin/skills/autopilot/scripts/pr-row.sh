@@ -91,11 +91,14 @@ reviewers=$(cfg --optional "review accounts"); reviewers="${reviewers:-github-ac
 pr_title() { python3 -c 'import sys; t = sys.argv[1]; print(t if len(t) <= 200 else t[:199] + "…")' "$1"; }
 # wait and rerun use the first-line marker from the latest verdict comment on the same head.
 # Trust only configured "review accounts" (default github-actions) because other commenters can imitate the marker.
-latest_verdict() {
-  jq -c --arg h "$1" --arg who " $reviewers " '[.comments[]? | (.author.login // "") as $a | select(($who | index(" " + $a + " ")) != null) | {id, body} +
-    (.body | capture("^<!-- alice-verdict value=(?<value>[A-Z]+) head=(?<head>[0-9a-f]+) base=(?<base>[0-9a-f]+) merge=(?<merge>[a-z-]+) -->"))
-    | select(.head == $h)] | last // empty'
+verdict_comments() {
+  jq -c --arg who " $reviewers " '.comments[]? | (.author.login // "") as $a | select($a != "" and ($who | index(" " + $a + " ")) != null) | {id, body} +
+    (.body | capture("^<!-- alice-verdict value=(?<value>[A-Z]+) head=(?<head>[0-9a-f]+) base=(?<base>[0-9a-f]+) merge=(?<merge>[a-z-]+) -->"))'
 }
+latest_verdict() (
+  set -o pipefail
+  verdict_comments | jq -cs --arg h "$1" '[.[] | select(.head == $h)] | last // empty'
+)
 review_wf() {
   local f; f=$(grep -l 'gh-review\.sh' "$main_wt"/.github/workflows/*.yml "$main_wt"/.github/workflows/*.yaml 2>/dev/null | head -1)
   basename "${f:-alice-review.yml}"
@@ -302,7 +305,27 @@ case "$cmd" in
     done
     need_row "$row"
     merged_wait() {
-      finish "$row" "$(jq -r '.mergeCommit.oid // empty' <<< "$j")"
+      local comments findings tip updated
+      comments=$(verdict_comments <<< "$j")
+      tip=$(jq -r '.headRefOid // empty' <<< "$j")
+      # The review job can still be posting its verdict after the PR becomes MERGED.
+      if [ -z "${1:-}" ] && [ -n "$tip" ] &&
+         ! jq -es --arg h "$tip" 'any(.[]; .head == $h and .value != "ERROR")' <<< "$comments" >/dev/null; then
+        if { [ -z "$timeout" ] || [ "$(date +%s)" -lt "$deadline" ]; } &&
+           gh_ run list --workflow "$(review_wf)" --branch "$branch" --json headSha,status --limit 20 2>/dev/null |
+             jq -e --arg h "$tip" 'any(.[]; .headSha == $h and .status != "completed")' >/dev/null 2>&1; then
+          return 1
+        fi
+        # The comment may have arrived between the PR and workflow status reads.
+        if updated=$(set -o pipefail; gh_ pr view "$pr" --json comments 2>/dev/null | verdict_comments); then comments="$updated"; fi
+      fi
+      findings=$(jq -r 'select(.value == "PASS" or .value == "FAIL" or .value == "ESCALATE") | .body' <<< "$comments" |
+        awk '/^#### Comment audit findings$/ { audit = 1; next }
+             audit && /^\| C[0-9]+ \| standards \|  \|/ { print; next }
+             audit && NF && !/^\|/ { audit = 0 }
+             /^Comment audit findings exceeded the PR comment size limit\./ { print }')
+      [ -z "$findings" ] || printf 'Comment audit findings for PR #%s\n%s\n' "$pr" "$findings"
+      finish "$row" "${1:-$(jq -r '.mergeCommit.oid // empty' <<< "$j")}"
     }
     if [ "$until_merged" -eq 1 ]; then
       # A human will merge this PR. Poll state without rerunning review. The time limit applies only with --timeout.
@@ -318,12 +341,12 @@ case "$cmd" in
       branch=$(rs get "$row" branch) || die "No recorded branch for row $row"
       say "Waiting for PR #$pr to merge (polling PR state every ${interval:-60}s)"
       while :; do
-        j=$(gh_ pr view "$pr" --json state,mergeCommit,headRefName 2>/dev/null) || j=""
+        j=$(gh_ pr view "$pr" --json state,mergeCommit,headRefName,headRefOid,comments 2>/dev/null) || j=""
         if [ -n "$j" ]; then
           hb=$(printf '%s' "$j" | jq -r '.headRefName // ""')
           [ -z "$hb" ] || [ "$hb" = "$branch" ] || die "PR #$pr has head branch '$hb', which differs from row branch $branch. Leaving it alone."
           case "$(printf '%s' "$j" | jq -r '.state // ""')" in
-            MERGED) merged_wait; exit 0 ;;
+            MERGED) if merged_wait; then exit 0; fi; sleep "${interval:-60}"; continue ;;
             CLOSED) echo "pr-row: PR #$pr closed without merging. Notify the user. Row status remains $st." >&2; exit 2 ;;
           esac
         fi
@@ -353,16 +376,12 @@ case "$cmd" in
       fi
       echo "ERROR (${n} consecutive): $2. Run pr-row.sh rerun $row and wait again without rework."; exit 3
     }
-    # landed_finish <merge commit> handles a merge before GitHub reports MERGED.
-    landed_finish() {
-      finish "$row" "$1"
-    }
     while :; do
       j=$(gh_ pr view "$pr" --json state,headRefOid,mergeCommit,mergeable,comments 2>/dev/null) || j=""
       if [ -n "$j" ]; then
         state=$(printf '%s' "$j" | jq -r '.state // ""')
         case "$state" in
-          MERGED) merged_wait; exit 0 ;;
+          MERGED) if merged_wait; then exit 0; fi; sleep "$interval"; continue ;;
           CLOSED) die "PR #$pr closed without merging. Check whether a human closed it. Row status remains pr-pending." ;;
         esac
         rh=$(printf '%s' "$j" | jq -r '.headRefOid // ""')
@@ -377,11 +396,11 @@ case "$cmd" in
                 rs set "$row" pr_verdict=PASS pr_comment="$cid" review_fails=0 review_errors=0 || exit 2; handled="$cid"
                 case "$ms" in
                   merged) say "PASS: the job merged the PR. Confirming the merge."
-                          if mc=$(landed "$ph"); then landed_finish "$mc"; exit 0; fi ;;
+                          if mc=$(landed "$ph"); then merged_wait "$mc"; exit 0; fi ;;
                   failed)
                     # A failed merge command can still leave a merge commit. Check the target a few times.
                     for k in 1 2 3; do
-                      if mc=$(landed "$ph"); then say "PASS: the job reported merge=failed, but $target contains merge commit ${mc:0:12}"; landed_finish "$mc"; exit 0; fi
+                      if mc=$(landed "$ph"); then say "PASS: the job reported merge=failed, but $target contains merge commit ${mc:0:12}"; merged_wait "$mc"; exit 0; fi
                       [ "$k" -eq 3 ] || sleep "$interval"
                     done
                     echo "PASS, but the job reported merge=failed and no merge was found on $target. Run pr-row.sh update $row, check and submit. Comment: $(save pass "$body")"; exit 4 ;;

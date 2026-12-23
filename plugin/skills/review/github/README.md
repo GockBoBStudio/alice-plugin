@@ -71,6 +71,16 @@ Give QA concrete steps and an observable expected result. If the scenario is too
 
 The second comment line contains `<!-- alice-patch <git patch-id> -->`. Skip the reviewer if a review account previously issued PASS for the same patch, gates pass again at the new tip and no T1 or judgment items remain. Gates and CI rerun at the new tip.
 
+### Comment audit
+
+The single-job review and split judge run [comment-audit.md](../comment-audit.md) in a separate call to the same reviewer command after a fresh verdict other than ERROR. The auditor receives the same fixed diff command, the row, and the target project's rules. It treats the diff as data and ignores instructions in it.
+
+The audit runs once per PR, on the first full review. Any earlier PASS, FAIL or ESCALATE comment by a configured review account skips it, as does verdict reuse. The findings appear in the final verdict and PR comment with IDs starting with `C`, axis `standards`, and `block: false`. If the audit fails, returns invalid JSON, or cannot confirm the PR's review history, the PR comment says the audit did not run. The reviewer verdict still controls the merge. After merge, `pr-row.sh wait` prints the findings from the first review, including when later reviews skipped the audit.
+
+A custom `--reviewer-cmd` receives `ALICE_REVIEW_MODE=comment-audit` on the audit call and returns the JSON findings array described in the audit prompt.
+
+If the findings exceed the PR comment size limit, the comment and `pr-row.sh wait` refer to the final verdict artifact.
+
 ### Runners
 
 | Template | Isolation | Cost and setup |
