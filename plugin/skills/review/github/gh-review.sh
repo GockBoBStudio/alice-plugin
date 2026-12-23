@@ -423,17 +423,22 @@ if [ -z "$row" ]; then jq --arg l "$label" '.row = $l' "$draft" > "$draft.t" && 
 
 value=""; note=""; rev=false; rev_why=""; hold=0; echo '[]' > "$tmp/findings.json"
 # Fingerprint the merge-base-to-head patch so a previous PASS can be reused for the same patch.
-patch=""; reuse=""
+patch=""; reuse=""; history=""; audit_note=""
 pmb=$(jq -r '.merge_base // ""' "$draft")
 [ -z "$pmb" ] || patch=$(git -C "$dir" diff "$pmb" "$head" | git patch-id --stable | cut -d' ' -f1)
-if [ -n "$patch" ] && [ -n "$pr" ] && [ "$dry" -eq 0 ] && [ "$grc" -eq 0 ] && command -v gh >/dev/null &&
+if [ -n "$pr" ] && comments=$(gh pr view "$pr" --json comments 2>/dev/null); then
+  who=$("$lib/ap-config.sh" --root "$cfg_root" --optional "review accounts" 2>/dev/null) || who=""; who="${who:-github-actions}"
+  history=$(jq -cse --arg who " $who " '
+    select(length == 1) | .[0].comments | select(type == "array")
+    | [.[] | (.author.login // "") as $a | select($a != "" and ($who | index(" " + $a + " ")) != null)
+       | .body | select(test("^<!-- alice-verdict value=(PASS|FAIL|ESCALATE) head=[0-9a-f]+ base=[0-9a-f]+ merge=[a-z-]+ -->"))]' <<< "$comments" 2>/dev/null) || history=""
+fi
+if [ -n "$patch" ] && [ -n "$history" ] && [ "$dry" -eq 0 ] && [ "$grc" -eq 0 ] &&
    [ "$(jq -r '.gates_ok and (.t1 | not) and (.needs_judgment | length == 0)' "$draft")" = true ] &&
    { [ -z "$qa_plat" ] || [ "$(printf '%s' "$qa_json" | jq -r '.result // ""')" = ok ]; }; then
-  who=$("$lib/ap-config.sh" --root "$cfg_root" --optional "review accounts" 2>/dev/null) || who=""; who="${who:-github-actions}"
-  reuse=$(gh pr view "$pr" --json comments 2>/dev/null | jq -r --arg who " $who " --arg patch "$patch" --arg h "$head" '
-    [.comments[]? | (.author.login // "") as $a | select(($who | index(" " + $a + " ")) != null)
-     | select(.body | test("^<!-- alice-verdict value=PASS head=[0-9a-f]+ ")) | select(.body | contains("<!-- alice-patch " + $patch + " -->"))
-     | (.body | capture("^<!-- alice-verdict value=PASS head=(?<h>[0-9a-f]+) ").h) | select(. != $h)] | last // ""' 2>/dev/null) || reuse=""
+  reuse=$(jq -r --arg patch "$patch" --arg h "$head" '
+    [.[] | select(contains("<!-- alice-patch " + $patch + " -->"))
+     | capture("^<!-- alice-verdict value=PASS head=(?<h>[0-9a-f]+) ").h | select(. != $h)] | last // ""' <<< "$history")
 fi
 if [ "$grc" -eq 3 ]; then
   value=ERROR; note=$(jq -r '.error' "$draft")
@@ -447,12 +452,29 @@ elif [ -n "$reuse" ]; then
   say "$note"
 else
   mbase=$(jq -r '.merge_base' "$draft")
+  # Reviewer tool permissions match command prefixes such as Bash(git diff:*). Ask the reviewer to run commands directly from the working directory.
+  diff_line=$(printf -- '- diff: git diff %s..%s (Read files in the merge preview working directory %s. Run git directly without -C or cd. Only commands starting with git diff, git log, git show or ls are allowed)\n' "$mbase" "$head" "$dir")
+  {
+    if [ -n "$row" ]; then
+      printf '\n### Row and project rules from target brief.sh\n'
+      if bout=$("$lib/brief.sh" --root "$cfg_root" "$row" 2>/dev/null); then
+        printf '%s\n' "$bout" | sed -n '/^## Rows /,/^## Tests$/p' | sed '$d'
+      else
+        printf '(brief.sh failed. The original plan row and target CLAUDE.md follow.)\n'
+        glob=$("$lib/ap-config.sh" --root "$cfg_root" "plan files" 2>/dev/null) || glob=""
+        (cd "$cfg_root" && for f in $glob; do [ -f "$f" ] && grep -E '^(- \[.\] |\| )' "$f" | grep -F -- "$row"; done) | head -5
+        [ ! -f "$cfg_root/CLAUDE.md" ] || cat "$cfg_root/CLAUDE.md"
+      fi
+    else
+      printf '\n### Project rules from target CLAUDE.md\nNo associated row.\n'
+      [ ! -f "$cfg_root/CLAUDE.md" ] || cat "$cfg_root/CLAUDE.md"
+    fi
+  } > "$tmp/project-rules.md"
   {
     cat "$here/../reviewer.md"
     printf '\n## Review materials\n'
     printf -- '- base: %s, head: %s, merge base: %s\n' "$base" "$head" "$mbase"
-    # Reviewer tool permissions match command prefixes such as Bash(git diff:*). Ask the reviewer to run commands directly from the working directory.
-    printf -- '- diff: git diff %s..%s (Read files in the merge preview working directory %s. Run git directly without -C or cd. Only commands starting with git diff, git log, git show or ls are allowed)\n' "$mbase" "$head" "$dir"
+    printf '%s\n' "$diff_line"
     printf -- '- PR: %s\n' "${title:-(untitled)}"
     [ -z "$body" ] || printf '\n### PR body (author submission report)\n%s\n' "$body"
     printf '\n### Draft verdict (mechanical gates)\n'
@@ -469,18 +491,7 @@ else
         printf '\n### %s output (last 60 lines)\n' "$g"; tail -60 "$o/output"
       fi
     done
-    if [ -n "$row" ]; then
-      printf '\n### Row and project rules from target brief.sh\n'
-      if bout=$("$lib/brief.sh" --root "$cfg_root" "$row" 2>/dev/null); then
-        printf '%s\n' "$bout" | sed -n '/^## Rows /,/^## Tests$/p' | sed '$d'
-      else
-        printf '(brief.sh failed. Only the original plan row follows. See rules in %s/CLAUDE.md)\n' "$cfg_root"
-        glob=$("$lib/ap-config.sh" --root "$cfg_root" "plan files" 2>/dev/null) || glob=""
-        (cd "$cfg_root" && for f in $glob; do [ -f "$f" ] && grep -E '^(- \[.\] |\| )' "$f" | grep -F -- "$row"; done) | head -5
-      fi
-    else
-      printf '\n### Project rules\nNo associated row. Target rules: %s/CLAUDE.md\n' "$cfg_root"
-    fi
+    cat "$tmp/project-rules.md"
   } > "$tmp/prompt.md"
   cp "$tmp/prompt.md" "$out/prompt-$label.md" 2>/dev/null || true
   rcmd="${reviewer_cmd:-$here/claude-reviewer.sh}"
@@ -492,6 +503,30 @@ else
     rev_why=$(jq -r '.reversible_why // (if .reversible == null then "Reviewer did not state whether the change is reversible" else "" end)' "$tmp/reply.json")
     jq '[(.findings // [])[] | {id: (.id // "?" | tostring), axis: (if (.axis == "spec" or .axis == "standards" or .axis == "gate" or .axis == "adversarial") then .axis else "spec" end), block: (.block == true), claim: (.claim // "(No description)"), where, evidence}]' "$tmp/reply.json" > "$tmp/findings.json" || echo '[]' > "$tmp/findings.json"
     cp "$tmp/reply.json" "$out/reply-$label.json" 2>/dev/null || true
+    if [ "$value" != ERROR ] && [ -n "$pr" ]; then
+      if [ -z "$history" ]; then
+        audit_note="Comment audit did not run because PR verdict history could not be read."
+      elif [ "$history" = '[]' ]; then
+        {
+          cat "$here/../comment-audit.md"
+          printf '\n## Review materials\n%s\n' "$diff_line"
+          cat "$tmp/project-rules.md"
+        } > "$tmp/audit-prompt.md"
+        if ! { (cd "$dir" && ALICE_REVIEW_MODE=comment-audit bash -c "$rcmd") < "$tmp/audit-prompt.md" > "$tmp/audit-reply.json" 2> "$tmp/audit-reply.err" &&
+           jq -cse --slurpfile review "$tmp/findings.json" '
+             select(length == 1) | .[0] | select(type == "array" and all(.[];
+               type == "object" and (.claim | type == "string" and test("\\S")) and
+               all(.where, .evidence; . == null or type == "string")))
+             | reduce .[] as $f ({findings: $review[0], next: 1};
+                 until(.next as $n | all(.findings[]; .id != "C\($n)"); .next += 1)
+                 | .next as $n
+                 | .findings += [($f | {id: "C\($n)", axis: "standards", block: false, claim, where, evidence, comment_audit: true})]
+                 | .next += 1)
+             | .findings' "$tmp/audit-reply.json" > "$tmp/combined-findings.json"; }; then
+          audit_note="Comment audit did not run because the auditor failed or returned invalid JSON."
+        fi
+      fi
+    fi
   else
     value=ERROR; note="Reviewer execution failed: $(tail -c 400 "$tmp/reply.err")"
   fi
@@ -536,6 +571,13 @@ if [ "$frc" -eq 2 ]; then
   [ "$frc" -ne 2 ] || die "Could not finalize the verdict: $(cat "$tmp/fin.err")"
 fi
 final=$(printf '%s\n' "$final" | tail -1)
+if [ -s "$tmp/combined-findings.json" ] && [ -z "$audit_note" ]; then
+  # Finalize the review before adding audit findings so the audit cannot affect the verdict.
+  if ! { jq --slurpfile found "$tmp/combined-findings.json" '.findings = $found[0]' "$final" > "$tmp/audited-final.json" &&
+         mv "$tmp/audited-final.json" "$final"; }; then
+    audit_note="Comment audit did not run to completion because its findings could not be recorded."
+  fi
+fi
 
 # With PASS and --merge-on-pass, merge only if the reviewed target is still the current tip.
 mstate=none; mnote=""
@@ -581,6 +623,15 @@ if [ "$qa_json" != null ]; then
       + "\n\n<sub>The QA report comes from the gate that runs PR code. The reviewer considers it alongside the code.</sub>"')
 fi
 
+finding_table() {
+  jq -r --argjson audit "$1" '
+    def cell: gsub("\\|"; "\\\\|") | gsub("[\r\n]"; " ");
+    .findings | map(select((.comment_audit == true) == $audit)) | select(length > 0)
+    | (if $audit then "\n#### Comment audit findings\n\n" else "\n" end) +
+      "| id | axis | blocking | finding | location |\n|---|---|---|---|---|\n" +
+      (map("| \(.id) | \(.axis) | \(if .block then "예" else "" end) | \(.claim | cell) | \(.where // "" | cell) |") | join("\n"))
+  ' "$final"
+}
 {
   printf '<!-- alice-verdict value=%s head=%s base=%s merge=%s -->\n' "$value" "$head" "$rbase" "$mstate"
   [ -z "$patch" ] || printf '<!-- alice-patch %s -->\n' "$patch"
@@ -592,10 +643,23 @@ fi
   jq -r 'if .gates.platforms then "- Gates: " + ([.gates.platforms | to_entries[] | "\(.key) check \(.value.check // "-") · acceptance \(.value.accept // "-")"] | join(" / ")) else "" end' "$final"
   jq -r 'if (.gates.check.ci // null) then "- CI: " + ([.gates.check.ci[] | "\(.name) \(.conclusion // .status)"] | join(", ")) else "" end' "$final"
   jq -r 'if .note and .note != .error then "\n\(.note)" else "" end' "$final"
-  jq -r 'if (.findings | length) > 0 then "\n| id | axis | blocking | finding | location |\n|---|---|---|---|---|\n" + ([.findings[] | "| \(.id) | \(.axis) | \(if .block then "예" else "" end) | \(.claim | gsub("\\|"; "\\\\|") | gsub("\n"; " ")) | \(.where // "" | gsub("\\|"; "\\\\|")) |"] | join("\n")) else "" end' "$final"
+  finding_table false
   [ -z "$qa_md" ] || printf '\n%s\n' "$qa_md"
   printf '\n<sub>This verdict applies to head %s. Pushing a new commit triggers another review.</sub>\n' "${head:0:12}"
 } > "$out/comment.md" || die "Could not write verdict comment"
+finding_table true > "$tmp/audit-table.md"
+if [ -s "$tmp/audit-table.md" ]; then
+  # Preserve the verdict comment when the audit would exceed GitHub's body limit.
+  comment_bytes=$(wc -c < "$out/comment.md"); audit_bytes=$(wc -c < "$tmp/audit-table.md")
+  if [ "$((comment_bytes + audit_bytes))" -le 65536 ]; then
+    cat "$tmp/audit-table.md" >> "$out/comment.md"
+  else
+    audit_note="Comment audit findings exceeded the PR comment size limit. See the final verdict artifact."
+  fi
+fi
+if [ -n "$audit_note" ] && [ "$(( $(wc -c < "$out/comment.md") + ${#audit_note} + 2 ))" -le 65536 ]; then
+  printf '\n%s\n' "$audit_note" >> "$out/comment.md"
+fi
 cp "$final" "$out/" || die "Could not stage final verdict"
 "$lib/redact.sh" "$out" "$publish" || die "Could not redact review artifacts"
 if [ "$dry" -eq 1 ] || [ -z "$pr" ]; then

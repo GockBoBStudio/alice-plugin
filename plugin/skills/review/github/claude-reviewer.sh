@@ -16,11 +16,23 @@ if [ "${1:-}" = --ping ]; then
   echo "claude -p did not answer. Check login via secrets.CLAUDE_CODE_OAUTH_TOKEN. Output:"; printf '%s\n' "$out" | head -20; exit 1
 fi
 adds=(); IFS=: read -r -a dirs <<< "${ALICE_REVIEW_ADD_DIRS:-}"; for a in ${dirs[@]+"${dirs[@]}"}; do [ -d "$a" ] && adds+=(--add-dir "$a"); done
-out=$(claude -p --setting-sources "" --strict-mcp-config ${adds[@]+"${adds[@]}"} \
+audit="${ALICE_REVIEW_MODE:-}"
+if [ "$audit" = comment-audit ]; then
+  schema=$(jq -c '{type, properties: {findings: .properties.findings}, required: ["findings"]}' <<< "$schema") || exit 2
+fi
+prompt() {
+  cat
+  if [ "$audit" = comment-audit ]; then
+    printf '\nPut the requested JSON array in the structured output findings field.\n'
+  fi
+}
+out=$(prompt | claude -p --setting-sources "" --strict-mcp-config ${adds[@]+"${adds[@]}"} \
   --allowedTools "Read" "Grep" "Glob" "Bash(git diff:*)" "Bash(git log:*)" "Bash(git show:*)" "Bash(ls:*)" \
   ${ALICE_REVIEW_MODEL:+--model "$ALICE_REVIEW_MODEL"} --output-format json --json-schema "$schema") || { printf '%s' "$out" | tail -c 2000 >&2; exit 1; }
-printf '%s' "$out" | jq -e 'if (.structured_output | type) == "object" then .structured_output
-  else (.result | if type == "string" then (capture("(?s)(?<j>\\{.*\\})").j | fromjson) else . end) end' ||
+printf '%s' "$out" | jq -e --arg mode "$audit" '
+  if (.structured_output | type) == "object" then .structured_output
+  else (.result | if type == "string" then (capture("(?s)(?<j>\\{.*\\})").j | fromjson) else . end) end
+  | if $mode == "comment-audit" then .findings else . end' ||
   { echo "Could not parse the reviewer response as JSON: $(printf '%s' "$out" | tail -c 1000)" >&2; exit 1; }
 }
 
