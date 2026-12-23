@@ -1011,6 +1011,11 @@ t_init-upgrade() {
   mkdir -p "$d/.github/workflows"
   good_md > "$d/CLAUDE.md"
   upgrade() { "$here/../../init/scripts/init.sh" --root "$d" --upgrade "$@" > "$preview" 2> "$sandbox/advice"; }
+  expect "Preview upgrade without an installed workflow" 0 "" upgrade
+  expect "Explain how finished rows are recorded" 0 "" grep -qF 'finished rows stay as [x]' "$sandbox/advice"
+  expect "Show the completion commit title" 0 "" grep -qF 'Record completion: <row>' "$sandbox/advice"
+  expect "Show the completion commit trailer" 0 "" grep -qF 'Row: <row>' "$sandbox/advice"
+  expect "Identify project checks that must accept both formats" 0 "" grep -qF 'Project plan checks, commit hooks and CI must accept both' "$sandbox/advice"
   cp "$templates/alice-review.yml" "$file"
   expect "Preview legacy upgrade without setup" 0 "" upgrade
   expect "Identify the single job" 0 "" grep -qx '.github/workflows/alice-review.yml: legacy' "$preview"

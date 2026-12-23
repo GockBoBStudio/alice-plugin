@@ -8,7 +8,9 @@ description: Set up autopilot and checks protecting design intent or upgrade an 
 Write review reports, PR verdict comments, final reports and questions in the user's language. If unknown, match the language of the plan rows.
 
 1. Run `scripts/detect.sh` in the project and work from `git_root`. Confirm the target repository if outside Git. Read `languages`, `build_tools`, `check_cmd`, `executor_tests`, `candidates` and `claude_sections`. For non-root modules combine manifest and CI commands into commands runnable from the root. Read existing `## autopilot` values with the sibling autopilot skill's `scripts/ap-config.sh`. Never source detection output in a shell.
-   - If `## autopilot` exists, skip first-time setup. Run `scripts/init.sh --upgrade` and relay retention advice and warnings. If no review workflow exists, go to step 6 only. For multiple matches, resolve which workflow to keep first.
+   - If `## autopilot` exists, skip first-time setup. Run `scripts/init.sh --upgrade` and relay the completion notice, retention advice and warnings.
+   - Before the first `pr-row.sh submit` after upgrading, inspect the project's plan checks, commit hooks and CI for assumptions about deleted rows or the old completion commit message. Propose any needed fixes as a diff so those checks accept finished rows marked `[x]` and commits titled `Record completion: <row>` with a `Row: <row>` trailer.
+   - If no review workflow exists, go to step 6 only. For multiple matches, resolve which workflow to keep first.
    - Compare legacy single-job with split. For unknown, ask which template to use and rerun with `--template split` or `--template hosted`. Show the diff with secrets redacted. Propose replacing the installed file in place, preserving required customizations. Verify split runner prerequisites per step 6 before switching. The user merges workflow changes.
    - Follow **QA** for the target template even when current, then stop.
 2. Look for design rules in code, existing checks and documentation. Include detected module or data examples for each candidate.

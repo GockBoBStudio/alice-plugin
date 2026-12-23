@@ -163,6 +163,10 @@ def review_upgrade():
 
 if args.upgrade:
     retention_advice()
+    print("Completion records in active plans: finished rows stay as [x]. "
+          "The completion commit is titled Record completion: <row> and has a Row: <row> trailer. "
+          "Project plan checks, commit hooks and CI must accept both the checked rows and the completion commit format.",
+          file=sys.stderr)
     protection_advice()
     review_upgrade()
     sys.exit(0)
