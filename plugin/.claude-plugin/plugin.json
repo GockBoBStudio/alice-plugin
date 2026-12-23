@@ -1,7 +1,7 @@
 {
   "$schema": "https://anthropic.com/claude-code/plugin.schema.json",
   "name": "alice",
-  "version": "0.9.3",
+  "version": "0.9.4",
   "description": "Work skill that advances plan rows, review skill that judges in a separate context, autopilot skill that runs both in sequence to complete a plan file, and the guard hook",
   "license": "MIT",
   "icon": "./.claude-plugin/icon.png",
