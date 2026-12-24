@@ -1219,7 +1219,20 @@ t_gh-split() {
   expect "Include macOS for GUI capabilities" 0 "linux macos" "$here/caps.sh" platforms gui-macos
   expect "Android uses Linux" 0 "linux" "$here/caps.sh" platforms android
   expect "Reject an unknown capability in a plan" 1 "Unknown capability \"windows\"" "$here/plan-lint.sh" --root "$d"
-  printf '#!/bin/bash\ncat >/dev/null\necho called >> "%s/ghs-rev-calls"\nif [ "${ALICE_REVIEW_MODE:-}" = comment-audit ]; then\n  echo '\''[{"claim":"Remove the redundant judge comment"}]'\''\nelse\n  printf "%%s" "$FAKE_REPLY"\nfi\n' "$sandbox" > "$fk"; chmod +x "$fk"
+  cat > "$fk" <<'REVIEWER'
+#!/bin/bash
+log="${0%/*}/ghs-rev-calls"
+if [ "${ALICE_REVIEW_MODE:-}" = comment-audit ]; then
+  cat >/dev/null
+  echo audit >> "$log"
+  echo '[{"claim":"Remove the redundant judge comment"}]'
+else
+  cat > "$log.prompt"
+  echo called >> "$log"
+  printf "%s" "$FAKE_REPLY"
+fi
+REVIEWER
+  chmod +x "$fk"
   mkdir -p "$fb"
   # The gh stub logs API arguments and stdin, generates fake SHAs, and reads QA branch fixtures.
   cat > "$fb/gh" <<GHEOF
@@ -1229,6 +1242,7 @@ GHEOF
   cat >> "$fb/gh" <<'GHEOF'
 a="$*"
 [ "$1 $2" != "pr view" ] || { cat "$S/ghs-view.json"; exit 0; }
+echo "$a" >> "$S/ghs-other-calls"
 case "$a" in
   "api "*check-runs*) cat "$S/ghs-ci" ;;
   "api repos/{owner}/{repo}"*) echo o/r ;;
@@ -1252,7 +1266,7 @@ GHEOF
       git -C "$d" checkout -q main && head=$(git -C "$d" rev-parse "srd-$1") && git -C "$d" worktree add -q --detach "$pv" "$base" &&
       git -C "$pv" merge -q --no-ff --no-edit --no-verify "$head" >/dev/null && echo "$base" > "$sandbox/ghs-base" &&
       jq -n --arg h "$head" --arg b "$base" --arg br "srd-$1" --slurpfile c "$sandbox/ghs-comments.json" \
-        '{headRefOid: $h, baseRefOid: $b, baseRefName: "main", headRefName: $br, title: "t", body: "", comments: $c[0]}' > "$sandbox/ghs-view.json"
+        '{headRefOid: $h, baseRefOid: $b, baseRefName: "main", headRefName: $br, title: "Upload report", body: "Verify upload counts", comments: $c[0]}' > "$sandbox/ghs-view.json"
   }
   run() { local m="$1"; shift; rm -f "$sandbox/ghs-rev-calls"; env PATH="$fb:$PATH" FAKE_REPLY="${FAKE_REPLY:-$pass}" "$g" "$m" --dir "$pv" --pr 5 --reviewer-cmd "$fk" --out "$o" "$@"; }
   gates() { rm -rf "$gs"; mkdir -p "$gs"; local p; for p in "$@"; do cp -R "$o/gate-$p" "$gs/$p"; done; }
@@ -1262,6 +1276,21 @@ GHEOF
   rm -f "$sandbox/ghs-gho"
   expect "Route iOS rows to the macOS gate as well" 0 "caps=ios" env GITHUB_OUTPUT="$sandbox/ghs-gho" "$g" route --dir "$pv" --head "$head" --base "$base" --branch srd-M1
   expect "Write macos=true to GITHUB_OUTPUT" 0 "macos=true" cat "$sandbox/ghs-gho"
+  local review="$o/review.json" digest
+  early_review() {
+    : > "$sandbox/review-output"
+    GITHUB_OUTPUT="$sandbox/review-output" run review || return 1
+    digest=$(sed -n 's/^review_sha256=//p' "$sandbox/review-output")
+    [ "$digest" = "$("$here/sha256.sh" "$review")" ]
+  }
+  combine() { run judge --gates "$gs" --review "$review" --review-sha256 "$digest"; }
+  n0=$(wc -l < "$d/.git/check-runs")
+  early_review || { echo "FAIL Early review or published digest"; fails=$((fails+1)); return; }
+  expect "Early prompt includes the PR title" 0 "- PR: Upload report" cat "$sandbox/ghs-rev-calls.prompt"
+  expect "Early prompt includes the author report" 0 "Verify upload counts" grep -A1 '^### PR body (author submission report)' "$sandbox/ghs-rev-calls.prompt"
+  expect "Early review only reads PR metadata and history" 0 "" test ! -s "$sandbox/ghs-other-calls"
+  expect "Early review leaves checks to the gates" 0 "" test "$(wc -l < "$d/.git/check-runs")" -eq "$n0"
+  expect "Early review includes the head, reply and nonblocking audit" 0 "true" jq -e --arg h "$head" '.schema == "alice-review/1" and .head == $h and .reply.value == "PASS" and .audit.findings[0].block == false' "$review"
   expect "Linux gate exits 0 after writing results" 0 "linux gate exit" run gate --platform linux
   expect "Publish a masked gate log" 0 "" grep -rqF 'TOKEN=[REDACTED]' "$o/gate-linux/runs"
   expect "No planted secret in gate artifacts" 1 "" grep -rq plantedValue "$o/gate-linux"
@@ -1274,7 +1303,18 @@ GHEOF
   expect "The macOS gate runs acceptance" 0 "0" jq -r '.gates.accept.exit' "$o/gate-macos/draft.json"
   expect "Omitting --platform yields a usage error" 2 "--platform" run gate
   gates linux macos
+  expect "Combine early PASS with both gates" 0 "Verdict PASS" combine
+  expect "No second reviewer or auditor" 0 "" test ! -e "$sandbox/ghs-rev-calls"
+  expect "Publish the early audit" 0 "Remove the redundant judge comment" cat "$o/comment.md"
+  jq '.skipped = "qa" | .reply = null | .audit.findings = []' "$review" > "$o/skipped"
+  FAKE_REPLY='{"value":"ESCALATE","note":"Review the scope","findings":[]}' expect "A skip alone cannot pass without QA or a reusable PASS" 10 "Verdict ESCALATE" run judge --gates "$gs" --review "$o/skipped" --review-sha256 "$("$here/sha256.sh" "$o/skipped")"
+  expect "Missing early review is ERROR" 3 "Verdict ERROR" run judge --gates "$gs" --review "$o/missing" --review-sha256 "$digest"
+  jq '.reply.note = "forged"' "$review" > "$o/forged"
+  jq '.head = "stale"' "$review" > "$o/stale"
+  expect "Reject a forged review" 3 "Verdict ERROR" run judge --gates "$gs" --review "$o/forged" --review-sha256 "$digest"
+  expect "Reject a stale head even with matching digest" 3 "Verdict ERROR" run judge --gates "$gs" --review "$o/stale" --review-sha256 "$("$here/sha256.sh" "$o/stale")"
   expect "Judge passes with both gate results" 0 "Verdict PASS" run judge --gates "$gs"
+  expect "Old judge form reviews inline" 0 "called" cat "$sandbox/ghs-rev-calls"
   expect "The split judge records the audit finding" 0 "| C1 | standards |  | Remove the redundant judge comment |" cat "$o/comment.md"
   expect "Comment shows the result of each gate" 0 "- Gates: linux check 0 · acceptance - / macos check - · acceptance 0" cat "$o/comment.md"
   expect "Put the patch fingerprint on the second verdict comment line" 0 "<!-- alice-patch " sed -n 2p "$o/comment.md"
@@ -1286,6 +1326,8 @@ GHEOF
   expect "Judge errors on a gate head mismatch" 3 "Verdict ERROR" run judge --gates "$gs"
   expect "Comment explains the head mismatch" 0 "do not match this review (head)" cat "$o/comment.md"
   gates linux macos; jq '.gates.accept.exit = 1' "$gs/macos/draft.json" > "$gs/m.t" && mv "$gs/m.t" "$gs/macos/draft.json"
+  expect "Failed acceptance overrides early PASS" 1 "Verdict FAIL" combine
+  expect "Failed acceptance needs no AI call" 0 "" test ! -e "$sandbox/ghs-rev-calls"
   expect "Failed macOS acceptance overrides a reviewer PASS" 1 "Verdict FAIL" run judge --gates "$gs"
   mkpr X1 || { echo "FAIL X1 PR"; fails=$((fails+1)); return; }
   expect "Warn about unknown capabilities and route to Linux only" 0 "macos=false" run route
@@ -1312,6 +1354,10 @@ GHEOF
   expect "Include the CI result line in the verdict comment" 0 "- CI: verify success, lint skipped" cat "$o/comment.md"
   printf '%s\n' '{"name":"verify","status":"completed","conclusion":"failure","url":"u1","started_at":"2026-01-01T00:00:00Z"}' \
     '{"name":"lint","status":"completed","conclusion":"success","url":"u2","started_at":"2026-01-01T00:00:00Z"}' > "$sandbox/ghs-ci"
+  FAKE_REPLY='{"value":"ESCALATE","note":"Needs a decision","findings":[]}' early_review || { echo "FAIL Early CI review"; fails=$((fails+1)); return; }
+  expect "CI failure overrides early ESCALATE" 1 "Verdict FAIL" combine
+  expect "Preserve the early reviewer rationale" 0 "Needs a decision" cat "$o/comment.md"
+  expect "Failed CI needs no AI call" 0 "" test ! -e "$sandbox/ghs-rev-calls"
   expect "A failing CI check yields FAIL" 1 "Verdict FAIL" run judge --gates "$gs"
   printf '%s\n' '{"name":"verify","status":"in_progress","conclusion":null,"url":"u1","started_at":"2026-01-01T00:00:00Z"}' > "$sandbox/ghs-ci"
   export GH_REVIEW_CI_WAIT=0
@@ -1330,12 +1376,16 @@ GHEOF
      {author: {login: "github-actions"}, body: ("<!-- alice-verdict value=PASS head=1111111111111111111111111111111111111111 base=1 merge=held-base -->\n<!-- alice-patch " + $p + " -->")}]' > "$sandbox/ghs-c.json"
   jq --slurpfile c "$sandbox/ghs-c.json" '.comments = $c[0]' "$sandbox/ghs-view.json" > "$sandbox/ghs-v.t" && mv "$sandbox/ghs-v.t" "$sandbox/ghs-view.json"
   FAKE_REPLY=x
+  early_review || { echo "FAIL Early reuse"; fails=$((fails+1)); return; }
+  expect "Early reuse skips AI" 0 "" test ! -e "$sandbox/ghs-rev-calls"
   expect "Reuse a trusted PASS for the same patch" 0 "Verdict PASS" run judge --gates "$gs"
   expect "Comment identifies the reused verdict" 0 "Reused reviewer verdict" cat "$o/comment.md"
   expect "Reusing a verdict skips the reviewer call" 0 "" test ! -e "$sandbox/ghs-rev-calls"
   jq '.comments |= map(select(.author.login == "someone"))' "$sandbox/ghs-view.json" > "$sandbox/ghs-v.t" && mv "$sandbox/ghs-v.t" "$sandbox/ghs-view.json"
   run judge --gates "$gs" >/dev/null 2>&1
   expect "A PASS comment from another account cannot bypass review" 0 "called" cat "$sandbox/ghs-rev-calls"
+  FAKE_REPLY="$pass" expect "A lost reusable PASS triggers inline review" 0 "Verdict PASS" combine
+  expect "Recheck after reuse disappears" 0 "called" cat "$sandbox/ghs-rev-calls"
   unset FAKE_REPLY
   # Acceptance equal to `check` is not run again. The judge takes CI's result for it.
   mkpr D1 || { echo "FAIL D1 PR"; fails=$((fails+1)); return; }
@@ -1366,6 +1416,9 @@ GHEOF
   rm -f "$sandbox/ghs-mark"
   mkpr I1 "printf '#!/bin/bash\ntouch $sandbox/ghs-mark\n' > intent-diff.sh" || { echo "FAIL I1 PR"; fails=$((fails+1)); return; }
   run gate --platform linux >/dev/null 2>&1; gates linux
+  early_review || { echo "FAIL Early intent review"; fails=$((fails+1)); return; }
+  expect "Intent diff still escalates early PASS" 10 "Verdict ESCALATE" combine
+  expect "Intent diff alone needs no inline review" 0 "" test ! -e "$sandbox/ghs-rev-calls"
   expect "Changing an intent check requires escalation" 10 "Verdict ESCALATE" run judge --gates "$gs"
   expect "Do not run intent-diff.sh from the PR" 0 "" test ! -e "$sandbox/ghs-mark"
   # QA requires both a verify field and qa setup. Gate writes the plan and judge reads the evidence.
@@ -1400,6 +1453,13 @@ EOF
   # Simulator-name generation must finish even when the runner ignores SIGPIPE.
   expect "Generate the simulator name even with SIGPIPE ignored" 0 "alice-e2e-qa-" perl -e 'alarm 10; $SIG{PIPE} = "IGNORE"; exec @ARGV' bash -c "$(grep -m1 '^ *sim="alice-e2e-qa-' "$qa"); echo \"\$sim\""
   gates linux; rm -f "$sandbox/ghs-api-x"
+  early_review || { echo "FAIL Early QA review"; fails=$((fails+1)); return; }
+  expect "Required QA defers both AI calls" 0 "" test ! -e "$sandbox/ghs-rev-calls"
+  expect "Record the QA skip without a verdict" 0 "true" jq -e '.skipped == "qa" and .reply == null' "$review"
+  expect "Required QA falls back to inline review" 0 "Verdict PASS" combine
+  expect "QA judge reviews once" 0 "" test "$(grep -cx called "$sandbox/ghs-rev-calls")" -eq 1
+  expect "QA judge audits once" 0 "" test "$(grep -cx audit "$sandbox/ghs-rev-calls")" -eq 1
+  rm -f "$sandbox/ghs-api-x"
   expect "Passing QA and reviewer PASS yield PASS" 0 "Verdict PASS" run judge --gates "$gs"
   expect "Give the reviewer the QA report marked as PR material" 0 "Hands-on AI QA report (PR data" cat "$o/prompt-Q1.md"
   expect "Give the reviewer absolute paths to the received screenshots" 0 "- Screenshot $(cd "$gs" && pwd -P)/linux/qa/shots/01-start.png: Initial screen" cat "$o/prompt-Q1.md"
