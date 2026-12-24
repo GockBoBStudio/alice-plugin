@@ -21,6 +21,7 @@
 - [ ] Configure `env setup` for dependency installation and `env doctor` as needed. Setup must be safe to repeat for new worktrees and after each target update.
 - [ ] Optionally set an absolute `check target` in seconds. `row-check.sh` also warns when checks slow significantly against their own baseline.
 - [ ] In PR mode, missing or `on` `serial prs` defers submission while another row is pr-pending (exit 31). Use `off` for concurrent reviews with multiple runners.
+- [ ] PR submission audits changed comments by default. Install and sign in to the Claude CLI or set ``- `submit audit`: `off` `` to disable it. A missing CLI or failed audit prints a warning and submission continues.
 - [ ] Optionally set `docs check` to replace setup, diagnostics and `check` for changes limited to documentation and plans. Identify Markdown treated as code with `code paths` globs. A value of `skip` passes without running a command. This shortcut is unused with `stamp check`. If commit hooks require check stamps, omit the shortcut or ensure its command writes the stamp.
   Projects control their own CI. Every job listed in `check runs` must start for every PR. Skip within steps and avoid `paths-ignore`. See [creating PR CI](../review/github/README.md#creating-pr-ci).
 - [ ] Follow [verdict rules](../review/verdict.md#environment-errors-and-missing-prerequisites) for failed setup, diagnostics and missing machine prerequisites.
