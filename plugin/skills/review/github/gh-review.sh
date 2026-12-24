@@ -37,11 +37,11 @@
 #         Exit 0 after writing results even if the gate failed. Exit 2 on write failure.
 #   review --out <directory>
 #         Write review.json (alice-review/1) and review_sha256 to GITHUB_OUTPUT without gates or GitHub writes.
-#   judge --gates <directory> [--review <review.json> --review-sha256 <job output>]
+#   judge --gates <directory> [--ci-job <caller job>] [--review <review.json> --review-sha256 <job output>]
 #         Read <directory>/<platform>/ and follow steps 4–6. Trust artifacts for execution exits and output only.
 #         Recompute capabilities, platforms, T1, intent diff, area, acceptance kind and approval against the target (review-gates.sh --results).
 #         Missing results or mismatched schema, head, base, rbase, merge or caps yield ERROR. If "check runs" is configured, poll those checks via GitHub
-#         for GH_REVIEW_CI_WAIT seconds (default 2700). A check failure supports FAIL. An unfinished or missing check yields ERROR.
+#         for GH_REVIEW_CI_WAIT seconds (default 2700). A check failure supports FAIL. A skipped, unfinished or missing check yields ERROR.
 #         Required interactive QA must finish on its platform. Missing, errored or blocked QA yields ERROR. Include the report as PR-side evidence
 #         in the reviewer prompt and link screenshots from alice-qa or the workflow artifact.
 #   redact-upload <source> <destination> [QA step outcome]
@@ -171,7 +171,7 @@ qa_rotate() {
 command -v jq >/dev/null || die "jq is required"
 
 dir="."; pr=""; head=""; base=""; base_ref=""; branch=""; title=""; body_file=""; out=""; reviewer_cmd=""; no_prep=""; merge_on_pass=0; dry=0
-mode=full; platform=""; gates=""; review_file=""; expected=""; supplied=0; early=0
+mode=full; platform=""; gates=""; ci_job=""; review_file=""; expected=""; supplied=0; early=0
 case "${1:-}" in route|gate|review|judge) mode="$1"; shift ;; esac
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -194,6 +194,9 @@ while [ $# -gt 0 ]; do
       if [ "$1" = --review ]; then review_file="${2:-}"; else expected="${2:-}"; fi
       shift; [ $# -eq 0 ] || shift ;;
     --gates) gates="${2:-}"; shift 2 ;;
+    --ci-job)
+      [ "$mode" = judge ] && [ -n "${2:-}" ] || die "Use --ci-job <caller job> with judge"
+      ci_job="$2"; shift 2 ;;
     *) die "Unknown argument $1" ;;
   esac
 done
@@ -394,14 +397,15 @@ if [ "$mode" = judge ]; then
     deadline=$(( $(date +%s) + ${GH_REVIEW_CI_WAIT:-2700} ))
     while :; do
       runs=$(gh api "repos/{owner}/{repo}/commits/$head/check-runs?per_page=100" --paginate --jq '.check_runs[] | {name, status, conclusion, url: .html_url, started_at}' 2>"$tmp/ci.err") &&
-        ci=$(printf '%s\n' "$runs" | jq -s -c --arg names "$ci_checks" '
-          ($names | split(";") | map(gsub("^\\s+|\\s+$"; "")) | map(select(. != ""))) as $ns
+        ci=$(printf '%s\n' "$runs" | jq -s -c --arg names "$ci_checks" --arg job "$ci_job" '
+          ($names | split(";") | map(gsub("^\\s+|\\s+$"; "")) | map(select(. != ""))
+           | if $job == "" then . else map($job + " / " + .) end) as $ns
           | [$ns[] as $n | ([.[] | select(.name == $n)] | sort_by(.started_at // "") | last) // {name: $n, status: "missing", conclusion: null, url: null}]') || ci='null'
       if [ "$ci" != null ] && [ "$(printf '%s' "$ci" | jq '[.[] | select(.status != "completed")] | length')" -eq 0 ]; then break; fi
       if [ "$(date +%s)" -ge "$deadline" ]; then
         if [ "$ci" = null ]; then addr "Could not read CI checks: $(tail -c 300 "$tmp/ci.err")"
         else addr "CI checks did not finish: $(printf '%s' "$ci" | jq -r '[.[] | select(.status != "completed") | "\(.name)(\(.status))"] | join(", ")')"; fi
-        ci='null'; break
+        break
       fi
       say "Waiting for CI checks: $(printf '%s' "$ci" | jq -r 'if . == null then "loading" else ([.[] | select(.status != "completed") | "\(.name)(\(.status))"] | join(", ")) end' 2>/dev/null)"
       sleep "${GH_REVIEW_CI_SLEEP:-30}"
@@ -409,13 +413,16 @@ if [ "$mode" = judge ]; then
   fi
   # Only failure supports FAIL. Conclusions such as cancellation, timeout or pending approval are ERROR.
   if [ "$ci" != null ]; then
-    other=$(printf '%s' "$ci" | jq -r '[.[] | select((.conclusion // "") as $c | ["success", "skipped", "neutral", "failure"] | index($c) | not) | "\(.name)(\(.conclusion))"] | join(", ")')
-    [ -z "$other" ] || { addr "CI checks finished without a pass or fail conclusion: $other"; ci='null'; }
+    skipped_checks=$(printf '%s' "$ci" | jq -r '[.[] | select(.status == "completed" and .conclusion == "skipped") | .name] | join(", ")')
+    other=$(printf '%s' "$ci" | jq -r '[.[] | select(.status == "completed") | select((.conclusion // "") as $c | ["success", "skipped", "neutral", "failure"] | index($c) | not) | "\(.name)(\(.conclusion))"] | join(", ")')
+    [ -z "$skipped_checks" ] || addr "CI checks were skipped: $skipped_checks. Run the job and skip inside a step."
+    [ -z "$other" ] || addr "CI checks finished without a pass or fail conclusion: $other"
+    [ -z "$jerr" ] || ci='null'
   fi
   [ "$missing_gate" -eq 0 ] || jerr+=$'\nCheck the gate upload step log for an Actions storage quota error.'
   # Merge execution results, preferring failures. Use acceptance from the gate that actually ran it.
   jq -s -c --arg jerr "$jerr" --argjson ci "$ci" --arg names "$ci_checks" --arg dedup "$dedup_cmd" '
-    def ciexit: if all($ci[]; .conclusion == "success" or .conclusion == "skipped" or .conclusion == "neutral") then 0 else 1 end;
+    def ciexit: if all($ci[]; .conclusion == "success" or .conclusion == "neutral") then 0 else 1 end;
     def pick(f): ([.[] | f | select(. != null and .external != true and .exit != 0)] | first) // ([.[] | f | select(. != null and .external != true)] | first) // null;
     {prep: pick(.gates.prep), doctor: pick(.gates.doctor),
      check: (if $names == "" then pick(.gates.check)
