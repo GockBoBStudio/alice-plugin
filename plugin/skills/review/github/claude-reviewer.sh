@@ -9,7 +9,7 @@ main() {
 set -u
 command -v claude >/dev/null || { echo "claude CLI is missing" >&2; exit 2; }
 command -v jq >/dev/null || { echo "jq is required" >&2; exit 2; }
-schema='{"type":"object","properties":{"value":{"type":"string","enum":["PASS","FAIL","ESCALATE","ERROR"]},"note":{"type":"string"},"reversible":{"type":"boolean"},"reversible_why":{"type":"string"},"findings":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"axis":{"type":"string"},"block":{"type":"boolean"},"claim":{"type":"string"},"where":{"type":"string"},"evidence":{"type":"string"}},"required":["id","axis","block","claim"]}}},"required":["value","note","reversible","reversible_why","findings"]}'
+schema='{"type":"object","properties":{"value":{"type":"string","enum":["PASS","FAIL","ESCALATE","ERROR"]},"note":{"type":"string"},"reversible":{"type":"boolean"},"reversible_why":{"type":"string"},"findings":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"axis":{"type":"string"},"block":{"type":"boolean"},"claim":{"type":"string"},"where":{"type":"string"},"evidence":{"type":"string"},"kind":{"type":"string"}},"required":["id","axis","block","claim"]}}},"required":["value","note","reversible","reversible_why","findings"]}'
 if [ "${1:-}" = --ping ]; then
   out=$(claude -p --setting-sources "" --strict-mcp-config "Reply with only ok" </dev/null 2>&1) || true
   [ "$(printf '%s' "$out" | tail -1 | tr -cd '[:alpha:]' | tr '[:upper:]' '[:lower:]')" = ok ] && exit 0
@@ -18,7 +18,9 @@ fi
 adds=(); IFS=: read -r -a dirs <<< "${ALICE_REVIEW_ADD_DIRS:-}"; for a in ${dirs[@]+"${dirs[@]}"}; do [ -d "$a" ] && adds+=(--add-dir "$a"); done
 audit="${ALICE_REVIEW_MODE:-}"
 if [ "$audit" = comment-audit ]; then
-  schema=$(jq -c '{type, properties: {findings: .properties.findings}, required: ["findings"]}' <<< "$schema") || exit 2
+  schema=$(jq -c '{type, properties: {findings: .properties.findings}, required: ["findings"]}
+    | .properties.findings.items |= (.properties.kind = {type: "string", enum: ["commented-out-code", "hidden-lint", "restatement", "excuse", "other"]}
+      | .required += ["kind", "evidence"])' <<< "$schema") || exit 2
 fi
 prompt() {
   cat

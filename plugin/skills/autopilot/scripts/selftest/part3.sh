@@ -891,6 +891,14 @@ case "$1 $2" in
   "run rerun") printf '%s\n' "$*" >> "$F/reruns" ;;
 esac
 SH
+  cat > "$FAKE_GH/bin/claude" <<'SH'
+#!/bin/bash
+cat > "$FAKE_GH/prompt"
+[ "$ALICE_REVIEW_MODE" = comment-audit ] || exit 1
+if [ -f "$FAKE_GH/block" ]; then exec perl -MPOSIX -e 'alarm 15; POSIX::pause()'; fi
+jq -e '{structured_output:{findings:.}}' "$FAKE_GH/reply"
+SH
+  chmod +x "$FAKE_GH/bin/claude"
   chmod +x "$FAKE_GH/bin/gh"
   local PATH="$FAKE_GH/bin:$PATH"
   rsh="$here/rowstate.sh --state-dir $sd"
@@ -903,6 +911,86 @@ SH
   sed 's/`github-pr`/`github`/' "$d/CLAUDE.md" > "$sandbox/bad.md"; mkdir -p "$sandbox/badcfg"; cp "$sandbox/bad.md" "$sandbox/badcfg/CLAUDE.md"
   expect "Reject invalid review environment values" 2 "review env" "$here/ap-config.sh" --root "$sandbox/badcfg" --check
   om=$(git -C "$o" rev-parse main)
+
+  local ad="$sandbox/audit" ao="$sandbox/audit.git" rows="$sandbox/audit-state/rows" r before
+  local submit=("$p" --root "$ad" --state-dir "$rows" submit)
+  pr_box "$ad" "$ao" || { echo "FAIL Could not create audit fixture"; fails=$((fails+1)); return; }
+  for r in P1 P2 P3 P4 P5 P6; do
+    pr_row "$ad" "$rows" "$r" || { echo "FAIL Could not create audit row $r"; fails=$((fails+1)); return; }
+    if [ "$r" = P5 ]; then
+      echo 'n = count // 2' > "$ad-$r/math.py"
+      echo 'git diff -- file' > "$ad-$r/show.sh"
+    else
+      echo 'echo ok # prints ok' >> "$ad-$r/$r.txt"
+    fi
+    git -C "$ad-$r" add -A && git -C "$ad-$r" commit -qm fixture ||
+      { echo "FAIL Could not commit fixture $r"; fails=$((fails+1)); return; }
+  done
+  echo 6 > "$FAKE_GH/next-pr"
+  jq -n '["restatement","hidden-lint","excuse","commented-out-code","other"] | to_entries |
+    map({id:"C\(.key)",kind:.value,claim:"Remove redundant text",where:"P1.txt:2",evidence:"prints ok"})' > "$FAKE_GH/reply"
+  before=$(git -C "$ad-P1" rev-parse HEAD)
+  expect "Stop for changed comments" 32 "Remove redundant text" "${submit[@]}" P1 --report "$rep"
+  expect "Audit leaves head unchanged" 0 "$before" git -C "$ad-P1" rev-parse HEAD
+  expect "No push on findings" 1 "" git -C "$ao" show-ref --verify --quiet refs/heads/ap-P1
+  expect "No PR calls on findings" 0 "" test ! -e "$FAKE_GH/calls"
+  expect "Reviewer receives the changed comment" 0 "prints ok" cat "$FAKE_GH/prompt"
+  expect "Unresolved findings still stop submission" 32 "dispatch.sh P1 --fix" "${submit[@]}" P1 --report "$rep"
+  sed 's/Remove redundant text/New opinion/' "$FAKE_GH/reply" > "$sandbox/new"
+  mv "$sandbox/new" "$FAKE_GH/reply"
+  local audit_state=("$here/rowstate.sh" --state-dir "$rows")
+  expect "Hand over P1 to a different executor" 0 "" "${audit_state[@]}" begin P1 status=in-progress branch=ap-P1 \
+    worktree="$ad-P1" base="$(git -C "$ad" rev-parse main)" executor=claude rework_count=1 started_at=2026-12-13T00:00:00Z
+  rm -f "$FAKE_GH/prompt"
+  expect "New opinions cannot stop rework" 0 "Opened PR" "${submit[@]}" P1 --report "$rep"
+  expect "Recheck only the four actionable kinds" 0 "" jq -Rse '
+    split("\n") | map(fromjson? | arrays | .[] | select(.where == "P1.txt:2") | .kind)
+    | sort == ["commented-out-code","excuse","hidden-lint","restatement"]
+  ' "$FAKE_GH/prompt"
+  expect "Recheck includes saved findings" 0 "Remove redundant text" cat "$FAKE_GH/prompt"
+  expect "Require a skip reason" 2 "" "${submit[@]}" P2 --report "$rep" --audit-skip " "
+  expect "Allow an override" 0 "Opened PR" "${submit[@]}" P2 --report "$rep" --audit-skip "required by policy"
+  expect "Publish the reason" 0 "required by policy" cat "$FAKE_GH/body"
+  echo '[]' > "$FAKE_GH/reply"
+  rm -f "$FAKE_GH/prompt"
+  expect "Submit after a clean audit" 0 "Opened PR" "${submit[@]}" P6 --report "$rep"
+  expect "Audit P6 on its first submission" 0 "P6.txt" cat "$FAKE_GH/prompt"
+  rm -f "$FAKE_GH/prompt"
+  for r in P2 P6; do
+    echo '# more changes' >> "$ad-$r/$r.txt"
+    expect "Commit fixture rework for $r" 0 "" git -C "$ad-$r" commit -qam rework
+    expect "Refresh PR for $r" 0 "Pushed PR" "${submit[@]}" "$r" --report "$rep"
+    expect "Keep prior audit result for $r" 0 "" test ! -e "$FAKE_GH/prompt"
+    if [ "$r" = P2 ]; then expect "Keep skip reason on edit" 0 "required by policy" cat "$FAKE_GH/body"; fi
+  done
+  rm -f "$FAKE_GH/reply"
+  expect "Warn and submit after reviewer failure" 0 "Warning" "${submit[@]}" P3 --report "$rep"
+  echo '[{"kind":"excuse","claim":"Fix the name","evidence":"prints ok"}]' > "$FAKE_GH/reply"
+  echo '# changed' >> "$ad-P3/P3.txt"
+  expect "Commit after audit failure" 0 "" git -C "$ad-P3" commit -qam retry
+  touch "$FAKE_GH/block"
+  expect "Bound a stuck reviewer and submit" 0 "timed out" env ALICE_SUBMIT_AUDIT_TIMEOUT=1 "${submit[@]}" P3 --report "$rep"
+  expect "Push despite timeout" 0 "$(git -C "$ad-P3" rev-parse HEAD)" git -C "$ao" rev-parse ap-P3
+  rm -f "$FAKE_GH/block"
+  echo '# retry' >> "$ad-P3/P3.txt"
+  expect "Commit after timeout" 0 "" git -C "$ad-P3" commit -qam retry
+  expect "Retry failed audit" 32 "Fix the name" "${submit[@]}" P3 --report "$rep"
+  expect "Abort fixture attempt" 0 "" "$here/abort-row.sh" --root "$ad-P3" --state-dir "$rows" P3 --discard-commits
+  expect "Restart fixture attempt" 0 "" "${audit_state[@]}" begin P3 status=in-progress branch=ap-P3 \
+    worktree="$ad-P3" base="$(git -C "$ad" rev-parse main)" executor=codex rework_count=0 started_at=2026-12-14T00:00:00Z
+  echo '# fresh' > "$ad-P3/P3.txt"
+  git -C "$ad-P3" add P3.txt
+  expect "Commit restarted fixture" 0 "" git -C "$ad-P3" commit -qm restart
+  echo '[{"kind":"restatement","claim":"Fresh opinion","evidence":"fresh"}]' > "$FAKE_GH/reply"
+  expect "Start a fresh audit after abort" 32 "Fresh opinion" "${submit[@]}" P3 --report "$rep"
+  rm -f "$FAKE_GH/prompt"
+  expect "Submit code without comments" 0 "Opened PR" "${submit[@]}" P5 --report "$rep"
+  expect "Ignore floor division and shell options" 0 "" test ! -e "$FAKE_GH/prompt"
+  sed -i.bak '/serial prs/a\
+- `submit audit`: `off`
+' "$ad/CLAUDE.md"
+  expect "Submit with audit off" 0 "Opened PR" "${submit[@]}" P4 --report "$rep"
+  expect "Disabled audit makes no reviewer call" 0 "" test ! -e "$FAKE_GH/prompt"
 
   # Submit records completion, pushes the row branch, and creates a pending PR.
   pr_row "$d" "$sd" P1 || { echo "FAIL Could not set up P1"; fails=$((fails+1)); return; }
@@ -917,6 +1005,7 @@ SH
   cp "$rep" "$sandbox/clean-report"
   echo "TOKEN=plantedValue" >> "$rep"
   expect "Open a PR after command acceptance without a legacy red record" 0 "Opened PR #7" "$p" --root "$d" --state-dir "$sd" submit P1 --report "$rep"
+  expect "No reviewer call without comments" 0 "" test ! -e "$FAKE_GH/prompt"
   tip=$(git -C "$d-P1" rev-parse HEAD)
   expect "The remote row branch points to the exact tip" 0 "$tip" git -C "$o" rev-parse ap-P1
   expect "Submission leaves remote main unchanged" 0 "$om" git -C "$o" rev-parse main
@@ -1260,7 +1349,7 @@ log="${0%/*}/ghs-rev-calls"
 if [ "${ALICE_REVIEW_MODE:-}" = comment-audit ]; then
   cat >/dev/null
   echo audit >> "$log"
-  echo '[{"claim":"Remove the redundant judge comment"}]'
+  echo '[{"claim":"Remove the redundant judge comment","kind":"restatement"}]'
 else
   cat > "$log.prompt"
   echo called >> "$log"
@@ -1325,7 +1414,7 @@ GHEOF
   expect "Early prompt includes the author report" 0 "Verify upload counts" grep -A1 '^### PR body (author submission report)' "$sandbox/ghs-rev-calls.prompt"
   expect "Early review only reads PR metadata and history" 0 "" test ! -s "$sandbox/ghs-other-calls"
   expect "Early review leaves checks to the gates" 0 "" test "$(wc -l < "$d/.git/check-runs")" -eq "$n0"
-  expect "Early review includes the head, reply and nonblocking audit" 0 "true" jq -e --arg h "$head" '.schema == "alice-review/1" and .head == $h and .reply.value == "PASS" and .audit.findings[0].block == false' "$review"
+  expect "Early review includes the head, reply and nonblocking audit" 0 "true" jq -e --arg h "$head" '.schema == "alice-review/1" and .head == $h and .reply.value == "PASS" and .audit.findings[0].block == false and .audit.findings[0].kind == "restatement"' "$review"
   expect "Linux gate exits 0 after writing results" 0 "linux gate exit" run gate --platform linux
   expect "Publish a masked gate log" 0 "" grep -rqF 'TOKEN=[REDACTED]' "$o/gate-linux/runs"
   expect "No planted secret in gate artifacts" 1 "" grep -rq plantedValue "$o/gate-linux"
@@ -1347,6 +1436,9 @@ GHEOF
   expect "Combine early PASS with both gates" 0 "Verdict PASS" combine
   expect "No second reviewer or auditor" 0 "" test ! -e "$sandbox/ghs-rev-calls"
   expect "Publish the early audit" 0 "Remove the redundant judge comment" cat "$o/comment.md"
+  jq 'del(.audit.findings[].kind)' "$review" > "$o/kindless"
+  expect "An early review without a kind still passes" 0 "Verdict PASS" run judge --gates "$gs" --review "$o/kindless" --review-sha256 "$("$here/sha256.sh" "$o/kindless")"
+  expect "Its audit finding is shown as other" 0 "| C1 | standards |  | Remove the redundant judge comment |  | other |" cat "$o/comment.md"
   jq '.skipped = "qa" | .reply = null | .audit.findings = []' "$review" > "$o/skipped"
   FAKE_REPLY='{"value":"ESCALATE","note":"Review the scope","findings":[]}' expect "A skip alone cannot pass without QA or a reusable PASS" 10 "Verdict ESCALATE" run judge --gates "$gs" --review "$o/skipped" --review-sha256 "$("$here/sha256.sh" "$o/skipped")"
   expect "Missing early review is ERROR" 3 "Verdict ERROR" run judge --gates "$gs" --review "$o/missing" --review-sha256 "$digest"
@@ -1357,7 +1449,7 @@ GHEOF
   expect "Reject a stale head even with matching digest" 3 "Verdict ERROR" run judge --gates "$gs" --review "$o/stale" --review-sha256 "$("$here/sha256.sh" "$o/stale")"
   expect "Judge passes with both gate results" 0 "Verdict PASS" run judge --gates "$gs"
   expect "Old judge form reviews inline" 0 "called" cat "$sandbox/ghs-rev-calls"
-  expect "The split judge records the audit finding" 0 "| C1 | standards |  | Remove the redundant judge comment |" cat "$o/comment.md"
+  expect "The split judge records the audit finding" 0 "| C1 | standards |  | Remove the redundant judge comment |  | restatement |" cat "$o/comment.md"
   expect "Comment shows the result of each gate" 0 "- Gates: linux check 0 · acceptance - / macos check - · acceptance 0" cat "$o/comment.md"
   expect "Put the patch fingerprint on the second verdict comment line" 0 "<!-- alice-patch " sed -n 2p "$o/comment.md"
   gates linux
@@ -1645,6 +1737,15 @@ EOF
   printf '#!/bin/bash\necho "Error: still starting" >&2; exit 1\n' > "$fax/axe"
   expect "qa-screen-ios.sh: ui exits 1 when AXe fails" 1 "" sh -c 'PATH="$1:$PATH" ALICE_QA_SIM_UDID=ABC-123 "$2" ui 2>/dev/null' _ "$fax" "$here/../../review/github/qa-screen-ios.sh"
   expect "qa-screen-ios.sh: reject unknown key names" 2 "" sh -c 'ALICE_QA_SIM_UDID=ABC-123 "$1" key 99 2>/dev/null' _ "$here/../../review/github/qa-screen-ios.sh"
+  # The early review asks about a row without verify, and the judge keeps the recorded finding.
+  printf '%s\n' '- [ ] N1 No verify row — accept: true — depends: none — area: N1.txt' >> "$d/docs/plans/plan_s.md"
+  (cd "$d" && ./check.sh >/dev/null) && git -C "$d" commit -qam "N1 row" && mkpr N1 || { echo "FAIL N1 PR"; fails=$((fails+1)); return; }
+  FAKE_REPLY='{"value":"PASS","note":"","reversible":true,"reversible_why":"","findings":[{"id":"S1","axis":"spec","block":true,"claim":"Settings screen lacks verify","kind":"missing-verify"}]}' early_review ||
+    { echo "FAIL Early missing-verify review"; fails=$((fails+1)); return; }
+  expect "The early prompt asks about the missing verify field" 0 "" grep -qxF "## Missing hands-on QA" "$sandbox/ghs-rev-calls.prompt"
+  run gate --platform linux >/dev/null 2>&1; gates linux; rm -f "$o"/*.final.json
+  expect "The judge passes with the recorded finding" 0 "Verdict PASS" combine
+  expect "The split verdict keeps missing-verify as nonblocking" 0 "missing-verify false" sh -c 'jq -r ".findings[] | select(.id == \"S1\") | \"\(.kind) \(.block)\"" "$1"/*.final.json' _ "$o"
   # Check that the judge step treats ESCALATE as success and the gate job has no token.
   local yml="$here/../../review/github/alice-review-split.yml" wf="$sandbox/wfs" step
   rm -rf "$wf"; mkdir -p "$wf/plugin/skills/review/github"
@@ -1857,7 +1958,7 @@ if [ "${ALICE_REVIEW_MODE:-}" = comment-audit ]; then
     jq -n '[{claim: ("x" * 140000)}]'
     exit
   fi
-  reply='[{"id":"S1","axis":"spec","block":true,"claim":"Remove the redundant comment","where":"H1.txt:2"}]'
+  reply='[{"id":"S1","axis":"spec","block":true,"claim":"Remove the redundant comment","where":"H1.txt:2","kind":"hidden-lint"},{"claim":"Unlisted kind","kind":"style"},{"claim":"No kind"}]'
   printf '%s' "${FAKE_AUDIT_REPLY:-$reply}"
   exit "${FAKE_AUDIT_EXIT:-0}"
 fi
@@ -1884,7 +1985,8 @@ REVIEWER
   expect "The verdict draft has no judgment items" 0 "0 docs/plans/plan_h.md" sh -c 'ls -t "$1"/*.final.json | head -1 | xargs jq -r "\"\(.needs_judgment | length) \(.gates.changeset.row_record[0] // .row_record[0] // \"?\")\""' _ "$o"
   expect "Check the verdict marker value, head, and merge status" 0 "<!-- alice-verdict value=PASS head=$head base=$base merge=off -->" grep -F "alice-verdict" "$sandbox/ghp-calls" "$o/comment.md"
   expect "A comment audit finding does not block the merge" 0 "merge merged" run --merge-on-pass
-  expect "The verdict comment includes the normalized audit finding" 0 "| C1 | standards |  | Remove the redundant comment | H1.txt:2 |" cat "$o/comment.md"
+  expect "The verdict comment includes the normalized audit finding" 0 "| C1 | standards |  | Remove the redundant comment | H1.txt:2 | hidden-lint |" cat "$o/comment.md"
+  expect "The final verdict keeps a known kind and turns unknown or missing into other" 0 "hidden-lint other other" jq -r '[.findings[].kind] | join(" ")' "$o/"*.final.json
   expect "The final verdict records the nonblocking audit finding" 0 "PASS C1 standards false" jq -r '"\(.value) \(.findings[0].id) \(.findings[0].axis) \(.findings[0].block)"' "$o/"*.final.json
   expect "The audit uses the same fixed diff" 0 "git diff $base..$head" cat "$sandbox/ghp-audit-prompt"
   expect "The audit receives the target row" 0 '- [ ] H1 Command row' cat "$sandbox/ghp-audit-prompt"

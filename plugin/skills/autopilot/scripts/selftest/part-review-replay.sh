@@ -56,9 +56,10 @@ range=$(sed -n 's/^- diff: git diff \([0-9a-f.]*\) .*/\1/p' "$RR/prompt")
 added=$(git diff "$range" | sed -n 's/^+\([^+].*\)/\1/p' | head -1)
 if [ "${ALICE_REVIEW_MODE:-}" = comment-audit ]; then
   [ "${RR_MODE:-}" != audit-fail ] || { echo not-json; exit 0; }
-  jq -nc --arg a "$added" '[{claim: ("Remove comment near " + $a), where: "a:1"}]'
+  jq -nc --arg a "$added" '[{claim: ("Remove comment near " + $a), where: "a:1", kind: "restatement"}]'
 else
   [ "${RR_MODE:-}" != error ] || { echo boom >&2; exit 1; }
+  [ "${RR_MODE:-}" != missing-verify ] || { echo '{"value":"PASS","note":"","findings":[{"axis":"spec","block":true,"claim":"screen","kind":"missing-verify"}]}'; exit 0; }
   jq -nc --arg a "$added" '{value: "FAIL", note: "", findings: [{id: "S1", axis: "spec", block: true, claim: $a, where: "a:1", evidence: "diff"}, {axis: "odd", claim: "note"}]}'
 fi
 REVIEWER
@@ -70,10 +71,10 @@ REVIEWER
 
   expect "A merged PR with a past verdict is replayed with a privacy warning" 0 "can contain private code" rr --out "$d/seven.jsonl" 7
   expect "Review and audit findings are written with an empty label" 0 \
-    '[7,"spec",true,"merged-change","a:1","diff",""]
-[7,"spec",false,"note",null,null,""]
-[7,"comment-audit",false,"Remove comment near merged-change","a:1",null,""]' \
-    lines '[.pr, .axis, .block, .claim, .where, .evidence, .label]' "$d/seven.jsonl"
+    '[7,"spec",true,null,"merged-change","a:1","diff",""]
+[7,"spec",false,null,"note",null,null,""]
+[7,"comment-audit",false,"restatement","Remove comment near merged-change","a:1",null,""]' \
+    lines '[.pr, .axis, .block, .kind, .claim, .where, .evidence, .label]' "$d/seven.jsonl"
   expect "The output is private to the user" 0 "-rw-------" ls -l "$d/seven.jsonl"
   expect "Only PR metadata is read from GitHub" 0 "pr view 7 --json headRefOid" cat "$d/gh-calls"
   expect "No other gh call reaches GitHub" 1 "" grep -v '^pr view [0-9]* --json headRefOid,' "$d/gh-calls"
@@ -89,13 +90,20 @@ REVIEWER
   RR_MODE=error expect "A failed reviewer is not reported as no findings" 1 "The reviewer returned ERROR" rr --out "$d/error.jsonl" 8
   RR_MODE=audit-fail expect "A failed audit is reported" 1 "Comment audit did not run" rr --out "$d/audit.jsonl" 8
   expect "Review findings survive a failed audit" 0 '2' jq -s length "$d/audit.jsonl"
+  RR_MODE=missing-verify expect "A missing-verify finding is replayed" 0 "findings" rr --out "$d/verify.jsonl" 8
+  expect "It keeps its kind and never blocks" 0 '["spec",false,"missing-verify"]' lines 'select(.axis == "spec") | [.axis, .block, .kind]' "$d/verify.jsonl"
   expect "No preview worktree is left behind" 0 "" test "$(git -C "$repo" worktree list | wc -l)" -eq "$n"
 
   jq -nc '(["spec",true,"wrong"], ["spec",true,"right"], ["spec",true,"right"], ["spec",true,"right"], ["spec",true,""],
     ["comment-audit",false,""]) | {axis: .[0], block: .[1], label: .[2]}' > "$d/labeled.jsonl"
+  printf '%s\n' '{"axis":"comment-audit","kind":"excuse","block":false,"label":"wrong"}' \
+    '{"axis":"comment-audit","kind":"other","block":false,"label":"right"}' >> "$d/labeled.jsonl"
   expect "The summary rates each finding kind over labeled lines" 0 \
-    "comment-audit nonblocking: false positive rate - (0 wrong of 0 labeled, 1 unlabeled)
+    "comment-audit excuse nonblocking: false positive rate 100% (1 wrong of 1 labeled, 0 unlabeled)
+comment-audit other nonblocking: false positive rate 0% (0 wrong of 1 labeled, 1 unlabeled)
 spec blocking: false positive rate 25% (1 wrong of 4 labeled, 1 unlabeled)" "$script" --summary "$d/labeled.jsonl"
+  echo '{"axis":"spec","kind":"missing-verify","block":false,"label":"wrong"}' > "$d/verify-labeled.jsonl"
+  expect "The summary rates missing-verify apart" 0 "spec missing-verify nonblocking: false positive rate 100%" "$script" --summary "$d/verify-labeled.jsonl"
   echo '{"axis":"spec","block":true,"label":"wrnog"}' >> "$d/labeled.jsonl"
   expect "An unknown label is rejected" 2 "Could not read the labeled file" "$script" --summary "$d/labeled.jsonl"
   expect "An output path is required" 2 "--out" rr 7

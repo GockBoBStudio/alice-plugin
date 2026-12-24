@@ -45,6 +45,7 @@ quota unknown	optional	allow (default) or hold. With hold, executors without a q
 check target	optional	Positive check duration in seconds above which to warn.	600
 review accounts	optional	Space-separated trusted GitHub verdict authors (default github-actions).	github-actions
 serial prs	optional	on or off (default on). When on, defer submission while another PR is pending.	off
+submit audit	optional	on or off (default on). Audit changed comments before PR submission.	off
 review env	optional	local (default) or github-pr for review and merge through GitHub.	github-pr
 check runs	optional	Semicolon-separated CI check run names used instead of rerunning check in PR review.	verify; verify-linux
 qa setup	optional	Start the app for rows with verify. Runs in the background until QA ends.	npm run preview -- --port 4173
@@ -64,7 +65,7 @@ valid() {
   case "$k" in
     "qa url") case "$v" in http://?*|https://?*) case "$v" in *[[:space:]]*) return 1 ;; esac ;; *) return 1 ;; esac ;;
     "time limit"|"check target"|"qa timeout"|"max rows"|"max parallel") case "$v" in *[!0-9]*) return 1 ;; esac; [ "$v" -gt 0 ] ;;
-    "codex rules"|"parallel"|"serial prs") [ "$v" = "on" ] || [ "$v" = "off" ] ;;
+    "codex rules"|"parallel"|"serial prs"|"submit audit") [ "$v" = "on" ] || [ "$v" = "off" ] ;;
     "review env") [ "$v" = "local" ] || [ "$v" = "github-pr" ] ;;
     "quota unknown") [ "$v" = "allow" ] || [ "$v" = "hold" ] ;;
     "check runs") printf '%s;' "$v" | awk 'BEGIN { RS = ";" } { gsub(/^[ \t\n]+|[ \t\n]+$/, "") } $0 == "" { bad = 1 } END { exit bad || NR == 0 }' ;;

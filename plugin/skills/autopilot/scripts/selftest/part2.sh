@@ -1136,6 +1136,14 @@ t_gh-review() {
   printf 'Row: G2\n' > "$sandbox/gh-body2.md"
   expect "Keep the reviewer credential out of the PR gate" 0 "Acceptance command exit 0" sh -c 'env CLAUDE_CODE_OAUTH_TOKEN=stub-credential FAKE_REPLY="{\"value\":\"PASS\",\"note\":\"\",\"reversible\":true,\"findings\":[]}" "$1" --dir "$2" --head "$3" --base "$4" --branch feature/x --body-file "$5" --dry-run --reviewer-cmd "$6" --out "$7" >/dev/null && ls -t "$7"/*.final.json | head -1 | xargs jq -r "\"Acceptance \(.gates.accept.kind) exit \(.gates.accept.exit)\""' _ "$g" "$pv" "$head" "$base" "$sandbox/gh-body2.md" "$fk" "$o"
   expect "Pass the credential to the reviewer" 0 "stub-credential" cat "$sandbox/fake-tok"
+  # The default reviewer's output schema, read from the claude call.
+  local cr="$here/../../review/github/claude-reviewer.sh" cb="$sandbox/gh-claude"
+  mkdir -p "$cb"
+  printf '#!/bin/bash\ncat >/dev/null\nwhile [ $# -gt 1 ]; do [ "$1" != --json-schema ] || printf "%%s" "$2" > "$(dirname "$0")/schema"; shift; done\necho %s\n' "'{\"structured_output\":{\"findings\":[]}}'" > "$cb/claude"; chmod +x "$cb/claude"
+  expect "The review call runs the default reviewer" 0 "findings" sh -c 'echo p | env -u ALICE_REVIEW_MODE PATH="$1:$PATH" "$2"' _ "$cb" "$cr"
+  expect "The review schema declares kind as an optional string" 0 '{"type":"object","properties":{"value":{"type":"string","enum":["PASS","FAIL","ESCALATE","ERROR"]},"note":{"type":"string"},"reversible":{"type":"boolean"},"reversible_why":{"type":"string"},"findings":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"axis":{"type":"string"},"block":{"type":"boolean"},"claim":{"type":"string"},"where":{"type":"string"},"evidence":{"type":"string"},"kind":{"type":"string"}},"required":["id","axis","block","claim"]}}},"required":["value","note","reversible","reversible_why","findings"]}' cat "$cb/schema"
+  expect "The audit call runs the default reviewer" 0 "[]" sh -c 'echo p | env ALICE_REVIEW_MODE=comment-audit PATH="$1:$PATH" "$2"' _ "$cb" "$cr"
+  expect "The audit schema limits kind and requires kind and evidence" 0 '[["commented-out-code","hidden-lint","restatement","excuse","other"],["id","axis","block","claim","kind","evidence"]]' jq -c '.properties.findings.items | [.properties.kind.enum, .required]' "$cb/schema"
   expect "Review a PR without a tracked row" 0 "pr-local" sh -c 'env FAKE_REPLY="{\"value\":\"PASS\",\"note\":\"\",\"reversible\":true,\"findings\":[]}" "$1" --dir "$2" --head "$3" --base "$4" --branch feature/x --dry-run --reviewer-cmd "$5" --out "$6" >/dev/null; ls "$6/verdicts"' _ "$g" "$pv" "$head" "$base" "$fk" "$o"
   # T1 paths require a user decision even if the reviewer calls the change reversible.
   local pv3="$sandbox/gh-pv3" h3
@@ -1171,6 +1179,39 @@ t_gh-review() {
   sed -i.bak 's/"pr comment") exit 1 ;; //' "$fb2/gh" && rm -f "$fb2/gh.bak"
   expect "ESCALATE with auto-merge still enabled yields ERROR (3)" 3 "Could not disable auto-merge" env PATH="$fb2:$PATH" FAKE_REPLY='{"value":"ESCALATE","note":"Decision needed","reversible":true,"findings":[]}' "$g" --dir "$pv" --pr 9 --reviewer-cmd "$fk" --out "$o"
   git -C "$d" worktree remove --force "$pv"
+  # Rows without a verify field are asked about visible changes only when QA is configured.
+  local asked='## Missing hands-on QA' mv='{"id":"S1","axis":"spec","block":true,"claim":"Settings screen lacks verify","kind":"missing-verify"}' pv4="$sandbox/gh-mv-pv" cfg h4 b4
+  # verify_prompt <setting> <branch>: Review a preview of the current main and leave the prompt in fake-prompt.md.
+  verify_prompt() {
+    b4=$(git -C "$d" rev-parse main); rm -f "$sandbox/fake-prompt.md"
+    git -C "$d" worktree remove --force "$pv4" >/dev/null 2>&1
+    git -C "$d" worktree add -q --detach "$pv4" "$b4" && git -C "$pv4" merge -q --no-ff --no-edit --no-verify "$head" >/dev/null || return 1
+    env FAKE_REPLY="${reply:-}" "$g" --dir "$pv4" --head "$head" --base "$b4" --branch "$1" --dry-run --reviewer-cmd "$fk" --out "$o" >/dev/null 2>&1
+    [ -f "$sandbox/fake-prompt.md" ]
+  }
+  printf '%s\n' '- [ ] V1 Verified row — accept: true — depends: none — area: G1.txt — verify: Open the page' >> "$d/docs/plans/plan_gh.md"
+  (cd "$d" && ./check.sh >/dev/null) && git -C "$d" commit -qam "Verified row" || { echo "FAIL Could not add the verified row"; fails=$((fails+1)); return; }
+  verify_prompt srd-G1
+  expect "No QA setup leaves the prompt without the verify question" 1 "" grep -qF "missing-verify" "$sandbox/fake-prompt.md"
+  cp "$d/CLAUDE.md" "$sandbox/gh-claude.md"
+  for cfg in 'qa setup' 'qa setup ios'; do
+    cp "$sandbox/gh-claude.md" "$d/CLAUDE.md"
+    mr_cfg "$d" -e '$a\
+- `'"$cfg"'`: `true`' || { echo "FAIL Could not configure $cfg"; fails=$((fails+1)); return; }
+    verify_prompt srd-G1
+    expect "$cfg asks about a row without verify" 0 "" grep -qxF "$asked" "$sandbox/fake-prompt.md"
+  done
+  verify_prompt srd-V1
+  expect "A row with verify is not asked" 1 "" grep -qF "missing-verify" "$sandbox/fake-prompt.md"
+  verify_prompt feature/x
+  expect "A PR without a row is not asked" 1 "" grep -qF "missing-verify" "$sandbox/fake-prompt.md"
+  rm -f "$o"/*.final.json
+  reply='{"value":"PASS","note":"","reversible":true,"findings":['"$mv"']}' verify_prompt srd-G1
+  expect "A missing-verify finding only records" 0 "PASS missing-verify false" sh -c 'jq -r "\"\(.value) \(.findings[0].kind) \(.findings[0].block)\"" "$1"/*.final.json' _ "$o"
+  rm -f "$o"/*.final.json
+  reply='{"value":"FAIL","note":"","reversible":true,"findings":['"$mv"',{"id":"S2","axis":"spec","block":true,"claim":"Broken","kind":"other","evidence":"cmd"}]}' verify_prompt srd-G1
+  expect "Other findings stay blocking and carry no kind" 0 "FAIL false:true true:false" sh -c 'jq -r "\"\(.value) \([.findings[] | \"\(.block):\(has(\"kind\"))\"] | join(\" \"))\"" "$1"/*.final.json' _ "$o"
+  git -C "$d" worktree remove --force "$pv4" >/dev/null 2>&1 || true
 }
 
 t_verdict-sink() {

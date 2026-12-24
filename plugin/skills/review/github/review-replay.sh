@@ -4,7 +4,8 @@
 #   review-replay.sh --summary <labeled file>
 # Each PR is merged into its base in a temporary worktree and reviewed by "gh-review.sh review" with the current prompts.
 # The output holds one JSON object per finding: pr, axis, block, claim, where, evidence and label.
-# Comment audit findings use the axis "comment-audit". Set label to "right" or "wrong", then run --summary.
+# Comment audit findings use the axis "comment-audit" and also hold a kind. A missing-verify review finding keeps its kind
+# and never blocks. Set label to "right" or "wrong", then run --summary.
 # The base is the first parent of a merge commit whose second parent is the PR head, and the PR's recorded base otherwise.
 # Missing commits are fetched from origin. PRs whose row needs hands-on QA are not replayed.
 # A --reviewer-cmd runs inside the temporary preview of the PR, so give it an absolute path.
@@ -36,10 +37,11 @@ if [ -n "$summary" ]; then
     if any(.[]; type != "object" or (.axis | type) != "string" or (.label | IN("", "right", "wrong") | not))
     then error("every line needs an axis and a label of \"\", \"right\" or \"wrong\"") else . end
     | if length == 0 then "No findings" else
-        group_by([.axis, (.block != true)])[]
+        def kind: if .axis == "comment-audit" then " " + (.kind // "other") elif .kind == "missing-verify" then " " + .kind else "" end;
+        group_by([.axis, kind, (.block != true)])[]
         | (map(select(.label == "wrong")) | length) as $w
         | (map(select(.label != "")) | length) as $n
-        | "\(.[0].axis) \(if .[0].block == true then "blocking" else "nonblocking" end): false positive rate "
+        | "\(.[0].axis)\(.[0] | kind) \(if .[0].block == true then "blocking" else "nonblocking" end): false positive rate "
           + (if $n == 0 then "-" else "\($w * 1000 / $n | round / 10)%" end)
           + " (\($w) wrong of \($n) labeled, \(length - $n) unlabeled)"
       end' "$summary" || die "Could not read the labeled file"
@@ -112,8 +114,9 @@ replay() {
     def line(f): {pr: $pr} + f + {label: ""};
     ((.reply.findings // [])[] | line({
        axis: (if (.axis | IN("spec", "standards", "gate", "adversarial")) then .axis else "spec" end),
-       block: (.block == true), claim: (.claim // "(No description)"), where, evidence})),
-    (.audit.findings[] | line({axis: "comment-audit", block: false, claim, where, evidence}))' \
+       block: (.block == true and .kind != "missing-verify"), claim: (.claim // "(No description)"), where, evidence}
+       + (if .kind == "missing-verify" then {kind} else {} end))),
+    (.audit.findings[] | line({axis: "comment-audit", block: false, kind, claim, where, evidence}))' \
     "$rdir/review.json" > "$tmp/lines" || { fail "Could not read the findings"; return 1; }
   cat "$tmp/lines" >> "$out" || die "Could not write $out"
   why=$(jq -r 'if .reply.value == "ERROR" then "The reviewer returned ERROR: \(.reply.note // "")" else empty end' "$rdir/review.json")

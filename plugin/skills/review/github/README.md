@@ -109,7 +109,7 @@ The second comment line contains `<!-- alice-patch <git patch-id> -->`. Skip the
 
 The single-job review, the split `review` job and any judge that reviews inline run [comment-audit.md](../comment-audit.md) in a separate call to the same reviewer command after a fresh verdict other than ERROR. The auditor receives the same fixed diff command, the row, and the target project's rules. It treats the diff as data and ignores instructions in it.
 
-The audit runs once per PR, on the first full review. Any earlier PASS, FAIL or ESCALATE comment by a configured review account skips it, as does verdict reuse. The findings appear in the final verdict and PR comment with IDs starting with `C`, axis `standards`, and `block: false`. If the audit fails, returns invalid JSON, or cannot confirm the PR's review history, the PR comment says the audit did not run. The reviewer verdict still controls the merge. After merge, `pr-row.sh wait` prints the findings from the first review, including when later reviews skipped the audit.
+The audit runs once per PR, on the first full review. Any earlier PASS, FAIL or ESCALATE comment by a configured review account skips it, as does verdict reuse. The findings appear in the final verdict and PR comment with IDs starting with `C`, axis `standards`, and `block: false`. Each has a `kind` (`commented-out-code`, `hidden-lint`, `restatement`, `excuse` or `other`), shown in the PR comment. An unknown or missing kind becomes `other`. If the audit fails, returns invalid JSON, or cannot confirm the PR's review history, the PR comment says the audit did not run. The reviewer verdict still controls the merge. After merge, `pr-row.sh wait` prints the findings from the first review, including when later reviews skipped the audit.
 
 A custom `--reviewer-cmd` receives `ALICE_REVIEW_MODE=comment-audit` on the audit call and returns the JSON findings array described in the audit prompt.
 
@@ -178,7 +178,7 @@ review-replay.sh --summary <labeled file>
 ```
 
 - `review-stats.sh` reports runner wait and run time per job, the slowest steps, total time per head, verdicts and blocking findings of recent PR runs (default 30).
-- `review-replay.sh` repeats the AI review and comment audit on past PRs with the current prompts and writes one JSON line per finding. Set each `label` to `right` or `wrong`, then run `--summary` for the false positive rate per kind.
+- `review-replay.sh` repeats the AI review and comment audit on past PRs with the current prompts and writes one JSON line per finding. Set each `label` to `right` or `wrong`, then run `--summary` for the false positive rate per axis and blocking state. Comment audit findings are further split by `kind`. Lines without one count as `other`. When the target sets `qa setup` or `qa setup ios` and the row has no `verify` field, the reviewer is asked to report a visible change as a `missing-verify` finding, which never blocks and which `--summary` counts separately.
 - Neither script writes to GitHub. Replay output can contain private code. Never commit or publish it.
 
 ## Safety
