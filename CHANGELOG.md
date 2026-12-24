@@ -4,6 +4,45 @@ All notable changes to this plugin are documented in this file. The format follo
 
 ## [Unreleased]
 
+## [0.9.8] - 2026-12-24
+
+### Action required
+
+This release drops old settings, formats and paths without aliases or migration scripts. Runners that pull the plugin apply these changes as soon as they update. Check each project for the following.
+
+- **Setup command.** Rename `preview setup` to `env setup` in `## autopilot`. Gates no longer run `preview setup`, and `ap-config.sh --check` rejects it as an unknown key.
+- **Review workflow.** The single-job template `alice-review.yml` is gone. Replace a workflow made from it with `alice-review-split.yml` or `alice-review-hosted.yml`. Then check these.
+  - Required status checks: remove the old `review` check and require the CI checks. The new `review` job only runs the AI review and can succeed when the verdict is FAIL. `judge` publishes the verdict. Do not require `judge` if it merges.
+  - Merging: the single-job template did not merge by default. The hosted template does. To keep merging by hand, set `contents: read` on `judge` and remove `--merge-on-pass`.
+  - Runners: the split template needs the labels `alice-review-linux` and `alice-review-linux-gate`, and `[self-hosted, macOS, alice-review]` for macOS jobs, in place of the single `[self-hosted, alice-review]` job.
+- **Older split and hosted workflows.** `gh-review.sh judge` now requires `--review` and `--review-sha256`. Replace split workflows made before 0.9.6 and hosted workflows made before 0.9.8 with the current template. A hosted workflow keeps its old plugin commit until you change it, so change `ALICE_PLUGIN_REF` and the workflow together.
+- **Direct script calls.** `gh-review.sh` needs a subcommand: `route`, `gate`, `review`, `judge` or `redact-upload`. Update custom workflows and local simulation scripts.
+- **Script paths.** The repository-root `skills` and `hooks` links are gone. Point workflows, status line commands, permission allowlists and project scripts at `plugin/skills/` and `plugin/hooks/`.
+- **Korean settings format.** It is no longer read, and `migrate-en.sh` and `rowstate.sh migrate-status` are gone. Convert these by hand. A project that never ran `migrate-en.sh` must also put its `## autopilot` keys and plan field names in English. Korean text in goals, reasons and rules still works.
+  - The `executor` header in `executors.tsv` and the `advisory` role name.
+  - Row `kind:` values: `feature`, `bug`, `refactor`, `ops` or `default`.
+  - Caution markers: `[active]`, `[main-only]` or `[expired(<date>, <replacement line>)]`.
+  - The design rule table header in CLAUDE.md: `| Rule and intent | Enforcing check |`.
+  - Status values in `.autopilot/rows/*.json`: `in-progress`, `pr-pending`, `merge-pending`, `done`, `hold-decision`, `hold-blocked` or `cancelled`.
+  - Saved briefs with Korean markers: rebuild them with `brief.sh`.
+- **Old row state.** Delete the `red` field from unfinished rows in `.autopilot/rows/*.json`. `rowstate.sh check` rejects it, which stops a merge.
+- **Model table.** The header of `~/.config/alice/models.tsv` is `tool high mid advisory`, tab-separated, with optional `low` last.
+- **Ports.** QA and tests take their ports from `ALICE_PORT_BASE`. Make test servers read it, and use it in `qa setup` and as the port in `qa url`, such as `http://127.0.0.1:${ALICE_PORT_BASE}/`. Fixed URLs still work but can collide between runs on one machine. A project's own CI must choose free ports itself.
+
+### Added
+
+- Each gate, shell executor and QA run gets its own block of 19 free TCP ports, `ALICE_PORT_BASE` through `ALICE_PORT_BASE + 18`, with no machine setup. If no block is free, the run reports an environment error.
+- The hosted review template runs the AI review beside the gates and has an optional `ci` job, like the split template.
+
+### Changed
+
+- Hands-on QA takes screenshots only when needed as evidence. A defect finding needs reproduction steps and observations, and names a screenshot only if there is one.
+
+### Removed
+
+- The single-job review template and the `gh-review.sh` flow without a subcommand.
+- The `preview setup` key, support for the Korean settings format and the repository-root `skills` and `hooks` links.
+
 ## [0.9.7] - 2026-12-24
 
 ### Added
