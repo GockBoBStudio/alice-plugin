@@ -19,4 +19,5 @@
 - [x] Release 0.9.4 with the push guard fix and upgrade guidance — plan: plan_release-094.md
 - [x] Release 0.9.5 with the comment audit in PR review — plan: plan_release-095.md
 - [x] Release 0.9.6 with the review pipeline foundation (measurement, AI review split from the verdict) — plan: plan_pipeline-096.md
-- [ ] Release 0.9.7 with measured comment blocking and corrected branch protection advice — plan: plan_quality-097.md
+- [x] Release 0.9.7 with comment audits before submission, measured audit accuracy and corrected branch protection advice — plan: plan_quality-097.md
+- [ ] Release 0.9.8 with lighter hands-on QA instructions — plan: plan_quality-098.md
