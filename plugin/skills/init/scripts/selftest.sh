@@ -6,9 +6,9 @@ ap="$here/../../autopilot/scripts"
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 export TMPDIR="$scratch"
-row='- [ ] INIT-1 Check boundaries — accept: go test ./internal/arch — depends: none — area: internal/arch/ — grade: mid'
-rule='| Limit core dependencies so the store can be replaced. | Planned INIT-1 boundary test |'
-opts=(--row "$row" 'Adapters must be replaceable.' --rule "$rule")
+row='- [ ] INIT-1 경계 검사 — accept: go test ./internal/arch — depends: none — area: internal/arch/ — grade: mid'
+rule='| 저장소를 교체할 수 있도록 핵심 의존성을 제한한다. | Planned INIT-1 boundary test |'
+opts=(--row "$row" '어댑터를 교체할 수 있어야 한다.' --rule "$rule")
 
 plugin="$(cd "$scratch" && pwd -P)/market install/alice"
 mkdir -p "$plugin/skills"
@@ -50,7 +50,8 @@ fixture() {
   "$ap/brief.sh" INIT-1 > "$scratch/brief"
   "$ap/brief.sh" --check "$scratch/brief"
   grep -Fq -- "$rule" "$scratch/brief"
-  grep -Fq '  why: Adapters' "$scratch/brief"
+  grep -Fq -- "$row" "$scratch/brief"
+  grep -Fq '  why: 어댑터를 교체할 수 있어야 한다.' "$scratch/brief"
   git add .
   "$here/init.sh" --apply "${opts[@]}" > "$scratch/repeat"
   test ! -s "$scratch/repeat"
@@ -73,11 +74,9 @@ fixture rust Cargo.toml '[package]' Rust 'cargo test'
   grep -Fxq '## Rules for every subagent brief' CLAUDE.md
   grep -Fxq '| Rule and intent | Enforcing check |' CLAUDE.md
   grep -Fq 'Executors run tests for the changed scope' docs/plans/cautions.md
-  sed -i.bak 's/^  why: /  왜: /' docs/plans/plan_setup.md
-  sed -i.bak 's/Rule and intent | Enforcing check/규칙과 의도 | 지키는 검사/' CLAUDE.md
-  "$here/init.sh" "${opts[@]}" --rule '| Another rule | TestBoundary |' > "$scratch/legacy"
-  grep -Fxq '+| Another rule | TestBoundary |' "$scratch/legacy"
-  if grep -Eq '^\+(\| Rule and intent|  why: )' "$scratch/legacy"; then exit 1; fi
+  "$here/init.sh" "${opts[@]}" --rule '| Another rule | TestBoundary |' > "$scratch/rule-preview"
+  grep -Fxq '+| Another rule | TestBoundary |' "$scratch/rule-preview"
+  if grep -Eq '^\+(\| Rule and intent|  why: )' "$scratch/rule-preview"; then exit 1; fi
 )
 
 # Review environment 2 (GitHub PR) sets --review-env. Omitting it leaves local review as the default.
@@ -127,7 +126,7 @@ Existing rule text
 MD
 mkdir plans
 printf '# Existing plan\n\n## Rows\nExisting work\n' > plans/plan_test.md
-printf '# Existing cautions\n\n## General\n- [유효] Read the team rules.\n' > plans/cautions.md
+printf '# Existing cautions\n\n## General\n- [active] 팀 규칙을 읽는다.\n' > plans/cautions.md
 printf 'build/' > .gitignore
 git add .
 existing=(--plan-file plans/plan_test.md --executor-tests 'go test' --check-cmd ignored "${opts[@]}")

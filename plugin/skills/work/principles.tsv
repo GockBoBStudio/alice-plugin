@@ -1,6 +1,5 @@
 # kind<TAB>comma-separated principle names from principles/<name>.md. A missing kind uses the default bundle; an unknown kind warns and uses it.
 # Include the common bundle first and deduplicate. See principles/README.md for attribution and licensing.
-# brief.sh also accepts the Korean kinds 기본, 기능, 버그, 리팩터 and 운영 as aliases.
 common	laziness-protocol,sequence-verifiable-units,prove-it-works
 default	foundational-thinking,test-behavior-not-implementation
 feature	foundational-thinking,model-the-domain,test-behavior-not-implementation

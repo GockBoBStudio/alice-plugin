@@ -4,7 +4,7 @@
 plan_has() { git -C "$1" show main:docs/plans/plan_x.md | grep -q "^- \[ \] $2 "; }
 
 t_merge-record() {
-  local d="$sandbox/mrr" sd="$sandbox/mrrst/rows" mr="$here/merge-row.sh" before tip rc mp red out
+  local d="$sandbox/mrr" sd="$sandbox/mrrst/rows" mr="$here/merge-row.sh" before tip rc mp out
   mrr_box "$d" "$sandbox/mrrst" || { echo "FAIL Could not create the test repository"; fails=$((fails+1)); return; }
   local rsh="$here/rowstate.sh --state-dir $sd" calls="$d/.git/hook-calls"
 
@@ -12,15 +12,11 @@ t_merge-record() {
   # Existing mixed-case untracked files are ignored by the recording validation.
   mr_row "$d" "$sd" R1 || { echo "FAIL Could not set up R1"; fails=$((fails+1)); return; }
   echo keep > "$d/Zed.txt"; echo keep > "$d/alpha.txt"; echo keep > "$d/Beta.txt"
-  red=$(git -C "$d" rev-parse srd-R1); $rsh set R1 red="$red"
   before=$(git -C "$d" rev-parse main); tip=$(git -C "$d" rev-parse srd-R1); rm -f "$calls"
   expect "Merge includes the status record" 0 "contains the status record" "$mr" --root "$d" --state-dir "$sd" R1
   expect "Create only one first-parent commit on the target" 0 "1" git -C "$d" rev-list --first-parent --count "$before..main"
   expect "Use the reviewed tip as the second parent" 0 "$tip" git -C "$d" rev-parse main^2
   if [ "$(git -C "$d" log -1 --format='%(trailers:key=Row,valueonly)' main | head -n 1)" = R1 ]; then echo "ok   The Row trailer equals the row ID"; else echo "FAIL Row trailer: $(git -C "$d" log -1 --format=%B main)"; fails=$((fails+1)); fi
-  expect "Legacy red records do not add an Accept-Red trailer" 0 "" sh -c '
-    trailers=$(git -C "$1" log -1 --format="%(trailers:key=Accept-Red)" main) && [ -z "$trailers" ]
-  ' _ "$d"
   expect "Put the decision detail in the Decision trailer" 0 "Choice A / Reason B / Rollback C" git -C "$d" log -1 --format='%(trailers:key=Decision,valueonly)' main
   expect "Check R1 in the merge commit" 0 "- [x] R1 Goal" git -C "$d" show main:docs/plans/plan_x.md
   expect "Keep R1 details after recording" 0 "왜: fixture rationale" git -C "$d" show main:docs/plans/plan_x.md
@@ -35,7 +31,7 @@ t_merge-record() {
   # A moved target still gets one status-bearing merge commit using the integration stamp.
   mr_row "$d" "$sd" R2 || { echo "FAIL Could not set up R2"; fails=$((fails+1)); return; }
   mr_main "$d" m2.txt "main change"
-  expect "Integrate and record command acceptance without red" 0 "contains the status record" "$mr" --root "$d" --state-dir "$sd" R2
+  expect "Integrate and record command acceptance" 0 "contains the status record" "$mr" --root "$d" --state-dir "$sd" R2
   if plan_has "$d" R2; then echo "FAIL R2 remained"; fails=$((fails+1)); else echo "ok   R2 was removed"; fi
   # Include status recording for human acceptance.
   mr_row "$d" "$sd" R23 || { echo "FAIL Could not set up R23"; fails=$((fails+1)); return; }
@@ -69,8 +65,6 @@ t_merge-record() {
 
   # Recover the interrupted target merge, including unstaged status edits.
   mr_row "$d" "$sd" R8 || { echo "FAIL Could not set up R8"; fails=$((fails+1)); return; }
-  red=$(git -C "$d" commit-tree "$(git -C "$d" rev-parse 'main^{tree}')" -m "Legacy red outside the row branch")
-  $rsh set R8 red="$red"
   git -C "$d" merge -q --no-ff --no-commit srd-R8 >/dev/null 2>&1
   sed -i.bak -e '/^- \[ \] R8 /d' "$d/docs/plans/plan_x.md" && rm -f "$d/docs/plans/plan_x.md.bak"
   expect "Abort the interrupted target merge before retrying" 0 "Aborted the previous target merge in the main worktree" "$mr" --root "$d" --state-dir "$sd" R8
@@ -1004,7 +998,7 @@ SH
   expect "Refused submission preserves both plans and the index" 0 "" git -C "$d-P1" diff --quiet HEAD --
   cp "$rep" "$sandbox/clean-report"
   echo "TOKEN=plantedValue" >> "$rep"
-  expect "Open a PR after command acceptance without a legacy red record" 0 "Opened PR #7" "$p" --root "$d" --state-dir "$sd" submit P1 --report "$rep"
+  expect "Open a PR after command acceptance" 0 "Opened PR #7" "$p" --root "$d" --state-dir "$sd" submit P1 --report "$rep"
   expect "No reviewer call without comments" 0 "" test ! -e "$FAKE_GH/prompt"
   tip=$(git -C "$d-P1" rev-parse HEAD)
   expect "The remote row branch points to the exact tip" 0 "$tip" git -C "$o" rev-parse ap-P1
@@ -1056,10 +1050,9 @@ SH
 
   # ESCALATE holds for a decision. A human merge lets sync complete the row and unblock dependents.
   pr_row "$d" "$sd" P2 || { echo "FAIL Could not set up P2"; fails=$((fails+1)); return; }
-  $rsh set P2 red="$tip"
   echo 8 > "$FAKE_GH/next-pr"
   expect "P2 submit" 0 "PR #8" "$p" --root "$d" --state-dir "$sd" submit P2 --report "$rep"
-  expect "PR body contains the Row line and report even with a legacy red record" 0 "" diff -u <(printf 'Row: P2\n\n'; cat "$rep") "$FAKE_GH/body"
+  expect "PR body contains the Row line and report" 0 "" diff -u <(printf 'Row: P2\n\n'; cat "$rep") "$FAKE_GH/body"
   tip=$(git -C "$d-P2" rev-parse HEAD)
   pr_view OPEN "$tip" "[$(vc C3 ESCALATE "$tip" none 'Irreversible: human decision')]"
   expect "wait ESCALATE exit 10" 10 "hold-decision" "$p" --root "$d" --state-dir "$sd" wait P2 --interval 0

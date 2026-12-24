@@ -135,7 +135,7 @@ fi
 
 echo "== Main-agent cautions"
 if cf=$("$here/ap-config.sh" --root "$root" --optional "cautions" 2>/dev/null) && [ -n "$cf" ] && [ -f "$root/$cf" ]; then
-  grep -F -e '- [main-only]' -e '- [메인 전용]' -- "$root/$cf" || echo "None"
+  grep -F -e '- [main-only]' -- "$root/$cf" || echo "None"
 else
   echo "Not applicable (no cautions configured)"
 fi

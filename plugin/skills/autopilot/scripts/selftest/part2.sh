@@ -158,18 +158,13 @@ t_dispatch-start() {
   awk -F'\t' -v OFS='\t' '$1 == "grok" { $2 = "grok-user-model" } { print }' "$mt" > "$mt.new" && mv "$mt.new" "$mt"
   expect "Read the executor model from the model table" 0 "--model grok-user-model" dp R5 --dry-run --quota-json "$(quota grok)"
   models_fixture > "$mt"
-  # The model table accepts the English header and advisory role, keeping the Korean ones as aliases.
   mkdir -p "$sandbox/mten/alice" && printf 'tool\thigh\tmid\tadvisory\nclaude\topus@medium\tsonnet@medium\topus@high\n' > "$sandbox/mten/alice/models.tsv"
   expect "Accept the English model table header" 0 "" env XDG_CONFIG_HOME="$sandbox/mten" "$here/models.sh" check
   expect "List only tools, not the English header" 0 "" sh -c 'test "$(XDG_CONFIG_HOME="$1" "$2" list --role advisory)" = claude' _ "$sandbox/mten" "$here/models.sh"
   expect "Read the advisory role by its English name" 0 "opus@high" env XDG_CONFIG_HOME="$sandbox/mten" "$here/models.sh" get claude advisory
-  expect "Keep the Korean advisory role as an alias" 0 "opus@high" env XDG_CONFIG_HOME="$sandbox/mten" "$here/models.sh" get claude 자문
   expect "Suggest a table with the English header" 0 "" sh -c '"$1" detect | head -1 | grep -qx "$(printf "tool\thigh\tmid\tadvisory")"' _ "$here/models.sh"
-  # The user executor table skips the English header and the Korean alias header.
   printf 'executor\tstart\tresume\tsession\tresult\tadvisory\tadvisory result\n' > "$sandbox/mten/alice/executors.tsv"
   expect "Skip the English executor table header" 0 "" env XDG_CONFIG_HOME="$sandbox/mten" "$here/models.sh" check
-  printf '실행자\t시작\t재개\t세션\t결과\t자문\t자문결과\n' > "$sandbox/mten/alice/executors.tsv"
-  expect "Skip the Korean executor table header" 0 "" env XDG_CONFIG_HOME="$sandbox/mten" "$here/models.sh" check
   printf 'other\tstart\tresume\tsession\tresult\tadvisory\tadvisory result\n' > "$sandbox/mten/alice/executors.tsv"
   expect "Treat any other first column as an executor row" 2 "lacks {prompt}" env XDG_CONFIG_HOME="$sandbox/mten" "$here/models.sh" check
   rm -f "$sandbox/mten/alice/executors.tsv"
@@ -299,7 +294,7 @@ Executor: newx" dp R5 --dry-run --quota-json "$sandbox/q-newx.json"
   printf '%s\n' '- [ ] R11 Reopened row — depends: none — grade: mid' >> "$d/docs/plans/plan_a.md"
   git -C "$d" -c user.name=t -c user.email=t@t commit -qam "R11"
   "$here/rowstate.sh" --state-dir "$st" set R10 status=cancelled
-  "$here/rowstate.sh" --state-dir "$st" set R11 status=hold-blocked worktree=/nowhere/old branch=srd-R11 base="$base" check_fails=1 red="$base" session=old-sess
+  "$here/rowstate.sh" --state-dir "$st" set R11 status=hold-blocked worktree=/nowhere/old branch=srd-R11 base="$base" check_fails=1 session=old-sess
   expect "Start a fresh attempt for a previously held row" 20 "Started row R11" dp R11 --start "$sandbox/dp-R11" --quota-json "$(quota claude)"
   expect "Record the new attempt's worktree" 0 "$(cd "$sandbox/dp-R11" 2>/dev/null && pwd -P)" "$here/rowstate.sh" --state-dir "$st" get R11 worktree
   expect "A fresh start clears the earlier check failure count" 1 "" "$here/rowstate.sh" --state-dir "$st" get R11 check_fails
@@ -436,9 +431,6 @@ git push origin x')"
   expect "A missing tool name writes no hook-seen marker" 0 "" test ! -e "$failed_cache/alice/hook-seen"
   chk "Allow empty input" '' "exit=0 $(printf '' | "$h" 2>&1)"
   # Compare Agent and SendMessage with the pending Claude dispatch hash and warn on mismatch.
-  local legacy_p='<!-- brief.sh 행=R2 계획=x.md -->
-<!-- 출처: x.md sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -->
-Work'
   local brief_p='<!-- brief.sh row=R2 plan=x.md -->
 Work' psha
   psha=$(printf '%s' "$brief_p" | shasum -a 256 | cut -c1-64)
@@ -446,7 +438,6 @@ Work' psha
   mkdir -p "$d/.autopilot/rows" && printf '{"row":"R2","status":"in-progress"}\n' > "$d/.autopilot/rows/R2.json"
   chk "An in-progress row alone does not block a reviewer" '' "$(hk Agent - 'Review this diff')"
   chk "Warn when a brief marker arrives without a pending dispatch" 'without a pending dispatch.sh run' "$(hk Agent - "$brief_p")"
-  chk "Warn when a Korean brief marker arrives without a pending dispatch" 'without a pending dispatch.sh run' "$(hk Agent - "$legacy_p")"
   case "$(hk Agent - "$brief_p")" in *deny*) echo "FAIL D4 denied the command"; fails=$((fails+1)) ;; *) echo "ok   D4 produced only a warning" ;; esac
   printf '{"row":"R2","status":"in-progress","pending":"/runs/R2/x-claude","pending_sha":"%s"}\n' "$psha" > "$d/.autopilot/rows/R2.json"
   chk "Accept the exact pending prompt.md" '' "$(hk Agent - "$brief_p")"
@@ -456,10 +447,7 @@ Work' psha
   chk "Warn when a marked prompt differs from prompt.md" 'Prompt differs from dispatch.sh output' "$(hk Agent - "$brief_p extra text")"
   chk "Point the mismatch warning to the pending prompt file" 'R2 /runs/R2/x-claude/prompt.md' "$(hk Agent - "$brief_p extra text")"
   chk "Warn on an unmarked Agent prompt while dispatch is pending" 'Claude executor dispatch is pending' "$(hk Agent - 'Work on this')"
-  psha=$(printf '%s' "$legacy_p" | shasum -a 256 | cut -c1-64)
-  printf '{"row":"R2","status":"in-progress","pending":"/runs/R2/pre-upgrade-claude","pending_sha":"%s"}\n' "$psha" > "$d/.autopilot/rows/R2.json"
-  chk "Accept an exact pre-upgrade pending prompt" '' "$(hk Agent - "$legacy_p")"
-  chk "Warn when a Korean brief marker differs from prompt.md" 'Prompt differs from dispatch.sh output' "$(hk SendMessage - "$legacy_p extra text")"
+  chk "Warn when a marked SendMessage prompt differs from prompt.md" 'Prompt differs from dispatch.sh output' "$(hk SendMessage - "$brief_p extra text")"
   rm -rf "$d/.autopilot"
   chk "Allow unmarked work when row state is removed" '' "$(hk Agent - 'Work on this')"
   # Block configured full checks for subagents while allowing the main agent and other commands.
@@ -552,8 +540,6 @@ MD
   chk "Refuse acceptance fragments without an active row" 'full check (scripts/verify.sh)' "$(hk Bash sub1 'AUTOPILOT_EXECUTOR=x ./scripts/verify.sh; echo $?')"
   printf '{"row":"R7","status":"in-progress","worktree":"%s"}\n' "$d" > "$d/.autopilot/rows/R7.json"
   chk "Refuse acceptance when its active row has no session" 'full check (scripts/verify.sh)' "$(hk Bash sub1 'AUTOPILOT_EXECUTOR=x ./scripts/verify.sh; echo $?')"
-  printf '{"row":"R7","status":"진행","worktree":"%s","session":"sub1"}\n' "$d" > "$d/.autopilot/rows/R7.json"
-  chk "Require migration before evaluating a legacy state" 'migrate-en.sh' "$(hk Bash sub1 'AUTOPILOT_EXECUTOR=x ./scripts/verify.sh; echo $?')"
   printf '{"row":"R7","status":"in-progress","worktree":"%s","session":"sub1"}\n' "$d" > "$d/.autopilot/rows/R7.json"
   chk "Accept the recorded acceptance command for the matching executor" '' "$(hk Bash sub1 'cd server && go test ./x && cd .. && { AUTOPILOT_EXECUTOR=x ./scripts/verify.sh >/dev/null 2>&1; test $? = 2; }')"
   chk "Allow an acceptance fragment without redirection" '' "$(hk Bash sub1 'AUTOPILOT_EXECUTOR=x ./scripts/verify.sh; echo $?')"
@@ -1394,7 +1380,6 @@ t_merge() {
   expect "Honor the configured zero review level for tests" 0 "done" sh -c '"$1" --root "$2" --state-dir "$3" RV3 >/dev/null && $4 get RV3 status' _ "$mr" "$d" "$sd" "$rsh"
 
   mr_cfg "$d" -e '/review levels/d' || { echo "FAIL Could not restore review levels"; fails=$((fails+1)); return; }
-  # Merge command acceptance without red even when status recording is unset.
   mr_row "$d" "$sd" RV4 || { echo "FAIL Could not set up RV4"; fails=$((fails+1)); return; }
   mkdir -p "$d/docs/plans" && printf '%s\n' '- [ ] RV4 Command acceptance — accept: ./check.sh — depends: none' '- [ ] RV5 Human acceptance — accept: human: Inspect it — depends: none' > "$d/docs/plans/plan_mr.md"
   (cd "$d" && ./check.sh >/dev/null) && git -C "$d" add -A && git -C "$d" commit -qm "Plan" || { echo "FAIL Could not commit the plan"; fails=$((fails+1)); return; }

@@ -13,7 +13,6 @@
 #                     [--cached-only]      Use fresh cached listings without refreshing or writing them.
 # Use ${XDG_CONFIG_HOME:-~/.config}/alice/models.tsv or the plugin's models.default.tsv (Claude only).
 # Use four tab-separated columns (tool, high, mid, advisory), with optional low last. Skip comments and the "tool" header.
-# Korean aliases remain accepted: the "도구" and "실행자" headers and the 자문 role.
 # Only listed tools are enabled. Prefer more remaining weekly quota and use row order to break ties. Use - to disable a role.
 # high, mid and low are executor grades. Configure all or disable all with -. The advisory model serves consult and adversarial review.
 # The main agent invokes Claude via Agent, so use its model alias (such as opus, sonnet or haiku) and effort.
@@ -32,12 +31,12 @@ mf=$(models_file)
 tsv="$skill/executors.tsv"
 user_tsv="$cfg_dir/executors.tsv"; [ -f "$user_tsv" ] || user_tsv=""
 
-body() { grep -v '^#' "$1" | awk -F'\t' -v h="$2" -v a="${3:-}" 'NF == 0 || $1 == h || (a != "" && $1 == a) { next } { print }'; }
+body() { grep -v '^#' "$1" | awk -F'\t' -v h="$2" 'NF == 0 || $1 == h { next } { print }'; }
 def_rows() { # Merge defaults and overrides in bundled row order, appending newly defined tools.
-  { body "$tsv" executor 실행자; [ -z "$user_tsv" ] || body "$user_tsv" executor 실행자; } |
+  { body "$tsv" executor; [ -z "$user_tsv" ] || body "$user_tsv" executor; } |
     awk -F'\t' '!($1 in o) { ord[++n] = $1 } { o[$1] = $0 } END { for (i = 1; i <= n; i++) print o[ord[i]] }'
 }
-model_rows() { body "$mf" tool 도구; }
+model_rows() { body "$mf" tool; }
 def_of() { def_rows | awk -F'\t' -v n="$1" '$1 == n { print; f = 1; exit } END { exit !f }'; }
 cli_of() { local d t; d=$(def_of "$1") || return 1; t=$(printf '%s\n' "$d" | cut -f2); [ "$t" = "-" ] || printf '%s\n' "${t%% *}"; }
 
@@ -49,8 +48,8 @@ model_format_errors() {
 check() {
   local bad="" f n line i
   for f in "$tsv" ${user_tsv:+"$user_tsv"}; do
-    n=$(body "$f" executor 실행자 | awk -F'\t' '{ if (NF != 7) { print NR ": expected 7 columns, got " NF; next } for (i = 1; i <= 7; i++) if ($i == "") { print NR ": column " i " is empty"; next }
-      if ($2 != "-" && index($2, "{prompt}") == 0) { print NR ": start column lacks {prompt}. For an old table, move the high and mid columns to models.tsv."; next } }')
+    n=$(body "$f" executor | awk -F'\t' '{ if (NF != 7) { print NR ": expected 7 columns, got " NF; next } for (i = 1; i <= 7; i++) if ($i == "") { print NR ": column " i " is empty"; next }
+      if ($2 != "-" && index($2, "{prompt}") == 0) { print NR ": start column lacks {prompt}"; next } }')
     [ -z "$n" ] || bad="$bad$f format error (line numbers exclude comments and header. Use seven nonempty tab-separated columns and - for absent values): $n"$'\n'
   done
   n=$(model_rows | model_format_errors)
@@ -82,12 +81,12 @@ check() {
 case "$1" in
   list)
     if [ "${2:-}" = --role ]; then
-      case "${3:-}" in high) c=2 ;; mid) c=3 ;; low) c=5 ;; advisory|자문) c=4 ;; *) die "--role requires high, mid, low or advisory" ;; esac
+      case "${3:-}" in high) c=2 ;; mid) c=3 ;; low) c=5 ;; advisory) c=4 ;; *) die "--role requires high, mid, low or advisory" ;; esac
       model_rows | awk -F'\t' -v c="$c" '{ v = (c == 5 && NF < 5) ? $3 : $c } v != "-" { print $1 }'
     else model_rows | cut -f1; fi ;;
   get)
     [ $# -eq 3 ] || die "Usage: models.sh get <tool> <high|mid|low|advisory>"
-    case "$3" in high) c=2 ;; mid) c=3 ;; low) c=5 ;; advisory|자문) c=4 ;; *) die "Role must be high, mid, low or advisory" ;; esac
+    case "$3" in high) c=2 ;; mid) c=3 ;; low) c=5 ;; advisory) c=4 ;; *) die "Role must be high, mid, low or advisory" ;; esac
     model_rows | awk -F'\t' -v n="$2" -v c="$c" '$1 == n { print ((c == 5 && NF < 5) ? $3 : $c); f = 1; exit } END { exit !f }' ;;
   def) [ $# -eq 2 ] || die "Usage: models.sh def <tool>"; def_of "$2" ;;
   cli) [ $# -eq 2 ] || die "Usage: models.sh cli <tool>"; cli_of "$2" ;;
@@ -97,7 +96,7 @@ case "$1" in
     shift
     raw=$(cat "$mf" && printf .) || die "Cannot read $mf"
     raw=${raw%.}
-    rows=$(body /dev/stdin tool 도구 <<< "$raw")
+    rows=$(body /dev/stdin tool <<< "$raw")
     errors=$(model_format_errors <<< "$rows")
     [ -n "$rows" ] || die "$mf has no enabled tools"
     [ -z "$errors" ] || die "$mf format error: $errors"
