@@ -4,6 +4,23 @@ All notable changes to this plugin are documented in this file. The format follo
 
 ## [Unreleased]
 
+## [0.9.7] - 2026-12-24
+
+### Added
+
+- `pr-row.sh submit` now audits added or changed comments before pushing. It exits with code 32 when it finds issues and rechecks only those findings on the next submission. Use `--audit-skip <reason>` to submit with the reason recorded in the PR body, or set `submit audit` to `off` to disable the audit. A missing Claude CLI, audit failure or 300-second timeout warns and allows submission.
+- For projects with hands-on QA configured, the reviewer can report a nonblocking `missing-verify` finding when a row changes visible behavior and has no `verify` field. The finding names the affected screen and proposes a scenario.
+- Recorded measured comment audit false positive rates in `docs/review-pipeline.md`. All comment audit kinds remain record-only in PR review.
+
+### Changed
+
+- PR comment audit findings now require a kind and evidence, and the audit skips uncertain findings. Findings remain nonblocking, and `review-replay.sh --summary` breaks them down by kind.
+- The split review template's `route` job now stops if the installed plugin checkout has uncommitted or untracked changes. Existing split workflows pick up the check when updated through init.
+
+### Fixed
+
+- **Action required for projects using `--merge-on-pass`.** Check target branch protection and require the CI checks that finish before the merging job. Use `ci / <name>` for CI called from the review workflow and the plain check name for separate CI. Remove `judge` or the legacy merging `review` job from the required checks. The job attempts the merge while its check is still running, so requiring that check blocks its own merge. Set required approvals to zero and leave **Require branches to be up to date before merging** unchecked. Init and autopilot startup now warn when the merging job's check is required.
+
 ## [0.9.6] - 2026-12-24
 
 ### Added
