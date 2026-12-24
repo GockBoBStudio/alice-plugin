@@ -605,12 +605,6 @@ t_manifests() {
   expect "plugin.json parses" 0 "" jq -e . "$plugin"
   expect "marketplace.json parses" 0 "" jq -e . "$market"
   expect "Marketplace distributes only plugin/" 0 "" jq -e '.plugins[0].source == "./plugin"' "$market"
-  expect "Root skills is a symlink" 0 "" test -L "$root/skills"
-  expect "Legacy review path resolves to the moved script" 0 "" \
-    test "$root/skills/review/github/gh-review.sh" -ef "$root/plugin/skills/review/github/gh-review.sh"
-  expect "Root hooks is a symlink" 0 "" test -L "$root/hooks"
-  expect "Legacy hook path resolves to the moved script" 0 "" \
-    test "$root/hooks/register.tsx" -ef "$root/plugin/hooks/register.tsx"
   ver=$(jq -r '.version // empty' "$plugin" 2>/dev/null)
   expect "plugin.json carries a semver version" 0 "" bash -c '[[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]' _ "$ver"
   expect "marketplace.json carries a semver version" 0 "" bash -c '[[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]' _ "$(jq -r '.plugins[0].version // empty' "$market" 2>/dev/null)"
@@ -650,9 +644,6 @@ t_manifests() {
     "$smoke_home"/.claude/plugins/cache/*) ;;
     *) echo "FAIL alice@alice-plugin is missing from the isolated plugin cache"; fails=$((fails+1)); return ;;
   esac
-  for item in skills hooks; do
-    expect "Install excludes the root $item symlink" 0 "" test ! -L "$installed/$item"
-  done
   for skill in autopilot consult init review work; do
     expect "Installed skill $skill" 0 "" test -s "$installed/skills/$skill/SKILL.md"
   done

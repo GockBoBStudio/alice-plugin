@@ -1,7 +1,7 @@
 #!/bin/bash
 # Run mechanical review gates inside a prepared merge preview and write a verdict draft.
-# Environment adapters manage row state, locks and worktrees. See skills/review/verdict.md for the draft format.
-# Local adapter: review-check.sh. GitHub adapter: skills/review/github/gh-review.sh.
+# Environment adapters manage row state, locks and worktrees. See plugin/skills/review/verdict.md for the draft format.
+# Local adapter: review-check.sh. GitHub adapter: plugin/skills/review/github/gh-review.sh.
 #   review-gates.sh --dir <preview directory> --config-root <target worktree> --head <tip commit> --base <target commit>
 #                   --out <draft file> --runs <log directory> [--row <ID>] [--target <name>] [--merge ff|clean|conflict]
 #                   [--state-dir <row state directory>] [--no-prep] [--no-check] [--no-accept] [--results <gate results JSON>]

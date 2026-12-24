@@ -1,5 +1,5 @@
 #!/bin/bash
-# Finalize a review verdict and attach it to row state. See skills/review/verdict.md for the format.
+# Finalize a review verdict and attach it to row state. See plugin/skills/review/verdict.md for the format.
 #   verdict.sh [--root <dir>] [--state-dir <dir>] finalize <draft> <PASS|FAIL|ESCALATE|ERROR> [--review <reviewer JSON>] [--findings <extra findings>] [--note <text>] [--t1-approved]
 #                [--sink local|none] (none also accepts [--reversible true|false] [--reversible-why <text>])
 #   verdict.sh [--root <dir>] approval <row> <target commit>   Check for approval in the target plan (exit 1 if absent).

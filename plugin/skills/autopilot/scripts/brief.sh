@@ -7,7 +7,7 @@
 # grouped under ### headings. Include the plan row, its indented metadata and section, paths cited there,
 # and "executor tests" and "baseline tests". The main agent runs "check" and "full check".
 # work_rules defines the shared Working rules section covering design, intent checks, scope, comments and reporting.
-# Read Work procedure from skills/work/executor.md and Principles from the selected kind and the shared TSV group.
+# Read Work procedure from plugin/skills/work/executor.md and Principles from the selected kind and the shared TSV group.
 # Include the principle bodies without front matter and record all their sources.
 # Keep the existing row/plan header and per-source SHA-256 metadata. Paths are relative to the root unless outside it.
 # Include brief.sh itself in the source hashes.
