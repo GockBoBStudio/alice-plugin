@@ -18,4 +18,4 @@
 - [x] Release 0.9.3 with the model check — plan: plan_release-093.md
 - [x] Release 0.9.4 with the push guard fix and upgrade guidance — plan: plan_release-094.md
 - [x] Release 0.9.5 with the comment audit in PR review — plan: plan_release-095.md
-- [ ] Release 0.9.6 with the review pipeline foundation (measurement, AI review split from the verdict) — plan: plan_pipeline-096.md
+- [x] Release 0.9.6 with the review pipeline foundation (measurement, AI review split from the verdict) — plan: plan_pipeline-096.md
