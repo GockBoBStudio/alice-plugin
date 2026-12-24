@@ -49,7 +49,7 @@ for id in $(jq -r .id "$tmp/runs"); do
   jobs_of "$id" >> "$tmp/jobs" || die "Could not read the jobs of run $id"
 done
 
-# A full sample can cut a head's older runs. Fetch those for the head totals only.
+# A full sample can cut a head's older runs. Fetch those for the head totals and the start of the comment query.
 cp "$tmp/runs" "$tmp/head-runs"; cp "$tmp/jobs" "$tmp/head-jobs"
 if [ "$n" -ge "$limit" ]; then
   for sha in $(jq -r .head_sha "$tmp/runs" | sort -u); do
@@ -63,7 +63,7 @@ fi
 
 : > "$tmp/comments"; who="github-actions"
 if [ -s "$tmp/runs" ]; then
-  since=$(jq -rs 'map(.created_at) | min' "$tmp/runs")
+  since=$(jq -rs 'map(.created_at) | min' "$tmp/head-runs")
   gh api --paginate "repos/$repo/issues/comments?since=$since&per_page=100" --jq '.[]' > "$tmp/comments" || die "Could not read PR comments"
   mkdir "$tmp/root" || die "Could not create a temporary directory"
   if gh api -H "Accept: application/vnd.github.raw+json" "repos/$repo/contents/CLAUDE.md" > "$tmp/root/CLAUDE.md" 2> "$tmp/err"; then

@@ -190,6 +190,7 @@ while [ $# -gt 0 ]; do
     --dry-run) dry=1; shift ;;
     --platform) platform="${2:-}"; shift 2 ;;
     --review|--review-sha256)
+      [ "$mode" = judge ] || die "Use $1 with judge"
       supplied=1
       if [ "$1" = --review ]; then review_file="${2:-}"; else expected="${2:-}"; fi
       shift; [ $# -eq 0 ] || shift ;;

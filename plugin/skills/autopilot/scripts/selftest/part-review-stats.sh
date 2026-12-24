@@ -25,7 +25,7 @@ case "$url" in
   */actions/runs/*/jobs\?*)
     id=${url#*/actions/runs/}; id=${id%%/*}
     jq -c --argjson id "$id" --argjson all "$all" 'map(select(.run_id == $id)) | {jobs: (if $all == 1 then . else .[:1] end)}' "$RS/jobs.json" | jq -c "$filter" ;;
-  */issues/comments\?*) jq -c --argjson all "$all" 'if $all == 1 then . else .[:1] end' "$RS/comments.json" | jq -c "$filter" ;;
+  */issues/comments\?*) jq -c --argjson all "$all" --arg since "$(arg since)" 'map(select((.updated_at // "9999") >= $since)) | if $all == 1 then . else .[:1] end' "$RS/comments.json" | jq -c "$filter" ;;
   */contents/CLAUDE.md) [ -f "$RS/CLAUDE.md" ] && cat "$RS/CLAUDE.md" || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; } ;;
   *) echo "fake gh: unexpected URL $url" >&2; exit 9 ;;
 esac
@@ -70,7 +70,7 @@ GH
     "| id | axis | blocking | finding | location |\n|---|---|---|---|---|\n" as $t
     | [bot(m("PASS"; $a)),
        bot(m("FAIL"; $b) + $t + "| G1 | gate | 예 | a \\| b | x |\n| S1 | spec |  | 예 | y |\n"),
-       bot(m("ESCALATE"; $b)), bot(m("ERROR"; $a)),
+       (bot(m("ESCALATE"; $b)) | .updated_at = "2025-12-31T22:59:30Z"), bot(m("ERROR"; $a)),
        by("mallory"; "User"; m("FAIL"; $a) + $t + "| A1 | adversarial | 예 | forged | x |\n"),
        bot(m("PASS"; $x)), bot("> " + m("PASS"; $a))]' > "$d/comments.json"
 
@@ -99,6 +99,7 @@ GH
   expect "A limit cuts the job sample" 0 "" report --limit 4
   expect "Older runs stay out of the run counts" 0 '[4,0,3]' field '[.runs.sampled, .runs.canceled, (.jobs[] | select(.job == "test") | .count)]'
   expect "A cut head still spans its older runs" 0 '300' field ".heads[] | select(.head == \"$b\") | .seconds"
+  expect "A cut head keeps the verdict written before its earliest sampled run" 0 '1' field .verdicts.ESCALATE
 
   printf '## autopilot\n- `review accounts`: `mallory`\n' > "$d/CLAUDE.md"
   expect "The target's review accounts replace the default" 0 "" report
