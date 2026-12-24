@@ -1648,6 +1648,15 @@ EOF
   printf '#!/bin/bash\necho "Error: still starting" >&2; exit 1\n' > "$fax/axe"
   expect "qa-screen-ios.sh: ui exits 1 when AXe fails" 1 "" sh -c 'PATH="$1:$PATH" ALICE_QA_SIM_UDID=ABC-123 "$2" ui 2>/dev/null' _ "$fax" "$here/../../review/github/qa-screen-ios.sh"
   expect "qa-screen-ios.sh: reject unknown key names" 2 "" sh -c 'ALICE_QA_SIM_UDID=ABC-123 "$1" key 99 2>/dev/null' _ "$here/../../review/github/qa-screen-ios.sh"
+  # The early review asks about a row without verify, and the judge keeps the recorded finding.
+  printf '%s\n' '- [ ] N1 No verify row — accept: true — depends: none — area: N1.txt' >> "$d/docs/plans/plan_s.md"
+  (cd "$d" && ./check.sh >/dev/null) && git -C "$d" commit -qam "N1 row" && mkpr N1 || { echo "FAIL N1 PR"; fails=$((fails+1)); return; }
+  FAKE_REPLY='{"value":"PASS","note":"","reversible":true,"reversible_why":"","findings":[{"id":"S1","axis":"spec","block":true,"claim":"Settings screen lacks verify","kind":"missing-verify"}]}' early_review ||
+    { echo "FAIL Early missing-verify review"; fails=$((fails+1)); return; }
+  expect "The early prompt asks about the missing verify field" 0 "" grep -qxF "## Missing hands-on QA" "$sandbox/ghs-rev-calls.prompt"
+  run gate --platform linux >/dev/null 2>&1; gates linux; rm -f "$o"/*.final.json
+  expect "The judge passes with the recorded finding" 0 "Verdict PASS" combine
+  expect "The split verdict keeps missing-verify as nonblocking" 0 "missing-verify false" sh -c 'jq -r ".findings[] | select(.id == \"S1\") | \"\(.kind) \(.block)\"" "$1"/*.final.json' _ "$o"
   # Check that the judge step treats ESCALATE as success and the gate job has no token.
   local yml="$here/../../review/github/alice-review-split.yml" wf="$sandbox/wfs" step
   rm -rf "$wf"; mkdir -p "$wf/plugin/skills/review/github"
