@@ -548,8 +548,25 @@ case "$cmd" in
     id=$(gh_ run list --workflow "$(review_wf)" --branch "$branch" --json databaseId,headSha --limit 20 | jq -r --arg h "$ph" '[.[] | select(.headSha == $h)] | first | .databaseId // empty') ||
       die "Could not list review jobs"
     [ -n "$id" ] || die "No review job found for head ${ph:0:12}"
-    gh_ run rerun "$id" >/dev/null || die "gh run rerun $id failed"
-    say "Rerunning review job $id. Run pr-row.sh wait $row next." ;;
+    # Include earlier attempts to find CI jobs preserved by a previous route rerun.
+    if route_id=$(set -o pipefail
+      gh_ api --paginate "repos/{owner}/{repo}/actions/runs/$id/jobs?filter=all&per_page=100" 2>/dev/null |
+        jq -ers '
+          [.[] | .jobs[] | select(.name == "route" or .name == "ci" or (.name | startswith("ci / ")))]
+          | group_by(.name)
+          | map(group_by(.run_attempt // 1)
+            # A partial retry of same-named jobs cannot identify which result it replaced.
+            | if (last | length) < (map(length) | max) then add else last end)
+          | add // []
+          | map(select(.name != "route")) as $ci
+          | select(($ci | length) > 0 and all($ci[]; .conclusion == "success"))
+          | map(select(.name == "route")) | first | .id // empty' 2>/dev/null); then
+      gh_ run rerun --job "$route_id" >/dev/null || die "gh run rerun --job $route_id failed"
+      say "Rerunning route job $route_id in review run $id. Run pr-row.sh wait $row next."
+    else
+      gh_ run rerun "$id" >/dev/null || die "gh run rerun $id failed"
+      say "Rerunning review job $id. Run pr-row.sh wait $row next."
+    fi ;;
 
   plan)
     [ $# -eq 0 ] || die "plan takes no arguments"
