@@ -1,11 +1,13 @@
-# alice 검수 workflow (plugin/skills/review/github/alice-review-split.yml을 복사, judge 병합 켬). 틀을 고치면 이 파일도 맞춘다.
-# job: route(능력 판별) → gate-linux · gate-macos(능력에 gui-macos·ios가 있을 때만, 동시에) → judge(판정·코멘트·병합).
-#   PR 코드는 게이트 job에서만 돈다(토큰 없음). judge는 게이트 결과(artifact)에서 실행 결과만 받고 T1·영역·능력은 대상 쪽에서 다시 계산한다.
-#   설정 "check runs"가 있으면 검사는 CI가 정본이다: 게이트는 검사를 돌리지 않고 judge가 그 check 결과를 읽는다(README "나눈 job").
-# runner 라벨: 게이트는 PR 코드를 돌리는 계정, judge는 토큰을 쥔 계정에 둔다(같은 계정이면 게이트가 남긴 파일이 판정 때 토큰을 가진 채 돈다).
-# AI 실사용 QA(옵트인): 계획 행 칸 "verify"과 설정 "qa setup"가 있으면 gate-linux의 "AI 실사용 QA" 단계가 앱을 Xvfb에 띄우고 claude가 화면을 조작해
-#   보고·스크린샷을 게이트 결과에 남긴다(qa.sh). claude 토큰은 그 단계에만 준다. judge가 보고를 증거로 싣고 스크린샷을 alice-qa 브랜치에 올려 코멘트에 건다.
-# ALICE_PLUGIN_DIR: 플러그인 저장소 경로(저장소 변수 vars.ALICE_PLUGIN_DIR, 없으면 ~/.claude/skills/alice).
+# This repository's copy of plugin/skills/review/github/alice-review-split.yml, with judge merging on PASS and the ci job enabled. Update it when the template changes.
+# route detects capabilities. The Linux and conditional macOS gates, the AI review and the ci job run in parallel before judge publishes the verdict and optionally merges.
+# Only the gate and ci jobs run PR code, with no review credentials. Judge reads the gate artifacts and recomputes T1, scope, and capabilities from the target.
+# Those jobs can overwrite any artifact of the run, so judge accepts the AI review only if it matches the digest in the review job's output.
+# When "check runs" is configured, judge reads the authoritative CI result and the gates skip that check. See Split jobs in the README.
+# Put the labels of jobs that run PR code (gates, ci) and of review and judge on separate accounts. This keeps files created by PR code away from the account with the review credentials.
+# Update the plugin on the runners before installing this workflow. Older copies lack the review subcommand and the judge options used here.
+# Interactive QA is opt-in. With a row's "verify" field and configured "qa setup", the Linux QA step launches the app under Xvfb for Claude to use.
+# qa.sh writes the report and screenshots to the gate artifact. Only the QA step receives Claude credentials. Judge uses the report as evidence and posts screenshots from the alice-qa branch.
+# ALICE_PLUGIN_DIR points to the alice-plugin checkout. Set vars.ALICE_PLUGIN_DIR or use the default ~/.claude/skills/alice.
 name: alice review
 
 on:
@@ -36,7 +38,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: 능력 판별
+      - name: Detect capabilities
         id: route
         shell: bash
         run: |
@@ -58,8 +60,8 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      # 스택별 도구 설치 단계는 init이 프로젝트에 맞춰 diff로 제안한다. gh-review.sh가 설정의 환경 준비 → 환경 진단을 실행한다(CAPS를 넘긴다).
-      - name: alice 게이트
+      # Init proposes project-specific tool installation. gh-review.sh runs environment setup and diagnosis with CAPS.
+      - name: alice gate
         id: gate
         shell: bash
         run: |
@@ -67,30 +69,44 @@ jobs:
           review="$d/plugin/skills/review/github"
           [ -d "$d/plugin" ] || review="$d/skills/review/github"
           "$review/gh-review.sh" gate --platform linux --dir . --out "$RUNNER_TEMP/alice-gate"
-      # AI 실사용 QA: route가 qa=linux일 때만(행 칸 "verify" + 설정 "qa setup"). 브라우저 앱(설정 "qa url")은 node로 Playwright MCP·chromium을 받는다.
-      # 앱을 띄우는 데 필요한 도구는 위 도구 설치 단계가 준다. 장비에는 Xvfb·xdotool·ImageMagick·claude CLI가 있어야 한다(README "AI 실사용 QA").
+      # Interactive QA runs here when route reports qa=linux. Browser apps with "qa url" use Node to install Playwright MCP and Chromium.
+      # The tool installation step provides app dependencies. The runner needs Xvfb, xdotool, ImageMagick, and the Claude CLI. See Hands-on AI QA in the README.
       - uses: actions/setup-node@v4
         if: needs.route.outputs.qa == 'linux'
         with:
           node-version: 22
-      - name: AI 실사용 QA
-        timeout-minutes: 40   # 시뮬레이터·앱 준비(최대 약 23분)와 claude 한도(실사용 시간)를 넘으면 job 한도(120분)까지 기다리지 않고 끊는다
+      - name: Interactive QA
+        id: qa
+        timeout-minutes: 40   # Allow up to about 23 minutes for simulator and app setup, plus Claude's QA budget. The job limit is 120 minutes.
         if: "!cancelled() && needs.route.outputs.qa == 'linux' && steps.gate.outcome == 'success'"
         shell: bash
         env:
-          # 토큰은 이 단계에만 준다(게이트 단계는 받지 않는다). claude는 화면 조작 도구만 쓴다. GitHub 토큰은 주지 않는다
+          # Only this step receives the Claude credential for screen interaction. The gate step and QA receive no GitHub credential.
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
         run: |
           d="${ALICE_PLUGIN_DIR:-$HOME/.claude/skills/alice}"
           review="$d/plugin/skills/review/github"
           [ -d "$d/plugin" ] || review="$d/skills/review/github"
           "$review/qa.sh" --dir . --gate "$RUNNER_TEMP/alice-gate/gate-linux"
-      - name: 게이트 결과
+      - name: Redact upload artifacts
+        id: redact
         if: always()
+        shell: bash
+        env:
+          QA_OUTCOME: ${{ steps.qa.outcome }}
+        run: |
+          d="${ALICE_PLUGIN_DIR:-$HOME/.claude/skills/alice}"
+          review="$d/plugin/skills/review/github"
+          [ -d "$d/plugin" ] || review="$d/skills/review/github"
+          dest=$(mktemp -d "$RUNNER_TEMP/alice-upload.XXXXXX")
+          "$review/gh-review.sh" redact-upload "$RUNNER_TEMP/alice-gate/gate-linux" "$dest" "$QA_OUTCOME"
+          printf 'path=%s\n' "$dest/artifacts" >> "$GITHUB_OUTPUT"
+      - name: Upload gate results
+        if: always() && steps.redact.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
           name: alice-gate-linux
-          path: ${{ runner.temp }}/alice-gate/gate-linux
+          path: ${{ steps.redact.outputs.path }}
           if-no-files-found: ignore
           retention-days: 7
           overwrite: true
@@ -109,7 +125,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: alice 게이트
+      - name: alice gate
         id: gate
         shell: bash
         run: |
@@ -117,47 +133,61 @@ jobs:
           review="$d/plugin/skills/review/github"
           [ -d "$d/plugin" ] || review="$d/skills/review/github"
           "$review/gh-review.sh" gate --platform macos --dir . --out "$RUNNER_TEMP/alice-gate"
-      # AI 실사용 QA(iOS 시뮬레이터): route가 qa=macos일 때만(능력 ios 행의 칸 "verify" + 설정 "qa setup ios" 또는 "qa setup").
-      # QA마다 alice-e2e-qa-* 기기를 만들어 쓰고 지운다. 장비에는 Xcode·AXe·claude CLI가 있어야 한다. 맥 데스크톱 앱(gui-macos) QA는 아직 없다(ERROR).
-      - name: AI 실사용 QA (iOS)
-        timeout-minutes: 40   # 시뮬레이터·앱 준비(최대 약 23분)와 claude 한도(실사용 시간)를 넘으면 job 한도(120분)까지 기다리지 않고 끊는다
+      # iOS QA runs here when route reports qa=macos. An iOS row needs "verify" and "qa setup ios" or "qa setup".
+      # Each QA run creates and removes its own alice-e2e-qa-* simulator. The runner needs Xcode, AXe, and the Claude CLI. macOS desktop QA currently returns ERROR.
+      - name: Interactive QA (iOS)
+        id: qa
+        timeout-minutes: 40   # Allow up to about 23 minutes for simulator and app setup, plus Claude's QA budget. The job limit is 120 minutes.
         if: "!cancelled() && needs.route.outputs.qa == 'macos' && steps.gate.outcome == 'success'"
         shell: bash
         env:
-          # 토큰은 이 단계에만 준다(게이트 단계는 받지 않는다). claude는 시뮬레이터 화면 도구만 쓴다. GitHub 토큰은 주지 않는다
+          # Only this step receives the Claude credential for simulator interaction. The gate step and QA receive no GitHub credential.
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
         run: |
           d="${ALICE_PLUGIN_DIR:-$HOME/.claude/skills/alice}"
           review="$d/plugin/skills/review/github"
           [ -d "$d/plugin" ] || review="$d/skills/review/github"
           "$review/qa.sh" --dir . --gate "$RUNNER_TEMP/alice-gate/gate-macos"
-      - name: 시뮬레이터 정리
-        # QA가 취소·시간 초과로 끊겨 qa.sh가 지우지 못한 alice-e2e-qa-* 기기만 지운다(맥미니 runner는 하나라 다른 job의 기기를 건드리지 않는다)
+      - name: Clean up simulators
+        # Remove only alice-e2e-qa-* simulators left after cancellation or timeout. The dedicated Mac runner handles one job at a time.
         if: always() && needs.route.outputs.qa == 'macos'
         shell: bash
         run: |
           xcrun simctl list devices -j 2>/dev/null | jq -r '.devices[][] | select(.name | startswith("alice-e2e-qa-")) | .udid' |
             while read -r u; do xcrun simctl shutdown "$u" >/dev/null 2>&1; xcrun simctl delete "$u" >/dev/null 2>&1 || true; done || true
-      - name: 게이트 결과
+      - name: Redact upload artifacts
+        id: redact
         if: always()
+        shell: bash
+        env:
+          QA_OUTCOME: ${{ steps.qa.outcome }}
+        run: |
+          d="${ALICE_PLUGIN_DIR:-$HOME/.claude/skills/alice}"
+          review="$d/plugin/skills/review/github"
+          [ -d "$d/plugin" ] || review="$d/skills/review/github"
+          dest=$(mktemp -d "$RUNNER_TEMP/alice-upload.XXXXXX")
+          "$review/gh-review.sh" redact-upload "$RUNNER_TEMP/alice-gate/gate-macos" "$dest" "$QA_OUTCOME"
+          printf 'path=%s\n' "$dest/artifacts" >> "$GITHUB_OUTPUT"
+      - name: Upload gate results
+        if: always() && steps.redact.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
           name: alice-gate-macos
-          path: ${{ runner.temp }}/alice-gate/gate-macos
+          path: ${{ steps.redact.outputs.path }}
           if-no-files-found: ignore
           retention-days: 7
           overwrite: true
 
   judge:
-    needs: [route, gate-linux, gate-macos]
-    # 게이트가 실패·건너뜀이어도 돈다(결과가 없으면 ERROR로 알린다). 취소(새 push)면 돌지 않는다
+    needs: [route, review, gate-linux, gate-macos, ci]
+    # Judge still runs and reports when a needed job failed, was canceled or was skipped. Skip runs cancelled by a newer push.
     if: "!cancelled() && github.event.pull_request.draft == false && github.event.pull_request.head.repo.full_name == github.repository"
     runs-on: [self-hosted, alice-review-linux]
     timeout-minutes: 120
     permissions:
-      contents: write   # PASS(가역)면 병합한다(--merge-on-pass). 비가역이면 병합하지 않고 사람에게 넘긴다. AI 실사용 QA 스크린샷을 alice-qa 브랜치에 올린다
+      contents: write   # --merge-on-pass merges reversible PASS verdicts and leaves irreversible changes to a human. Also publishes QA screenshots to alice-qa.
       pull-requests: write
-      checks: read      # 설정 "check runs"의 CI 결과를 읽는다
+      checks: read      # Read CI results for the configured "check runs".
     env:
       ALICE_PLUGIN_DIR: ${{ vars.ALICE_PLUGIN_DIR }}
     steps:
@@ -165,7 +195,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: 검수자 준비 확인
+      - name: Verify reviewer setup
         shell: bash
         env:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
@@ -173,31 +203,39 @@ jobs:
           d="${ALICE_PLUGIN_DIR:-$HOME/.claude/skills/alice}"
           review="$d/plugin/skills/review/github"
           [ -d "$d/plugin" ] || review="$d/skills/review/github"
-          test -x "$review/gh-review.sh" || { echo "플러그인이 없다: $d"; exit 1; }
-          # 설치본이 고쳐지지 않았는지: 커밋하지 않은 변경·새 파일이 있으면 멈춘다(게이트가 같은 기계에서 PR 코드를 돌린다)
+          test -x "$review/gh-review.sh" || { echo "Plugin not found: $d"; exit 1; }
+          # Stop if the installed plugin has uncommitted or untracked changes. The gate runs PR code on the same machine.
           real=$(cd "$d" && pwd -P)
-          dirty=$(git -c safe.directory="$real" -C "$real" status --porcelain 2>&1) || { echo "설치본 상태를 읽지 못했다: $dirty"; exit 1; }
-          [ -z "$dirty" ] || { echo "설치본($real)에 커밋하지 않은 변경이 있다:"; echo "$dirty" | head -20; exit 1; }
-          [ ! -w "$review/gh-review.sh" ] || echo "::warning title=alice 검수::판정 계정이 설치본($real)을 쓸 수 있다: 설치본은 다른 계정 소유로 두고 읽기만 한다"
-          echo "설치본 $real @ $(git -c safe.directory="$real" -C "$real" rev-parse --short HEAD)"
+          dirty=$(git -c safe.directory="$real" -C "$real" status --porcelain 2>&1) || { echo "Could not read plugin status: $dirty"; exit 1; }
+          [ -z "$dirty" ] || { echo "Installed plugin at $real has uncommitted changes:"; echo "$dirty" | head -20; exit 1; }
+          [ ! -w "$review/gh-review.sh" ] || echo "::warning title=alice review::The judge account can write to $real. Assign ownership to a separate account and grant judge read access."
+          echo "Installed plugin: $real @ $(git -c safe.directory="$real" -C "$real" rev-parse --short HEAD)"
           "$review/claude-reviewer.sh" --ping
-      - name: Linux 게이트 결과 받기
+      - name: Download Linux gate results
         continue-on-error: true
         uses: actions/download-artifact@v4
         with:
           name: alice-gate-linux
           path: ${{ runner.temp }}/alice-gates/linux
-      - name: macOS 게이트 결과 받기
+      - name: Download macOS gate results
         if: needs.route.outputs.macos == 'true'
         continue-on-error: true
         uses: actions/download-artifact@v4
         with:
           name: alice-gate-macos
           path: ${{ runner.temp }}/alice-gates/macos
-      - name: alice 검수
+      - name: Download AI review
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: alice-early-review
+          path: ${{ runner.temp }}/alice-early-review
+      - name: alice review
         shell: bash
         env:
-          # 두 토큰은 이 단계에만 준다. gh-review.sh는 검수자(claude)·CI 결과 읽기·PR 코멘트에만 쓴다(PR 코드를 돌리지 않는다).
+          REVIEW_SHA256: ${{ needs.review.outputs.digest }}   # Empty when the review job failed. Judge then reports ERROR.
+          CI_JOB: ci   # "check runs" are looked up as jobs of the ci job below.
+          # Only this step receives the Claude credential together with GitHub write access. gh-review.sh uses them for Claude review, CI results, and PR comments. Judge runs no PR code.
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -206,17 +244,90 @@ jobs:
           [ -d "$d/plugin" ] || review="$d/skills/review/github"
           mkdir -p "$RUNNER_TEMP/alice-gates"
           rc=0
-          "$review/gh-review.sh" judge --gates "$RUNNER_TEMP/alice-gates" --dir . --out "$RUNNER_TEMP/alice-review" --merge-on-pass || rc=$?
-          # ESCALATE(10)는 실패가 아니다: 사람 결정은 라벨 alice:decision-needed와 판정 코멘트로 알리고 job은 성공(초록)으로 끝낸다.
-          # 빨간불은 FAIL(1)·ERROR(3)·환경 오류(2)뿐이다. ESCALATE는 병합하지 않는다(--merge-on-pass는 PASS만 병합).
-          if [ "$rc" -eq 10 ]; then echo "::notice title=alice 검수::ESCALATE: 사람 결정이 필요하다(라벨 alice:decision-needed, PR 코멘트). 병합은 사람이 한다"; exit 0; fi
+          "$review/gh-review.sh" judge --gates "$RUNNER_TEMP/alice-gates" --review "$RUNNER_TEMP/alice-early-review/review.json" --review-sha256 "$REVIEW_SHA256" ${CI_JOB:+--ci-job "$CI_JOB"} --dir . --out "$RUNNER_TEMP/alice-review" --merge-on-pass || rc=$?
+          # ESCALATE (10) reports a human decision through the alice:decision-needed label and verdict comment, and exits successfully.
+          # FAIL (1), ERROR (3), and environment errors (2) fail the job. --merge-on-pass applies only to PASS.
+          if [ "$rc" -eq 10 ]; then echo "::notice title=alice review::ESCALATE: A human decision is required. See the alice:decision-needed label and PR comment. A person must merge."; exit 0; fi
           exit "$rc"
-      - name: 검수 기록
+      - name: Redact upload artifacts
+        id: redact
         if: always()
+        shell: bash
+        run: |
+          d="${ALICE_PLUGIN_DIR:-$HOME/.claude/skills/alice}"
+          review="$d/plugin/skills/review/github"
+          [ -d "$d/plugin" ] || review="$d/skills/review/github"
+          dest=$(mktemp -d "$RUNNER_TEMP/alice-upload.XXXXXX")
+          "$review/gh-review.sh" redact-upload "$RUNNER_TEMP/alice-review" "$dest"
+          printf 'path=%s\n' "$dest/artifacts" >> "$GITHUB_OUTPUT"
+      - name: Upload review records
+        if: always() && steps.redact.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
           name: alice-review-${{ github.event.pull_request.number }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/alice-review
+          path: ${{ steps.redact.outputs.path }}
           if-no-files-found: ignore
           retention-days: 7
           overwrite: true
+
+  # Review the diff against the target rules while the gates and CI run. This job runs no PR code and writes nothing to GitHub.
+  review:
+    needs: route
+    runs-on: [self-hosted, alice-review-linux]
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      pull-requests: read   # Read earlier verdict comments for verdict reuse and the comment audit.
+    env:
+      ALICE_PLUGIN_DIR: ${{ vars.ALICE_PLUGIN_DIR }}
+    outputs:
+      digest: ${{ steps.early.outputs.review_sha256 }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify reviewer setup
+        shell: bash
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          d="${ALICE_PLUGIN_DIR:-$HOME/.claude/skills/alice}"
+          review="$d/plugin/skills/review/github"
+          [ -d "$d/plugin" ] || review="$d/skills/review/github"
+          test -x "$review/gh-review.sh" || { echo "Plugin not found: $d"; exit 1; }
+          # Stop if the installed plugin has uncommitted or untracked changes. Gates run PR code on the same machine.
+          real=$(cd "$d" && pwd -P)
+          dirty=$(git -c safe.directory="$real" -C "$real" status --porcelain 2>&1) || { echo "Could not read plugin status: $dirty"; exit 1; }
+          [ -z "$dirty" ] || { echo "Installed plugin at $real has uncommitted changes:"; echo "$dirty" | head -20; exit 1; }
+          [ ! -w "$review/gh-review.sh" ] || echo "::warning title=alice review::The review account can write to $real. Assign ownership to a separate account and grant it read access."
+          echo "Installed plugin: $real @ $(git -c safe.directory="$real" -C "$real" rev-parse --short HEAD)"
+          "$review/claude-reviewer.sh" --ping
+      - name: Early AI review
+        id: early
+        shell: bash
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          d="${ALICE_PLUGIN_DIR:-$HOME/.claude/skills/alice}"
+          review="$d/plugin/skills/review/github"
+          [ -d "$d/plugin" ] || review="$d/skills/review/github"
+          "$review/gh-review.sh" review --dir . --out "$RUNNER_TEMP/alice-early-review"
+      # gh-review.sh redacts review.json before hashing it. Upload it unchanged, because another redaction pass could break the digest.
+      - name: Upload AI review
+        uses: actions/upload-artifact@v4
+        with:
+          name: alice-early-review
+          path: ${{ runner.temp }}/alice-early-review/review.json
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
+
+  # Run the project's CI inside this workflow so that judge starts after it and holds no runner while waiting. Keep the job id ci, which pr-row.sh rerun recognizes.
+  # Do not add "needs: route", because rerunning a review through route would then repeat a passed CI.
+  ci:
+    if: github.event.pull_request.draft == false && github.event.pull_request.head.repo.full_name == github.repository
+    permissions:
+      contents: read
+    uses: ./.github/workflows/selftest.yml

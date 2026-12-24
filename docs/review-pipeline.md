@@ -37,8 +37,8 @@ Status markers distinguish current behavior from planned work:
 | Step | Today | 0.9.6 (Stages A–B) | Later (Stages C–E) |
 |---|---|---|---|
 | **0. Before submission** | Worker follows minimal-comment rules, runs Spec/Standards self-review, diff-scoped tests, and non-`check` acceptance locally; full `check` left to PR | Unchanged | `pr-row.sh submit` audits changed comments for worker cleanup (Stage C); deterministic linters catch recurring patterns (Stage E) |
-| **1. Intake (no AI)** | `route` outputs `caps`, `macos`, `qa`; gates and `judge` evaluate `changeset.sh` and artifact `retention-days` | `route` drives parallel `review`, `gate-*`, and `ci` jobs without AI | Intake enforces `verify:` requirements on visible behavior changes (Stage C) |
-| **2. Parallel checks & early stop** | `gate-linux` and `gate-macos` (with QA) run in parallel beside external CI; AI review waits for `judge`; no early stop | `review` (AI review + comment audit), `gate-*`, and `ci` (`workflow_call`) run concurrently after `route` | Proven defect in CI, gates, QA, or evidenced early AI review stops remaining jobs at once with `FAIL` (Stage D) |
+| **1. Intake (no AI)** | `route` outputs `caps`, `macos`, `qa`; gates and `judge` evaluate `changeset.sh` and artifact `retention-days` | `route` drives the `review` and `gate-*` jobs without AI; `ci` starts without waiting for it | Intake enforces `verify:` requirements on visible behavior changes (Stage C) |
+| **2. Parallel checks & early stop** | `gate-linux` and `gate-macos` (with QA) run in parallel beside external CI; AI review waits for `judge`; no early stop | `review` (AI review + comment audit) and `gate-*` start after `route`; `ci` (`workflow_call`) starts without waiting for it; all run concurrently | Proven defect in CI, gates, QA, or evidenced early AI review stops remaining jobs at once with `FAIL` (Stage D) |
 | **3. Verdict by rule** | `judge` recomputes target rules, runs AI review inline, finalizes via `verdict.sh`, and passes `skipped` CI checks | `judge` verifies `alice-review/1` via job-output `digest`, combines with gates and `--ci-job` by rule without a second AI call, and fails `skipped` checks with `ERROR` | Selective blocking rules promoted from `record-only` mode; early-stop sibling cancellation recorded as `FAIL`, not `ERROR` (Stages C–D) |
 | **4. Serialized merge** | `serial prs` serializes one session's PRs; `--merge-on-pass` holds stale bases (`merge=held-base`) for branch update | `pr-row.sh rerun` reruns `route` instead of repeating passed in-workflow CI | Repository-wide merge queue tests and merges ready PRs one at a time on latest target (Stage D) |
 | **5. Learning** | Manual updates to `CLAUDE.md` guardrails and `cautions` | `review-stats.sh` and `review-replay.sh` measure latency, verdicts, and false positives | Repeated findings (starting with non-AI comment lint) become step-0 lint; missed defects become tests (Stage E) |
@@ -47,7 +47,7 @@ Status markers distinguish current behavior from planned work:
 
 - **0. Before submission (worker preflight):** The worker cleans up comments, runs lint and tests selected from changed paths (plus row acceptance when distinct from full `check`), and completes Spec and Standards self-review before pushing. In **Later (Stage C)**, `pr-row.sh submit` runs an automatic comment audit on added or changed comments so the worker fixes clear violations in the worktree before opening or updating the PR; in **Later (Stage E)**, deterministic linters catch common findings without AI.
 - **1. Intake without AI:** Reading target rules from `base` on a clean merge checkout—running no PR code and no LLM—intake resolves the row (from branch pattern or `Row: <row>`), checks `area` scope and local row `overlap`, detects risk paths (`t1 paths`, `.github/workflows` and `.github/actions` when `check runs` is set, and target `intent diff`), enforces literal 1–7 day `retention-days` on `actions/upload-artifact` (build outputs belong in GitHub Releases; Actions artifacts are only for cross-job handoff and short-lived review records), selects required capabilities (`caps`, hands-on `qa`), checks `alice-patch` reuse eligibility, and determines required checks.
-- **2. Parallel CI, acceptance, hands-on QA, and AI review (with early stop):** After `route`, CI, platform acceptance gates (`env setup` → `env doctor` → acceptance), opt-in `qa.sh`, and read-only early AI review (`gh-review.sh review`, **0.9.6**) run at the same time. Running early AI review beside CI lets a blocking finding with reproducible evidence—just like a proven failure in CI, acceptance, or QA—reject the PR at once and cancel remaining sibling jobs (**Later, Stage D**). A finding without reproducible evidence never stops anything.
+- **2. Parallel CI, acceptance, hands-on QA, and AI review (with early stop):** Platform acceptance gates (`env setup` → `env doctor` → acceptance), opt-in `qa.sh`, and read-only early AI review (`gh-review.sh review`, **0.9.6**) start after `route`; CI starts without waiting for it. All run at the same time. Running early AI review beside CI lets a blocking finding with reproducible evidence—just like a proven failure in CI, acceptance, or QA—reject the PR at once and cancel remaining sibling jobs (**Later, Stage D**). A finding without reproducible evidence never stops anything.
 - **3. Verdict by rule:** `judge` runs no PR code, recomputes scope, T1, intent diff, capabilities, acceptance kind, and target `approved:` lines from `base`, checks required CI runs, verifies the early review artifact against its job-output `digest`, and combines outcomes via `verdict.sh --sink none` with no second AI call. `judge` falls back to inline AI review only on fresh reviews with hands-on QA (to cross-check gate screenshots against code), when non-T1/non-intent judgment items (`area` or `overlap`) require rationale, or when early review was skipped for a candidate reusable `PASS` that could not be reused. Precedence order: setup/doctor/artifact/digest/blocked-QA/reviewer `ERROR` → artifact retention `FAIL` → missing prerequisite (`alice: missing prerequisite: …`) `ESCALATE` → mechanical gate, CI, or evidenced-finding `FAIL` (including early-stop defect cancellation in Stage D) → T1, `reversible: false`, or unapproved `human:`/`cost:` `ESCALATE` (`alice:decision-needed`) → `PASS`.
 - **4. Merge one at a time after testing with the latest target:** In PR mode, T1 and `reversible: false` changes always escalate to a human merge (`approved:` unlocks auto-merge only for `human:`/`cost:` rows, whereas local `verdict.sh --t1-approved` covers local T1 merges). Reversible `PASS` PRs merge one at a time with `gh pr merge --merge --match-head-commit <head>` only if the reviewed target `rbase` (first parent of the merge ref) still matches the target branch tip; otherwise `merge=held-base` triggers a target merge into the PR branch and re-verification (reusing AI review via `alice-patch` when the patch is unchanged).
 - **5. Learning:** Recurring review and comment findings graduate into deterministic pre-submission linters in step 0, and defects missed by review become regression tests, `verify:` scenarios, and offline replay cases.
@@ -61,21 +61,25 @@ GitHub PR review separates untrusted PR code execution from privileged credentia
 ```
 pull_request (same-repo, non-draft)
   │
+  ├──► [ci] (workflow_call)             ── runs PR code (contents: read), does not wait for route
+  │                                        reports check runs "<ci-job> / <name>"
   ▼
 [route]  (no PR code, contents: read)
   │
-  ├──► [gate-linux] / [gate-macos]   ── runs PR code + optional QA (no GitHub write token)
-  │         │                           uploads redacted alice-gate-* artifact
-  ├──► [ci] (workflow_call)          ── runs PR code (contents: read)
-  │         │                           reports check runs "<ci-job> / <name>"
-  └──► [review]                      ── NO PR code (alice-review-linux, Claude token, contents: read)
-            │                           uploads alice-review/1 JSON artifact
-            │                           emits sha256 `digest` via GITHUB_OUTPUT
-            ▼
-         [judge]                     ── NO PR code (alice-review-linux, Claude + GitHub write tokens)
-                                        reads digest via env (needs.review.outputs.digest)
-                                        verifies sha256(alice-review/1) == digest & head/base/rbase/merge/patch
-                                        recomputes target rules, checks gates + CI, posts verdict / merges
+  ├──► [gate-linux] / [gate-macos]      ── runs PR code + optional QA (no GitHub write token)
+  │                                        uploads redacted alice-gate-* artifact
+  └──► [review]                         ── NO PR code (alice-review-linux, Claude token, read-only GitHub token)
+                                           redacts review.json (alice-review/1), then hashes it
+                                           emits sha256 `digest` via GITHUB_OUTPUT
+                                           uploads review.json unchanged
+
+[ci] + [gate-*] + [review]
+  │
+  ▼
+[judge]                                 ── NO PR code (alice-review-linux, Claude + GitHub write tokens)
+                                           reads digest via env (needs.review.outputs.digest)
+                                           verifies sha256(review.json) == digest & head/base/rbase/merge/patch
+                                           recomputes target rules, checks gates + CI, posts verdict / merges
 ```
 
 1. **Gates and CI execute untrusted PR code.**
@@ -83,7 +87,7 @@ pull_request (same-repo, non-draft)
 2. **All jobs in a workflow run share one mutable artifact namespace.**
    `actions/upload-artifact` and `actions/download-artifact` are scoped to the workflow run, not to a single job. Because `gate-*` and `ci` run PR code concurrently with (or after) `review`, untrusted PR code could use the runtime artifact token to upload or overwrite (`overwrite: true`) the review artifact with a forged `PASS` payload.
 3. **Job outputs authenticate the review artifact.**
-   `GITHUB_OUTPUT` values (`needs.review.outputs.digest`) can only be written by `review`; sibling `gate-*` and `ci` jobs cannot forge or overwrite them. `gh-review.sh review` runs no PR code, writes nothing to GitHub, loads no repository `.claude/settings.json` hooks, writes `alice-review/1` JSON (`head`, `base`, `rbase`, `merge`, `patch` id, reviewer reply, audit result), and emits its SHA-256 `digest` to `GITHUB_OUTPUT`; the `review` job redacts and uploads that artifact with `retention-days` 1–7. `judge` reads `digest` and `--ci-job` via step `env:` (never inline in a `run:` block) and fails closed with `ERROR` if the artifact is missing, its SHA-256 mismatches `digest`, or any commit/patch field mismatches `judge`'s checkout.
+   `GITHUB_OUTPUT` values (`needs.review.outputs.digest`) can only be written by `review`; sibling `gate-*` and `ci` jobs cannot forge or overwrite them. `gh-review.sh review` runs no PR code, writes nothing to GitHub, loads no repository `.claude/settings.json` hooks, writes `alice-review/1` JSON (`head`, `base`, `rbase`, `merge`, `patch` id, reviewer reply, audit result), redacts it, and emits the SHA-256 `digest` of the redacted file to `GITHUB_OUTPUT`; the `review` job uploads that file unchanged with `retention-days` 1–7, because another redaction pass could break the digest. `judge` reads `digest` and `--ci-job` via step `env:` (never inline in a `run:` block) and fails closed with `ERROR` if the artifact is missing, its SHA-256 mismatches `digest`, or any commit/patch field mismatches `judge`'s checkout.
 4. **Gate artifacts supply untrusted evidence only.**
    `judge` trusts gate artifacts solely for exit codes, redacted logs, and redacted QA screenshots. All target policy is recomputed from `base`, and QA reports are treated as PR-side evidence that can establish `FAIL` or `ERROR`, never `PASS` alone.
 
@@ -114,8 +118,8 @@ This repository's runners pull `main` into `/opt/alice-plugin` within 30 minutes
   - `gh-review.sh review` and `judge` combination (`er1`): early diff-and-rules AI review + comment audit (with pending gate/CI/QA prompt mode) emitting `alice-review/1` and its SHA-256 `digest` output; `judge` digest verification, rule-based combination without a second AI call, inline fallbacks (Step 3), and legacy flagless compatibility.
   - In-workflow CI and `skipped` rejection (`ci1`): `judge --ci-job <caller job>` looks up `<caller job> / <name>` for `workflow_call` CI and rejects `skipped` required checks as `ERROR` per Principle 2.
   - Partial rerun (`rr1`): `pr-row.sh rerun` reruns `route` (re-running gates, `review`, and `judge` without repeating CI) when `route` exists and all CI jobs succeeded, and reruns the full workflow otherwise.
-  - Workflow template, `/alice:init`, and self-hosting (`wt1`, `own1`): update `alice-review-split.yml`, `README.md`, and `init` for `route` → `{review, gate-linux, gate-macos, ci}` → `judge` (recommending persistent runner tool directories over cache uploads/downloads, keeping `alice-review-hosted.yml` unchanged), and migrate this repository's `alice-review.yml` and `selftest.yml`.
-- **Exit criteria:** AI review, gates, and `workflow_call` CI run in parallel after `route`; `judge` holds no runner waiting on CI and makes no second AI call on the common path; forged or stale `alice-review/1` files and `skipped` required checks yield `ERROR`; separate-CI projects keep working via polling.
+  - Workflow template, `/alice:init`, and self-hosting (`wt1`, `own1`): update `alice-review-split.yml`, `README.md`, and `init` for `route` → `{review, gate-linux, gate-macos}` → `judge`, with `ci` beside `route` (recommending persistent runner tool directories over cache uploads/downloads, keeping `alice-review-hosted.yml` unchanged), and migrate this repository's `alice-review.yml` and `selftest.yml`.
+- **Exit criteria:** AI review and gates run in parallel after `route`, and `workflow_call` CI runs beside them without waiting for it; `judge` holds no runner waiting on CI and makes no second AI call on the common path; forged or stale `alice-review/1` files and `skipped` required checks yield `ERROR`; separate-CI projects keep working via polling.
 
 ### Stage C — Pre-Submission Comment Cleanup, Selective Blocking, and QA Gate (`Later`)
 
