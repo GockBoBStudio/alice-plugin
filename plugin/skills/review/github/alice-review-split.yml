@@ -3,7 +3,7 @@
 # Only the gate and ci jobs run PR code, with no review credentials. Judge reads the gate artifacts and recomputes T1, scope, and capabilities from the target.
 # Those jobs can overwrite any artifact of the run, so judge accepts the AI review only if it matches the digest in the review job's output.
 # When "check runs" is configured, judge reads the authoritative CI result and the gates skip that check. See Split jobs in the README.
-# Put the labels of jobs that run PR code (gates, ci) and of review and judge on separate accounts. This keeps files created by PR code away from the account with the review credentials.
+# Put the labels of jobs that run PR code (gates, ci) and of route, review and judge on separate accounts. This keeps files created by PR code away from the account with the review credentials.
 # Update the plugin on the runners before installing this workflow. Older copies lack the review subcommand and the judge options used here.
 # Interactive QA is opt-in. With a row's "verify" field and configured "qa setup", the Linux QA step launches the app under Xvfb for Claude to use.
 # qa.sh writes the report and screenshots to the gate artifact. Only the QA step receives Claude credentials. Judge uses the report as evidence and posts screenshots from the alice-qa branch.
@@ -21,9 +21,11 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Runs on the review runner so that a busy gate runner does not delay the AI review.
+  # gh-review.sh route reads target-side plans and configuration, writes caps, macos and qa, and exits before the gates. It runs no PR code, and this job receives no secret or write access.
   route:
     if: github.event.pull_request.draft == false && github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: [self-hosted, alice-review-linux-gate]
+    runs-on: [self-hosted, alice-review-linux]
     timeout-minutes: 10
     permissions:
       contents: read
