@@ -60,13 +60,20 @@ PY
 }
 
 ports_qa() {
+  cat > "$sandbox/curl" <<'SH'
+#!/bin/bash
+read -r port < "${0%/*}/app.port" || exit 1
+[[ "$port" =~ ^[0-9]+$ && "${!#}" = "http://127.0.0.1:$port/" ]]
+SH
+  chmod +x "$sandbox/curl" || return 1
   cat > "$sandbox/gate.json" <<'JSON'
 {"platform":"linux","qa":{"state":"pending","scenario":"Open the app",
- "setup":"exec python3 -m http.server \"$ALICE_PORT_BASE\" --bind 127.0.0.1",
+ "setup":"echo \"$ALICE_PORT_BASE\" > app.port && exec python3 -c 'import signal; signal.pause()'",
  "url":"http://127.0.0.1:${ALICE_PORT_BASE}/"}}
 JSON
-  ALICE_QA_NO_X=1 ALICE_QA_READY_WAIT=10 bash "$here/../../review/github/qa.sh" \
+  PATH="$sandbox:$PATH" ALICE_QA_NO_X=1 ALICE_QA_READY_WAIT=10 bash "$here/../../review/github/qa.sh" \
     --dir "$sandbox" --gate "$sandbox" --claude-cmd '
+      [ "$ALICE_PORT_BASE" = "$(cat ../app.port)" ] || exit 1
       grep -Fq "http://127.0.0.1:$ALICE_PORT_BASE/" || exit 1
       echo "{\"result\":\"ok\",\"summary\":\"matched\",\"findings\":[],\"shots\":[]}"' &&
     jq -e '.qa.result == "ok"' "$sandbox/gate.json"

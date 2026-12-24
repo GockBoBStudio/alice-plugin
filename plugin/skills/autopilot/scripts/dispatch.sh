@@ -445,8 +445,8 @@ if [ "$mode" = resume ]; then tpl_pre="$t_resume"; else tpl_pre="$t_start"; fi
 prompt_wt="${start_wt:-$root}"
 wt_section() {
   [ "$tpl_pre" = "-" ] || return 0
-  printf 'For tests, you may invoke this plugin helper from the worktree to allocate ALICE_PORT_BASE. Prefix each test command with python3 %q/with-ports.py (for example, python3 %q/with-ports.py make test).\n\n' "$here" "$here"
   printf '## Working directory (dispatch.sh)\nRow worktree: %s\nWork only in this directory. Run all commands here and read and edit only files beneath it using absolute paths. Do not modify other worktrees or the main repository.\n\n' "$prompt_wt"
+  printf 'For tests, you may invoke this plugin helper from the worktree to allocate ALICE_PORT_BASE. Prefix each test command with python3 %q/with-ports.py (for example, python3 %q/with-ports.py make test).\n\n' "$here" "$here"
 }
 {
   if [ "$mode" = resume ]; then
