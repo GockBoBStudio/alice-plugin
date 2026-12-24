@@ -1705,6 +1705,11 @@ PYEOF
   # Print the job $1 of the workflow $2 without comments.
   job_of() { awk -v job="$1" '/^  [a-z-]+:/ { on = ($1 == job ":") } on && !/^ *#/ { sub(/ +#.*/, ""); print }' "$2"; }
   job_has() { job_of "$1" "$2" | grep -Fx -- "$3"; }
+  local flow
+  for flow in "$yml" "$here/../../../../.github/workflows/alice-review.yml"; do
+    expect "Only route, review and judge use the review label in ${flow##*/}" 0 "" test "$(awk '/^  [a-z-]+:/ { job = $1; sub(/:$/, "", job) } !/^ *#/ && /alice-review-linux([^-]|$)/ { print job }' "$flow" | sort | paste -sd' ' -)" = "judge review route"
+    expect "Route gets no secrets or token in ${flow##*/}" 0 "" test "$(for job in route review; do { sed '/^jobs:/q' "$flow" | grep -v '^ *#'; job_of "$job" "$flow"; } | grep -Eq 'secrets|github\.token' && echo "$job"; done)" = review
+  done
   local same_repo="github.event.pull_request.draft == false && github.event.pull_request.head.repo.full_name == github.repository"
   expect "Judge skips drafts and forks but not failed or canceled jobs" 0 "" job_has judge "$yml" "    if: \"!cancelled() && $same_repo\""
   expect "Judge waits for the review and both gates" 0 "" job_has judge "$yml" "    needs: [route, review, gate-linux, gate-macos]"

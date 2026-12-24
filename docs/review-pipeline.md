@@ -64,7 +64,7 @@ pull_request (same-repo, non-draft)
   ├──► [ci] (workflow_call)             ── runs PR code (contents: read), does not wait for route
   │                                        reports check runs "<ci-job> / <name>"
   ▼
-[route]  (no PR code, contents: read)
+[route]  (no PR code, alice-review-linux, contents: read)
   │
   ├──► [gate-linux] / [gate-macos]      ── runs PR code + optional QA (no GitHub write token)
   │                                        uploads redacted alice-gate-* artifact
@@ -83,7 +83,7 @@ pull_request (same-repo, non-draft)
 ```
 
 1. **Gates and CI execute untrusted PR code.**
-   `gate-linux`, `gate-macos`, and `ci` run project setup, diagnostics, tests, acceptance commands, and the app under QA from the PR merge checkout. On self-hosted machines, gate labels (`alice-review-linux-gate`, `[macOS, alice-review]`) and CI labels (such as `alice-linux` or `[macOS, alice-plugin]`) use OS accounts separate from `alice-review-linux` (`review` and `judge`). Runners read the plugin from `ALICE_PLUGIN_DIR` (default `$HOME/.claude/skills/alice`; `/opt/alice-plugin` on this repository's runners): `judge` aborts if that checkout is missing or dirty, and warns if the `judge` account can write to it.
+   `gate-linux`, `gate-macos`, and `ci` run project setup, diagnostics, tests, acceptance commands, and the app under QA from the PR merge checkout. On self-hosted machines, gate labels (`alice-review-linux-gate`, `[macOS, alice-review]`) and CI labels (such as `alice-linux` or `[macOS, alice-plugin]`) use OS accounts separate from `alice-review-linux` (`route`, `review` and `judge`). Runners read the plugin from `ALICE_PLUGIN_DIR` (default `$HOME/.claude/skills/alice`; `/opt/alice-plugin` on this repository's runners): `judge` aborts if that checkout is missing or dirty, and warns if the `judge` account can write to it.
 2. **All jobs in a workflow run share one mutable artifact namespace.**
    `actions/upload-artifact` and `actions/download-artifact` are scoped to the workflow run, not to a single job. Because `gate-*` and `ci` run PR code concurrently with (or after) `review`, untrusted PR code could use the runtime artifact token to upload or overwrite (`overwrite: true`) the review artifact with a forged `PASS` payload.
 3. **Job outputs authenticate the review artifact.**

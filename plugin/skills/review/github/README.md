@@ -120,7 +120,7 @@ If the findings exceed the PR comment size limit, the comment and `pr-row.sh wai
 | Template | Isolation | Cost and setup |
 |---|---|---|
 | `alice-review-hosted.yml` (default) | Fresh VM per job. Gate checkout uses read access without retaining credentials. | Standard runners are free for public repositories. Private repositories use included minutes and pay for overages. Each job downloads the plugin and judge installs Claude Code. |
-| `alice-review-split.yml` (hardened self-hosted option) | Separate runner accounts and file write permissions for gates and for review and judge. | No Actions runner fee. Cover machine operating costs and prepare labels, plugin and Claude CLI. |
+| `alice-review-split.yml` (hardened self-hosted option) | Separate runner accounts and file write permissions for gates and for route, review and judge. | No Actions runner fee. Cover machine operating costs and prepare labels, plugin and Claude CLI. |
 
 Install tools for project checks and acceptance in gate jobs. See [GitHub Actions billing](https://docs.github.com/en/actions/concepts/billing-and-usage).
 
@@ -150,8 +150,9 @@ Templates live in `plugin/skills/review/github/` in the repository. Hosted jobs 
 
 1. Run `/alice:init` to choose a template and preview the workflow in `.github/workflows/`. The default is `alice-review-hosted.yml`.
    - Hosted jobs use the default plugin commit. Set repository variable `ALICE_PLUGIN_REF` for another trusted commit or tag. Judge uses the [official Claude Code installer](https://code.claude.com/docs/en/overview).
-   - For `alice-review-split.yml`, register runners matching `runs-on` labels. Use `alice-review-linux-gate` for route and gate-linux, `alice-review-linux` for review and judge, and `[macOS, alice-review]` for gate-macos. Clone the plugin at the same absolute path on all runner machines and set the repository variable `ALICE_PLUGIN_DIR` to that path. Use the checkout root containing `plugin/skills/review/github/gh-review.sh` so the judge can check the entire Git worktree. Give the runner accounts read-only access to the installation. The review and judge jobs stop if it has uncommitted changes.
+   - For `alice-review-split.yml`, register runners matching `runs-on` labels. Use `alice-review-linux-gate` for gate-linux, `alice-review-linux` for route, review and judge, and `[macOS, alice-review]` for gate-macos. Clone the plugin at the same absolute path on all runner machines and set the repository variable `ALICE_PLUGIN_DIR` to that path. Use the checkout root containing `plugin/skills/review/github/gh-review.sh` so the judge can check the entire Git worktree. Give the runner accounts read-only access to the installation. The review and judge jobs stop if it has uncommitted changes.
    - Update the plugin on every runner before installing or updating the split workflow. An older copy has no `review` command and rejects the new judge options. The updated plugin keeps working with workflows made from the previous template.
+   - When updating an existing split workflow, change the `runs-on` of `route` from `alice-review-linux-gate` to `alice-review-linux`. Gate jobs keep their labels.
 2. Create a token via `claude setup-token` and store it as repository secret `CLAUDE_CODE_OAUTH_TOKEN` via `gh secret set CLAUDE_CODE_OAUTH_TOKEN -R <repo>`. Without the secret, the self-hosted review and judge jobs can use the runner's existing login.
 3. List costly-to-reverse paths such as CI settings and DB migrations in `t1 paths`.
 4. Sync dependencies via `env setup`. Templates omit stack-specific installs. Init proposes required installation steps as a diff.
