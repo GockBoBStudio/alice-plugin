@@ -8,7 +8,7 @@
 # No stale lock breaking is needed. The lock descriptor stays with the holder and is never inherited by the script's children.
 #   lock_take <file> <wait seconds (0 waits indefinitely)> <owner description>
 #       Return 0 after acquiring. On contention, print the recorded owner to stderr once and wait. Return 1 on timeout.
-#       Return 2 with a reason if the lock file cannot be opened, including when an old directory lock remains.
+#       Return 2 with a reason if the lock file cannot be opened.
 #   lock_release releases this process's lock, if held. Callers set trap lock_release EXIT.
 #   lock_owner <file> prints the last owner's description or nothing.
 lock_held=""; lock_pid=""
@@ -25,7 +25,6 @@ lock_take() {
     setpgrp(0, 0);
     $SIG{INT} = $SIG{HUP} = "IGNORE";
     $SIG{TERM} = sub { exit 0 };
-    if (-d $f) { print STDERR "Lock $f is a legacy directory lock. Once the autopilot script that used it has stopped, remove it with rmdir $f and retry.\n"; exit 2 }
     open(my $h, "+>>", $f) or do { print STDERR "Could not open lock $f: $!\n"; exit 2 };
     unless (flock($h, LOCK_EX | LOCK_NB)) {
       my $who = "";

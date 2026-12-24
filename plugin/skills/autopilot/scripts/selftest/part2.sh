@@ -939,11 +939,11 @@ t_review() {
   expect "Reject a dirty row worktree" 2 "has local changes" "$rc" --root "$d" --state-dir "$sd" RW7
   rm -f "$d-RW7/dirty.txt"
   expect "A missing row state exits 2" 2 "No state file" "$rc" --root "$d" --state-dir "$sd" RWX
-  # Preview setup errors produce ERROR with exit 3.
+  # Preview preparation errors produce ERROR with exit 3.
   mr_cfg "$d" -e '$a\
-- `preview setup`: `false`' || { echo "FAIL Could not configure setup"; fails=$((fails+1)); return; }
+- `env setup`: `false`' || { echo "FAIL Could not configure setup"; fails=$((fails+1)); return; }
   expect "Preview preparation failure exits 3" 3 "env setup failed" "$rc" --root "$d" --state-dir "$sd" RW7
-  mr_cfg "$d" -e '/preview setup/d'
+  mr_cfg "$d" -e '/env setup/d'
 }
 
 t_artifact-retention() {
@@ -1002,17 +1002,13 @@ t_init-upgrade() {
   expect "Show the completion commit title" 0 "" grep -qF 'Record completion: <row>' "$sandbox/advice"
   expect "Show the completion commit trailer" 0 "" grep -qF 'Row: <row>' "$sandbox/advice"
   expect "Identify project checks that must accept both formats" 0 "" grep -qF 'Project plan checks, commit hooks and CI must accept both' "$sandbox/advice"
-  cp "$templates/alice-review.yml" "$file"
-  expect "Preview legacy upgrade without setup" 0 "" upgrade
-  expect "Identify the single job" 0 "" grep -qx '.github/workflows/alice-review.yml: legacy' "$preview"
-  expect "Remove the old job" 0 "" grep -qx -- '-  review:' "$preview"
-  expect "Offer split QA" 0 "" grep -q '^+ *"[^"]*/qa[.]sh" --dir ' "$preview"
-  expect "Leave the installed workflow untouched" 0 "" cmp "$file" "$templates/alice-review.yml"
-  expect "Keep retention advice on upgrade" 0 "" grep -q 'artifact and log retention limit' "$sandbox/advice"
   for kind in split hosted; do
     cp "$templates/alice-review-$kind.yml" "$file"
     echo '# project customization' >> "$file"
+    cp "$file" "$sandbox/installed.yml"
     expect "Preview customized $kind" 0 "" upgrade
+    expect "Leave the installed $kind workflow untouched" 0 "" cmp "$file" "$sandbox/installed.yml"
+    expect "Keep retention advice on $kind upgrade" 0 "" grep -q 'artifact and log retention limit' "$sandbox/advice"
     expect "Identify $kind regardless of filename" 0 "" grep -qx ".github/workflows/alice-review.yml: $kind" "$preview"
     expect "Compare with current $kind" 0 "" grep -qxF "+++ skills/review/github/alice-review-$kind.yml" "$preview"
     expect "Show local changes" 0 "" grep -qx -- '-# project customization' "$preview"

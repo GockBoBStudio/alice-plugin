@@ -14,8 +14,7 @@ t_environment() {
     for line in "$@"; do printf '%s\n' "- \`${line%%=*}\`: \`${line#*=}\`"; done >> "$d/CLAUDE.md"
   }
   cp "$d/CLAUDE.md" "$sandbox/config"
-  env_cfg 'test -f ready' 'preview setup=false' 'env setup=touch prepared' 'env doctor=test -f prepared && touch ready'
-  expect "Setup takes precedence over its alias" 0 "touch prepared" "$here/ap-config.sh" --root "$d" "preview setup"
+  env_cfg 'test -f ready' 'env setup=touch prepared' 'env doctor=test -f prepared && touch ready'
   expect "Run setup, diagnosis, and check in order" 0 "check passed" env_row
   expect "Run in the row worktree" 0 "" test -f "$w/ready"
   rm -f "$w/ready" "$w/prepared"
@@ -23,8 +22,8 @@ t_environment() {
   env_cfg 'echo mention alice: missing prerequisite: GUI; exit 77'
   expect "An inline marker and exit 77 yield FAIL" 1 "check failed" env_row
   expect "Review also treats exit 77 without a marker as FAIL" 1 "check=77" env_review
-  env_cfg 'touch ran' 'preview setup=echo setup-failed >&2; exit 77' 'env doctor=touch ran'
-  expect "A failed legacy setup key also yields ERROR" 3 "setup-failed" env_row
+  env_cfg 'touch ran' 'env setup=echo setup-failed >&2; exit 77' 'env doctor=touch ran'
+  expect "A failed setup yields ERROR" 3 "setup-failed" env_row
   expect "Skip diagnosis and checks after setup fails" 1 "" test -e "$w/ran"
   env_cfg 'touch ran' 'env doctor=echo SDK-missing >&2; exit 2'
   expect "A failed diagnosis alone yields ERROR" 3 "SDK-missing" env_row
@@ -176,7 +175,7 @@ t_ap-config() {
   # Generate the key table from spec_rows even outside a repository, escaping pipes in cells.
   expect "--table works outside a repository" 0 "| Key | Requirement | Format | Example |" env -C "$sandbox" "$cfg" --table
   local k n=0 pat
-  for k in "plan files" check "full check" "codex rules" "executor tests" "baseline tests" "needs full" "preflight" branch merge "stamp check" "record status" "shrink baselines" "guardrails" cautions "intent diff" "t1 paths" "code paths" "docs check" "review levels" "time limit" "check target" parallel "max parallel" "max rows" "quota unknown" "review accounts" "serial prs" "submit audit" "sleep guard" "preview setup" "env setup" "env doctor" "review env" "check runs" "caps" "qa setup" "qa setup ios" "qa url" "qa timeout"; do
+  for k in "plan files" check "full check" "codex rules" "executor tests" "baseline tests" "needs full" "preflight" branch merge "stamp check" "record status" "shrink baselines" "guardrails" cautions "intent diff" "t1 paths" "code paths" "docs check" "review levels" "time limit" "check target" parallel "max parallel" "max rows" "quota unknown" "review accounts" "serial prs" "submit audit" "sleep guard" "env setup" "env doctor" "review env" "check runs" "caps" "qa setup" "qa setup ios" "qa url" "qa timeout"; do
     pat=$(printf '| \140%s\140 |' "$k")
     if "$cfg" --table | grep -qF -e "$pat"; then n=$((n+1)); else echo "FAIL Table is missing key $k"; fails=$((fails+1)); fi
   done
