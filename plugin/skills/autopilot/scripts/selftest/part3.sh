@@ -1260,7 +1260,7 @@ log="${0%/*}/ghs-rev-calls"
 if [ "${ALICE_REVIEW_MODE:-}" = comment-audit ]; then
   cat >/dev/null
   echo audit >> "$log"
-  echo '[{"claim":"Remove the redundant judge comment"}]'
+  echo '[{"claim":"Remove the redundant judge comment","kind":"restatement"}]'
 else
   cat > "$log.prompt"
   echo called >> "$log"
@@ -1325,7 +1325,7 @@ GHEOF
   expect "Early prompt includes the author report" 0 "Verify upload counts" grep -A1 '^### PR body (author submission report)' "$sandbox/ghs-rev-calls.prompt"
   expect "Early review only reads PR metadata and history" 0 "" test ! -s "$sandbox/ghs-other-calls"
   expect "Early review leaves checks to the gates" 0 "" test "$(wc -l < "$d/.git/check-runs")" -eq "$n0"
-  expect "Early review includes the head, reply and nonblocking audit" 0 "true" jq -e --arg h "$head" '.schema == "alice-review/1" and .head == $h and .reply.value == "PASS" and .audit.findings[0].block == false' "$review"
+  expect "Early review includes the head, reply and nonblocking audit" 0 "true" jq -e --arg h "$head" '.schema == "alice-review/1" and .head == $h and .reply.value == "PASS" and .audit.findings[0].block == false and .audit.findings[0].kind == "restatement"' "$review"
   expect "Linux gate exits 0 after writing results" 0 "linux gate exit" run gate --platform linux
   expect "Publish a masked gate log" 0 "" grep -rqF 'TOKEN=[REDACTED]' "$o/gate-linux/runs"
   expect "No planted secret in gate artifacts" 1 "" grep -rq plantedValue "$o/gate-linux"
@@ -1347,6 +1347,9 @@ GHEOF
   expect "Combine early PASS with both gates" 0 "Verdict PASS" combine
   expect "No second reviewer or auditor" 0 "" test ! -e "$sandbox/ghs-rev-calls"
   expect "Publish the early audit" 0 "Remove the redundant judge comment" cat "$o/comment.md"
+  jq 'del(.audit.findings[].kind)' "$review" > "$o/kindless"
+  expect "An early review without a kind still passes" 0 "Verdict PASS" run judge --gates "$gs" --review "$o/kindless" --review-sha256 "$("$here/sha256.sh" "$o/kindless")"
+  expect "Its audit finding is shown as other" 0 "| C1 | standards |  | Remove the redundant judge comment |  | other |" cat "$o/comment.md"
   jq '.skipped = "qa" | .reply = null | .audit.findings = []' "$review" > "$o/skipped"
   FAKE_REPLY='{"value":"ESCALATE","note":"Review the scope","findings":[]}' expect "A skip alone cannot pass without QA or a reusable PASS" 10 "Verdict ESCALATE" run judge --gates "$gs" --review "$o/skipped" --review-sha256 "$("$here/sha256.sh" "$o/skipped")"
   expect "Missing early review is ERROR" 3 "Verdict ERROR" run judge --gates "$gs" --review "$o/missing" --review-sha256 "$digest"
@@ -1357,7 +1360,7 @@ GHEOF
   expect "Reject a stale head even with matching digest" 3 "Verdict ERROR" run judge --gates "$gs" --review "$o/stale" --review-sha256 "$("$here/sha256.sh" "$o/stale")"
   expect "Judge passes with both gate results" 0 "Verdict PASS" run judge --gates "$gs"
   expect "Old judge form reviews inline" 0 "called" cat "$sandbox/ghs-rev-calls"
-  expect "The split judge records the audit finding" 0 "| C1 | standards |  | Remove the redundant judge comment |" cat "$o/comment.md"
+  expect "The split judge records the audit finding" 0 "| C1 | standards |  | Remove the redundant judge comment |  | restatement |" cat "$o/comment.md"
   expect "Comment shows the result of each gate" 0 "- Gates: linux check 0 · acceptance - / macos check - · acceptance 0" cat "$o/comment.md"
   expect "Put the patch fingerprint on the second verdict comment line" 0 "<!-- alice-patch " sed -n 2p "$o/comment.md"
   gates linux
@@ -1842,7 +1845,7 @@ if [ "${ALICE_REVIEW_MODE:-}" = comment-audit ]; then
     jq -n '[{claim: ("x" * 140000)}]'
     exit
   fi
-  reply='[{"id":"S1","axis":"spec","block":true,"claim":"Remove the redundant comment","where":"H1.txt:2"}]'
+  reply='[{"id":"S1","axis":"spec","block":true,"claim":"Remove the redundant comment","where":"H1.txt:2","kind":"hidden-lint"},{"claim":"Unlisted kind","kind":"style"},{"claim":"No kind"}]'
   printf '%s' "${FAKE_AUDIT_REPLY:-$reply}"
   exit "${FAKE_AUDIT_EXIT:-0}"
 fi
@@ -1869,7 +1872,8 @@ REVIEWER
   expect "The verdict draft has no judgment items" 0 "0 docs/plans/plan_h.md" sh -c 'ls -t "$1"/*.final.json | head -1 | xargs jq -r "\"\(.needs_judgment | length) \(.gates.changeset.row_record[0] // .row_record[0] // \"?\")\""' _ "$o"
   expect "Check the verdict marker value, head, and merge status" 0 "<!-- alice-verdict value=PASS head=$head base=$base merge=off -->" grep -F "alice-verdict" "$sandbox/ghp-calls" "$o/comment.md"
   expect "A comment audit finding does not block the merge" 0 "merge merged" run --merge-on-pass
-  expect "The verdict comment includes the normalized audit finding" 0 "| C1 | standards |  | Remove the redundant comment | H1.txt:2 |" cat "$o/comment.md"
+  expect "The verdict comment includes the normalized audit finding" 0 "| C1 | standards |  | Remove the redundant comment | H1.txt:2 | hidden-lint |" cat "$o/comment.md"
+  expect "The final verdict keeps a known kind and turns unknown or missing into other" 0 "hidden-lint other other" jq -r '[.findings[].kind] | join(" ")' "$o/"*.final.json
   expect "The final verdict records the nonblocking audit finding" 0 "PASS C1 standards false" jq -r '"\(.value) \(.findings[0].id) \(.findings[0].axis) \(.findings[0].block)"' "$o/"*.final.json
   expect "The audit uses the same fixed diff" 0 "git diff $base..$head" cat "$sandbox/ghp-audit-prompt"
   expect "The audit receives the target row" 0 '- [ ] H1 Command row' cat "$sandbox/ghp-audit-prompt"

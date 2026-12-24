@@ -464,6 +464,7 @@ fi
 
 value=""; note=""; rev=false; rev_why=""; hold=0; echo '[]' > "$tmp/findings.json"
 reuse=""; history=""; audit_note=""; skipped=""
+kind_def='def audit_kind: if IN("commented-out-code", "hidden-lint", "restatement", "excuse", "other") then . else "other" end;'
 if [ "$mode" = review ] && [ -n "$qa_plat" ]; then
   skipped=qa
 elif [ -n "$pr" ] && comments=$(gh pr view "$pr" --json comments 2>/dev/null); then
@@ -563,7 +564,7 @@ else
     cp "$tmp/reply.json" "$out/reply-$label.json" 2>/dev/null || true
     if [ "$early" -eq 1 ]; then
       audit_note=$(jq -r '.audit.note' "$tmp/early.json")
-      jq --slurpfile review "$tmp/findings.json" '$review[0] + .audit.findings' "$tmp/early.json" > "$tmp/combined-findings.json"
+      jq --slurpfile review "$tmp/findings.json" "$kind_def"'$review[0] + (.audit.findings | map(.kind |= audit_kind))' "$tmp/early.json" > "$tmp/combined-findings.json"
     elif [ "$value" != ERROR ] && [ -n "$pr" ]; then
       if [ -z "$history" ]; then
         audit_note="Comment audit did not run because PR verdict history could not be read."
@@ -574,14 +575,14 @@ else
           cat "$tmp/project-rules.md"
         } > "$tmp/audit-prompt.md"
         if ! { (cd "$dir" && ALICE_REVIEW_MODE=comment-audit bash -c "$rcmd") < "$tmp/audit-prompt.md" > "$tmp/audit-reply.json" 2> "$tmp/audit-reply.err" &&
-           jq -cse --slurpfile review "$tmp/findings.json" '
+           jq -cse --slurpfile review "$tmp/findings.json" "$kind_def"'
              select(length == 1) | .[0] | select(type == "array" and all(.[];
                type == "object" and (.claim | type == "string" and test("\\S")) and
                all(.where, .evidence; . == null or type == "string")))
              | reduce .[] as $f ({findings: $review[0], next: 1};
                  until(.next as $n | all(.findings[]; .id != "C\($n)"); .next += 1)
                  | .next as $n
-                 | .findings += [($f | {id: "C\($n)", axis: "standards", block: false, claim, where, evidence, comment_audit: true})]
+                 | .findings += [($f | {id: "C\($n)", axis: "standards", block: false, claim, where, evidence, comment_audit: true, kind: (.kind | audit_kind)})]
                  | .next += 1)
              | .findings' "$tmp/audit-reply.json" > "$tmp/combined-findings.json"; }; then
           audit_note="Comment audit did not run because the auditor failed or returned invalid JSON."
@@ -707,8 +708,8 @@ finding_table() {
     def cell: gsub("\\|"; "\\\\|") | gsub("[\r\n]"; " ");
     .findings | map(select((.comment_audit == true) == $audit)) | select(length > 0)
     | (if $audit then "\n#### Comment audit findings\n\n" else "\n" end) +
-      "| id | axis | blocking | finding | location |\n|---|---|---|---|---|\n" +
-      (map("| \(.id) | \(.axis) | \(if .block then "예" else "" end) | \(.claim | cell) | \(.where // "" | cell) |") | join("\n"))
+      "| id | axis | blocking | finding | location |\(if $audit then " kind |" else "" end)\n|---|---|---|---|---|\(if $audit then "---|" else "" end)\n" +
+      (map("| \(.id) | \(.axis) | \(if .block then "예" else "" end) | \(.claim | cell) | \(.where // "" | cell) |\(if $audit then " \(.kind) |" else "" end)") | join("\n"))
   ' "$final"
 }
 {

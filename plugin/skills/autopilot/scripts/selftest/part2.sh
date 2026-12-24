@@ -1136,6 +1136,14 @@ t_gh-review() {
   printf 'Row: G2\n' > "$sandbox/gh-body2.md"
   expect "Keep the reviewer credential out of the PR gate" 0 "Acceptance command exit 0" sh -c 'env CLAUDE_CODE_OAUTH_TOKEN=stub-credential FAKE_REPLY="{\"value\":\"PASS\",\"note\":\"\",\"reversible\":true,\"findings\":[]}" "$1" --dir "$2" --head "$3" --base "$4" --branch feature/x --body-file "$5" --dry-run --reviewer-cmd "$6" --out "$7" >/dev/null && ls -t "$7"/*.final.json | head -1 | xargs jq -r "\"Acceptance \(.gates.accept.kind) exit \(.gates.accept.exit)\""' _ "$g" "$pv" "$head" "$base" "$sandbox/gh-body2.md" "$fk" "$o"
   expect "Pass the credential to the reviewer" 0 "stub-credential" cat "$sandbox/fake-tok"
+  # The default reviewer's output schema, read from the claude call.
+  local cr="$here/../../review/github/claude-reviewer.sh" cb="$sandbox/gh-claude"
+  mkdir -p "$cb"
+  printf '#!/bin/bash\ncat >/dev/null\nwhile [ $# -gt 1 ]; do [ "$1" != --json-schema ] || printf "%%s" "$2" > "$(dirname "$0")/schema"; shift; done\necho %s\n' "'{\"structured_output\":{\"findings\":[]}}'" > "$cb/claude"; chmod +x "$cb/claude"
+  expect "The review call runs the default reviewer" 0 "findings" sh -c 'echo p | env -u ALICE_REVIEW_MODE PATH="$1:$PATH" "$2"' _ "$cb" "$cr"
+  expect "The review schema is unchanged" 0 '{"type":"object","properties":{"value":{"type":"string","enum":["PASS","FAIL","ESCALATE","ERROR"]},"note":{"type":"string"},"reversible":{"type":"boolean"},"reversible_why":{"type":"string"},"findings":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"axis":{"type":"string"},"block":{"type":"boolean"},"claim":{"type":"string"},"where":{"type":"string"},"evidence":{"type":"string"}},"required":["id","axis","block","claim"]}}},"required":["value","note","reversible","reversible_why","findings"]}' cat "$cb/schema"
+  expect "The audit call runs the default reviewer" 0 "[]" sh -c 'echo p | env ALICE_REVIEW_MODE=comment-audit PATH="$1:$PATH" "$2"' _ "$cb" "$cr"
+  expect "The audit schema limits kind and requires kind and evidence" 0 '[["commented-out-code","hidden-lint","restatement","excuse","other"],["id","axis","block","claim","kind","evidence"]]' jq -c '.properties.findings.items | [.properties.kind.enum, .required]' "$cb/schema"
   expect "Review a PR without a tracked row" 0 "pr-local" sh -c 'env FAKE_REPLY="{\"value\":\"PASS\",\"note\":\"\",\"reversible\":true,\"findings\":[]}" "$1" --dir "$2" --head "$3" --base "$4" --branch feature/x --dry-run --reviewer-cmd "$5" --out "$6" >/dev/null; ls "$6/verdicts"' _ "$g" "$pv" "$head" "$base" "$fk" "$o"
   # T1 paths require a user decision even if the reviewer calls the change reversible.
   local pv3="$sandbox/gh-pv3" h3
