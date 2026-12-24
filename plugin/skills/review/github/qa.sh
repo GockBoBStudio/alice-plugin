@@ -29,6 +29,9 @@ die() { echo "qa: $*" | { "$red" 2>/dev/null || cat; } >&2; exit 2; }
 say() { echo "qa: $*" | { "$red" 2>/dev/null || cat; } >&2; }
 command -v jq >/dev/null || die "jq is required"
 [ -x "$red" ] || die "redact.sh is missing"
+allocated=0
+if [ "${1:-}" = --allocated ]; then allocated=1; shift; fi
+args=("$@")
 dir=""; gate=""; ccmd=""
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -46,6 +49,14 @@ gj="$gate/gate.json"
 qa=$(jq -c '.qa' "$gj") || die "Could not read gate.json"
 if [ "$qa" = null ]; then say "This PR does not require QA"; exit 0; fi
 [ "$(printf '%s' "$qa" | jq -r '.state // ""')" = pending ] || { say "QA has already finished ($(printf '%s' "$qa" | jq -r '.state'))"; exit 0; }
+if [ "$allocated" = 0 ]; then
+  python3 "$here/../../autopilot/scripts/with-ports.py" bash "$here/qa.sh" --allocated "${args[@]}" &
+  wrapper=$!
+  trap 'kill -TERM "$wrapper" 2>/dev/null; wait "$wrapper"; exit 143' TERM HUP INT
+  wait "$wrapper"; rc=$?
+  trap - TERM HUP INT
+  [ "$rc" = 125 ] || exit "$rc"
+fi
 platform=$(jq -r '.platform' "$gj")
 scenario=$(printf '%s' "$qa" | jq -r '.scenario // ""'); setup=$(printf '%s' "$qa" | jq -r '.setup // ""')
 url=$(printf '%s' "$qa" | jq -r '.url // ""'); limit=$(printf '%s' "$qa" | jq -r '.limit // 900')
@@ -86,7 +97,7 @@ scrub() {
   done < <(find "$qd" -type f | LC_ALL=C sort)
 }
 trap cleanup EXIT
-trap 'exit 130' INT; trap 'exit 143' TERM
+trap 'exit 130' INT; trap 'exit 143' TERM HUP
 put() { local f="$1"; shift; jq "$@" ".qa = ($f)" "$gj" | "$red" --json > "$gj.t" && mv "$gj.t" "$gj" || die "Could not write QA results to gate.json"; }
 fail() {
   say "QA error: $*"
@@ -94,6 +105,9 @@ fail() {
     --arg p "$platform" --arg s "$scenario" --arg u "$url" --arg e "$*" --argjson l "$([ -s "$qd/app.log" ] && echo true || echo false)"
   exit 0
 }
+[ "$allocated" = 1 ] || fail "ERROR environment: could not allocate QA ports"
+placeholder='${ALICE_PORT_BASE}'
+url=${url//"$placeholder"/$ALICE_PORT_BASE}
 case "$platform" in
   linux) ;;
   macos) printf '%s\n' "$(jq -r '.caps // ""' "$gj" | tr ', ' '\n\n')" | grep -qx ios ||

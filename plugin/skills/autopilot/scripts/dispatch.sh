@@ -446,6 +446,7 @@ prompt_wt="${start_wt:-$root}"
 wt_section() {
   [ "$tpl_pre" = "-" ] || return 0
   printf '## Working directory (dispatch.sh)\nRow worktree: %s\nWork only in this directory. Run all commands here and read and edit only files beneath it using absolute paths. Do not modify other worktrees or the main repository.\n\n' "$prompt_wt"
+  printf 'For tests, you may invoke this plugin helper from the worktree to allocate ALICE_PORT_BASE. Prefix each test command with python3 %q/with-ports.py (for example, python3 %q/with-ports.py make test).\n\n' "$here" "$here"
 }
 {
   if [ "$mode" = resume ]; then
@@ -668,7 +669,7 @@ release_lock
 (
   cd "$root" || exit 2
   export GIT_CONFIG_PARAMETERS="$hooks_env" AUTOPILOT_GIT_COMMON_DIR="$common" AUTOPILOT_EXECUTOR="$executor" AUTOPILOT_ROW="$row"
-  exec "$here/ap-run.sh" --out "$out" --split "$secs" -- "${argv[@]}"
+  exec "$here/ap-run.sh" --out "$out" --split "$secs" -- python3 "$here/with-ports.py" "${argv[@]}"
 ) > "$out/ap-run.txt" 2>&1 &
 apr=$!
 set_pid "$apr" || echo "dispatch: Could not record the PID in row state" >&2
@@ -678,6 +679,9 @@ wait "$apr"; rc=$?
 apr=""
 rs unset "$row" pid pid_start || true
 cat "$out/ap-run.txt"
+if [ "$rc" = 125 ] && grep -qs '^ERROR environment: with-ports:' "$out/stderr"; then
+  die "ERROR environment: could not allocate executor ports ($out/stderr)"
+fi
 
 new_sess=$(read_session)
 if [ -n "$new_sess" ]; then

@@ -48,9 +48,9 @@ serial prs	optional	on or off (default on). When on, defer submission while anot
 submit audit	optional	on or off (default on). Audit changed comments before PR submission.	off
 review env	optional	local (default) or github-pr for review and merge through GitHub.	github-pr
 check runs	optional	Semicolon-separated CI check run names used instead of rerunning check in PR review.	verify; verify-linux
-qa setup	optional	Start the app for rows with verify. Runs in the background until QA ends.	npm run preview -- --port 4173
+qa setup	optional	Start the app for rows with verify. Runs in the background until QA ends.	npm run preview -- --port "$ALICE_PORT_BASE"
 qa setup ios	optional	Build, install and launch on ALICE_QA_SIM_UDID for iOS rows. Exit successfully before QA starts.	xcodebuild -scheme App -destination "id=$ALICE_QA_SIM_UDID" -derivedDataPath build build && xcrun simctl install "$ALICE_QA_SIM_UDID" build/Build/Products/Debug-iphonesimulator/App.app && xcrun simctl launch "$ALICE_QA_SIM_UDID" com.example.app
-qa url	optional	HTTP or HTTPS URL to wait for and open. Omit for desktop apps.	http://127.0.0.1:4173
+qa url	optional	HTTP or HTTPS URL to wait for and open. Omit for desktop apps.	http://127.0.0.1:${ALICE_PORT_BASE}
 qa timeout	optional	Positive QA timeout in seconds (default 900), excluding app readiness.	600
 caps	optional	Default comma-separated capabilities for rows or PRs without caps. See caps.sh.	android
 sleep guard	optional	Keep-awake command with options only (default caffeinate -ims). Do not supply -t, -d or -w.	caffeinate -ims
@@ -63,7 +63,13 @@ valid() {
   local k="$1" v="$2" t seen=" "
   [ -n "$v" ] || return 1
   case "$k" in
-    "qa url") case "$v" in http://?*|https://?*) case "$v" in *[[:space:]]*) return 1 ;; esac ;; *) return 1 ;; esac ;;
+    "qa url")
+      case "$v" in *[[:space:]]*) return 1 ;; http://?*|https://?*) ;; *) return 1 ;; esac
+      case "$v" in
+        *'${'*|*':$'*|*'$('* )
+          local pattern='^https?://([^/:?#$]+|\[[0-9a-fA-F:]+\]):\$\{ALICE_PORT_BASE\}([/?#][^$]*)?$'
+          [[ "$v" =~ $pattern ]] ;;
+      esac ;;
     "time limit"|"check target"|"qa timeout"|"max rows"|"max parallel") case "$v" in *[!0-9]*) return 1 ;; esac; [ "$v" -gt 0 ] ;;
     "codex rules"|"parallel"|"serial prs"|"submit audit") [ "$v" = "on" ] || [ "$v" = "off" ] ;;
     "review env") [ "$v" = "local" ] || [ "$v" = "github-pr" ] ;;

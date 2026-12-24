@@ -62,4 +62,4 @@ Write review reports, PR verdict comments, final reports and questions in the us
 ## QA
 
 - Hosted: only explain that hands-on AI QA requires your own runners and the self-hosted split template.
-- Split UI apps: ask whether to enable [hands-on AI QA](../review/github/README.md#hands-on-ai-qa). If accepted, propose project-specific `## autopilot` settings: `qa setup` to launch the app, `qa url` for web, and `qa setup ios` to build, install and launch on the supplied simulator for iOS. Add `— verify: <scenario>` only to rows requiring visual verification.
+- Split UI apps: ask whether to enable [hands-on AI QA](../review/github/README.md#hands-on-ai-qa). If accepted, propose project-specific `## autopilot` settings: `qa setup` to launch the app, `qa url` for web, and `qa setup ios` to build, install and launch on the supplied simulator for iOS. For web apps, propose a command such as `npm run preview -- --port "$ALICE_PORT_BASE"` and the matching `qa url` of `http://127.0.0.1:${ALICE_PORT_BASE}/`. Add `— verify: <scenario>` only to rows requiring visual verification.

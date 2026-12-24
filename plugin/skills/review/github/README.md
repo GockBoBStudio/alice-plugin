@@ -83,6 +83,8 @@ If PR checks are missing, create CI before configuring `check runs`. Init propos
 
 This opt-in feature requires Claude authentication on a self-hosted gate. A hosted job returns ERROR for missing results when the target plan requires QA.
 
+Test servers should read `ALICE_PORT_BASE`. Alice picks a fresh block of 19 TCP ports (base through base + 18) for each gate, shell executor and QA run. For web QA, pair `qa setup` such as `npm run preview -- --port "$ALICE_PORT_BASE"` with `qa url` set to `http://127.0.0.1:${ALICE_PORT_BASE}/`. Fixed URLs still work. Your project’s own CI must choose free ports itself.
+
 With a row field `— verify: <scenario>` and configured `qa setup` (app launch command), the QA step (`qa.sh`) exercises the app and captures evidence on gate-linux or, for iOS, gate-macos using the iOS setup below.
 
 Give QA concrete steps and an observable expected result. If the scenario is too vague to exercise, QA reports `blocked` and the review ends in `ERROR`.
