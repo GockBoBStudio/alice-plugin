@@ -9,7 +9,7 @@
 #   1. Read settings and plans from a temporary worktree at base so PR changes cannot override the checks or plan.
 #   2. Find a row by the configured branch pattern (such as ap-{row}) or "Row: <row>" in the PR body. Without a row, omit acceptance and area checks.
 #   3. Gate runs review-gates.sh while review starts step 4 independently. Gate execution errors (exit 3) yield ERROR and missing prerequisites yield ESCALATE in judge. --no-prep skips setup and diagnosis.
-#   4. Send skills/review/reviewer.md and the evidence to --reviewer-cmd through stdin and read {value, note, findings} JSON.
+#   4. Send plugin/skills/review/reviewer.md and the evidence to --reviewer-cmd through stdin and read {value, note, findings} JSON.
 #      The default is claude-reviewer.sh alongside this script (claude -p with read tools only).
 #   5. Finalize via verdict.sh --sink none. If the reviewer recommendation violates the rules, use FAIL for failed gates, ESCALATE for T1 or judgment items, or ERROR otherwise.
 #   5'. A PASS becomes ESCALATE for an irreversible change: draft t1 (T1 path or intent diff), reversible=false, or a missing reviewer answer.
