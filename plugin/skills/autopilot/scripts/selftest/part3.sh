@@ -1337,6 +1337,12 @@ GHEOF
   expect "The macOS gate leaves the normal check to Linux" 0 "" test "$(wc -l < "$d/.git/check-runs")" -eq "$n0"
   expect "The macOS gate runs acceptance" 0 "0" jq -r '.gates.accept.exit' "$o/gate-macos/draft.json"
   expect "Omitting --platform yields a usage error" 2 "--platform" run gate
+  local m
+  for m in route gate review; do
+    expect "$m rejects --review" 2 "Use --review with judge" run "$m" --platform linux --review "$review"
+    expect "$m rejects --review-sha256" 2 "Use --review-sha256 with judge" run "$m" --platform linux --review-sha256 "$digest"
+  done
+  expect "The single-job form rejects --review" 2 "Use --review with judge" "$g" --review "$review"
   gates linux macos
   expect "Combine early PASS with both gates" 0 "Verdict PASS" combine
   expect "No second reviewer or auditor" 0 "" test ! -e "$sandbox/ghs-rev-calls"
@@ -1346,6 +1352,7 @@ GHEOF
   expect "Missing early review is ERROR" 3 "Verdict ERROR" run judge --gates "$gs" --review "$o/missing" --review-sha256 "$digest"
   jq '.reply.note = "forged"' "$review" > "$o/forged"
   jq '.head = "stale"' "$review" > "$o/stale"
+  expect "An empty digest is ERROR" 3 "Verdict ERROR" run judge --gates "$gs" --review "$review" --review-sha256 ""
   expect "Reject a forged review" 3 "Verdict ERROR" run judge --gates "$gs" --review "$o/forged" --review-sha256 "$digest"
   expect "Reject a stale head even with matching digest" 3 "Verdict ERROR" run judge --gates "$gs" --review "$o/stale" --review-sha256 "$("$here/sha256.sh" "$o/stale")"
   expect "Judge passes with both gate results" 0 "Verdict PASS" run judge --gates "$gs"
@@ -1695,6 +1702,33 @@ PYEOF
   expect "Run the gate step without the credential" 0 "" sh -c '! awk "/- name: alice gate/ { on = 1; next } on && /^      - / { exit } on { print }" "$1" | grep -q secrets' _ "$yml"
   expect "Do not use the Linux runner label in the deployed workflow" 0 "" sh -c '! grep -q "runs-on: .*Linux" "$1"' _ "$yml"
   expect "Judge runs unless cancelled" 0 "!cancelled()" grep -F "!cancelled()" "$yml"
+  # Print the job $1 of the workflow $2 without comments.
+  job_of() { awk -v job="$1" '/^  [a-z-]+:/ { on = ($1 == job ":") } on && !/^ *#/ { sub(/ +#.*/, ""); print }' "$2"; }
+  job_has() { job_of "$1" "$2" | grep -Fx -- "$3"; }
+  local same_repo="github.event.pull_request.draft == false && github.event.pull_request.head.repo.full_name == github.repository"
+  expect "Judge skips drafts and forks but not failed or canceled jobs" 0 "" job_has judge "$yml" "    if: \"!cancelled() && $same_repo\""
+  expect "Judge waits for the review and both gates" 0 "" job_has judge "$yml" "    needs: [route, review, gate-linux, gate-macos]"
+  expect "The review needs only route" 0 "" job_has review "$yml" "    needs: route"
+  expect "The review runs under the account with the review credentials" 0 "" job_has review "$yml" "    runs-on: [self-hosted, alice-review-linux]"
+  expect "The review job outputs the digest" 0 "" job_has review "$yml" '      digest: ${{ steps.early.outputs.review_sha256 }}'
+  expect "The digest reaches judge through env" 0 "" job_has judge "$yml" '          REVIEW_SHA256: ${{ needs.review.outputs.digest }}'
+  # A second redaction pass could change the bytes behind the digest.
+  expect "Upload the review as it was hashed" 0 "" job_has review "$yml" '          path: ${{ runner.temp }}/alice-early-review/review.json'
+  expect "Only judge can write to GitHub" 0 "judge" awk '/^  [a-z-]+:/ { job = $1; sub(/:$/, "", job) } /^ *#/ { next } /: *write/ && !seen[job]++ { print job; if (job != "judge") bad = 1 } END { exit bad }' "$yml"
+  expect "No expression is expanded inside a run block" 0 "" awk '/run: .*\$\{\{/ { bad = 1 } /^        run: \|$/ { run = 1; next } run && /^ {0,8}[^ ]/ { run = 0 } run && /\$\{\{/ { bad = 1 } END { exit bad }' "$yml"
+  sed -E 's/^  # (ci:|  [a-z ]+: .*|  permissions:)$/  \1/' "$yml" > "$wf/with-ci.yml"
+  expect "The optional ci job is off by default" 1 "" grep -q '^  ci:' "$yml"
+  # pr-row.sh rerun needs the bare name ci, and a dependency on route would make it repeat CI.
+  expect "The ci job only calls the project CI with read access for same-repository PRs" 0 "" test "$(job_of ci "$wf/with-ci.yml" | sed '/^$/d')" = "  ci:
+    if: $same_repo
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml"
+  printf '#!/bin/bash\nprintf "[%%s]" "$@"\n' > "$wf/plugin/skills/review/github/gh-review.sh"
+  judge_step() { env ALICE_PLUGIN_DIR="$wf" RUNNER_TEMP="$wf" REVIEW_SHA256="$1" CI_JOB="$2" bash -eo pipefail "$wf/step.sh"; }
+  expect "Judge gets the review and its digest, and polls a separate CI" 0 "[--review][$wf/alice-early-review/review.json][--review-sha256][abc][--dir]" judge_step abc ""
+  expect "Judge gets the CI job name" 0 "[--review-sha256][abc][--ci-job][ci][--dir]" judge_step abc ci
+  expect "A failed review job still reaches judge as an empty digest" 0 "[--review-sha256][][--dir]" judge_step "" ""
   git -C "$d" worktree remove --force "$pv" >/dev/null 2>&1 || true
 }
 
