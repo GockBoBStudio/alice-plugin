@@ -25,7 +25,9 @@ Run gates executing PR code separately from the judge holding credentials. The l
 
 Set `check runs` to authoritative CI check run names separated by `;`. Gates skip checks and run setup and diagnostics only when acceptance needs to run. A row whose acceptance command equals `check` is not run again: the judge takes the `check runs` result as its acceptance result. The judge needs `checks: read` and waits for that head's check runs for `GH_REVIEW_CI_WAIT` seconds (default 2700).
 
-- For duplicate names use the latest start time. `success`, `skipped` and `neutral` pass. `failure` supports FAIL. Other conclusions, unfinished runs and missing runs produce ERROR.
+When a job in the review workflow calls a reusable CI workflow, pass `--ci-job <caller job>` to `judge`. Keep the called job names in `check runs`. GitHub reports those checks as `<caller job> / <name>`, so the judge adds the caller job name when it looks them up. For standalone CI, omit the option.
+
+- For duplicate names use the latest start time. `success` and `neutral` pass. `failure` supports FAIL. Skipped checks, other conclusions, unfinished runs and missing runs produce ERROR.
 - Every listed check must run on every PR. Missing checks produce ERROR after timeout.
 - With this key, changes to `.github/workflows` or `.github/actions` are T1 because a PR could weaken its own checks.
 - Without this key the gates run checks themselves.
@@ -36,7 +38,7 @@ If PR checks are missing, create CI before configuring `check runs`. Init propos
 
 - Run the configured `check` on a Linux runner with `on: pull_request`. Install tools in the workflow.
 - Reserve macOS runners for macOS-only jobs (iOS and macOS apps). Apply row `caps` only where required.
-- Avoid workflow-level `paths` and `paths-ignore`. Always start the job and handle skipping via `if:` or inside a step with success or skipped status.
+- Avoid workflow-level `paths` and `paths-ignore`. Always run the job and handle skipping inside a step so the job can conclude with success.
 - Use the job name as the check name (`name:` when set). Update `check runs` on rename.
 - Keep deployment-only runners out of CI and review by using distinct labels.
 - Keep build outputs in GitHub Releases. Use Actions artifacts only to pass files between jobs in the same run and set `retention-days` to 1–7.

@@ -1350,8 +1350,19 @@ GHEOF
   printf '%s\n' '{"name":"verify","status":"completed","conclusion":"success","url":"u1","started_at":"2026-01-01T00:00:00Z"}' \
     '{"name":"lint","status":"completed","conclusion":"skipped","url":"u2","started_at":"2026-01-01T00:00:00Z"}' \
     '{"name":"verify","status":"completed","conclusion":"failure","url":"u0","started_at":"2025-12-31T00:00:00Z"}' > "$sandbox/ghs-ci"
-  expect "Use the latest CI check per name and accept skipped checks" 0 "Verdict PASS" run judge --gates "$gs"
-  expect "Include the CI result line in the verdict comment" 0 "- CI: verify success, lint skipped" cat "$o/comment.md"
+  expect "A skipped required CI check yields ERROR" 3 "Verdict ERROR" run judge --gates "$gs"
+  expect "Name the skipped check and explain how to skip inside a step" 0 "CI checks were skipped: lint. Run the job and skip inside a step." cat "$o/comment.md"
+  sed 's/"conclusion":"skipped"/"conclusion":"neutral"/' "$sandbox/ghs-ci" > "$sandbox/ghs-ci-new" && mv "$sandbox/ghs-ci-new" "$sandbox/ghs-ci"
+  expect "Use the latest CI check per name and accept neutral checks" 0 "Verdict PASS" run judge --gates "$gs"
+  expect "Include the CI result line in the verdict comment" 0 "- CI: verify success, lint neutral" cat "$o/comment.md"
+  printf '%s\n' '{"name":"CI suite / verify","status":"completed","conclusion":"success","url":"u1","started_at":"2026-01-01T00:00:00Z"}' \
+    '{"name":"CI suite / lint","status":"completed","conclusion":"neutral","url":"u2","started_at":"2026-01-01T00:00:00Z"}' \
+    '{"name":"verify","status":"completed","conclusion":"failure","url":"u0","started_at":"2026-01-01T00:00:00Z"}' > "$sandbox/ghs-ci"
+  GH_REVIEW_CI_WAIT=0 expect "Use the caller job name for every reusable CI check" 0 "Verdict PASS" run judge --gates "$gs" --ci-job "CI suite"
+  expect "Show the called CI checks in the verdict comment" 0 "- CI: CI suite / verify success, CI suite / lint neutral" cat "$o/comment.md"
+  printf '%s\n' '{"name":"CI suite / lint","status":"completed","conclusion":"skipped","url":"u2","started_at":"2026-01-01T00:00:00Z"}' > "$sandbox/ghs-ci"
+  GH_REVIEW_CI_WAIT=0 expect "A skipped called check with another check missing yields ERROR" 3 "Verdict ERROR" run judge --gates "$gs" --ci-job "CI suite"
+  expect "Show the skipped called check even when another check is missing" 0 "CI checks were skipped: CI suite / lint. Run the job and skip inside a step." cat "$o/comment.md"
   printf '%s\n' '{"name":"verify","status":"completed","conclusion":"failure","url":"u1","started_at":"2026-01-01T00:00:00Z"}' \
     '{"name":"lint","status":"completed","conclusion":"success","url":"u2","started_at":"2026-01-01T00:00:00Z"}' > "$sandbox/ghs-ci"
   FAKE_REPLY='{"value":"ESCALATE","note":"Needs a decision","findings":[]}' early_review || { echo "FAIL Early CI review"; fails=$((fails+1)); return; }
