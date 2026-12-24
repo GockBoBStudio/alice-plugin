@@ -158,13 +158,11 @@ t_dispatch-start() {
   awk -F'\t' -v OFS='\t' '$1 == "grok" { $2 = "grok-user-model" } { print }' "$mt" > "$mt.new" && mv "$mt.new" "$mt"
   expect "Read the executor model from the model table" 0 "--model grok-user-model" dp R5 --dry-run --quota-json "$(quota grok)"
   models_fixture > "$mt"
-  # The model table uses the tool header and advisory role.
   mkdir -p "$sandbox/mten/alice" && printf 'tool\thigh\tmid\tadvisory\nclaude\topus@medium\tsonnet@medium\topus@high\n' > "$sandbox/mten/alice/models.tsv"
   expect "Accept the English model table header" 0 "" env XDG_CONFIG_HOME="$sandbox/mten" "$here/models.sh" check
   expect "List only tools, not the English header" 0 "" sh -c 'test "$(XDG_CONFIG_HOME="$1" "$2" list --role advisory)" = claude' _ "$sandbox/mten" "$here/models.sh"
   expect "Read the advisory role by its English name" 0 "opus@high" env XDG_CONFIG_HOME="$sandbox/mten" "$here/models.sh" get claude advisory
   expect "Suggest a table with the English header" 0 "" sh -c '"$1" detect | head -1 | grep -qx "$(printf "tool\thigh\tmid\tadvisory")"' _ "$here/models.sh"
-  # The user executor table skips the executor header.
   printf 'executor\tstart\tresume\tsession\tresult\tadvisory\tadvisory result\n' > "$sandbox/mten/alice/executors.tsv"
   expect "Skip the English executor table header" 0 "" env XDG_CONFIG_HOME="$sandbox/mten" "$here/models.sh" check
   printf 'other\tstart\tresume\tsession\tresult\tadvisory\tadvisory result\n' > "$sandbox/mten/alice/executors.tsv"
@@ -1382,7 +1380,6 @@ t_merge() {
   expect "Honor the configured zero review level for tests" 0 "done" sh -c '"$1" --root "$2" --state-dir "$3" RV3 >/dev/null && $4 get RV3 status' _ "$mr" "$d" "$sd" "$rsh"
 
   mr_cfg "$d" -e '/review levels/d' || { echo "FAIL Could not restore review levels"; fails=$((fails+1)); return; }
-  # Merge command acceptance with status recording unset.
   mr_row "$d" "$sd" RV4 || { echo "FAIL Could not set up RV4"; fails=$((fails+1)); return; }
   mkdir -p "$d/docs/plans" && printf '%s\n' '- [ ] RV4 Command acceptance — accept: ./check.sh — depends: none' '- [ ] RV5 Human acceptance — accept: human: Inspect it — depends: none' > "$d/docs/plans/plan_mr.md"
   (cd "$d" && ./check.sh >/dev/null) && git -C "$d" add -A && git -C "$d" commit -qm "Plan" || { echo "FAIL Could not commit the plan"; fails=$((fails+1)); return; }

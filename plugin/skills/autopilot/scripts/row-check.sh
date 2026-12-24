@@ -190,10 +190,11 @@ if [ "$full" -eq 0 ] && [ "$pick" = check ]; then
 fi
 
 t0=$(date +%s)
-(cd "$wt" && exec "$here/ap-run.sh" --out "$out" "$secs" -- bash -c "$cmd")
+(cd "$wt" && exec "$here/ap-run.sh" --out "$out" "$secs" -- python3 "$here/with-ports.py" bash -c "$cmd")
 rc=$?
 took=$(( $(date +%s) - t0 ))
 [ -f "$out/exit" ] || die "Could not launch the check (ap-run exit $rc). Fix the configuration and retry. The failure count is unchanged."
+gate_port_error "$rc" "$out" && die "ERROR environment: could not allocate check ports ($out/output)"
 marker=$(gate_marker "$out/output")
 if [ -n "$marker" ]; then
   printf 'row-check: ESCALATE\n%s\n' "$marker" >&2

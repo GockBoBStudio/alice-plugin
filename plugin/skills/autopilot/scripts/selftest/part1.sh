@@ -1046,7 +1046,6 @@ JSON
   expect "Show the unknown quota hold and its reason" 0 "claude  Ineligible  -  quota unknown (quota unknown: hold)" "$as" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd"
   git -C "$d" checkout -q -- CLAUDE.md
   expect "Display the model table" 0 "gpt-6.3-astra@medium" "$as" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd"
-  # List main-only cautions and omit active ones.
   cs_cfg '- `cautions`: `docs/cautions.md`'
   printf '## General\n- [active] Shared A\n- [main-only] Main M\n' > "$d/docs/cautions.md"
   out=$("$as" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd" 2>&1 | awk '/^== Main-agent cautions/ { on = 1; next } /^==/ { on = 0 } on')
@@ -1657,7 +1656,6 @@ Row worktree: $(cd "$d" && pwd -P)" dp --dry-run R5 --skip agy --skip grok --ski
   expect "Resume the same executor regardless of quota" 0 "resume conv-agy-1" dp R5 --fix "$fx" --quota-json "$(quota claude)"
   # Reassign without --fix only from a clean base. A fix handoff carries work forward.
   expect "Reject handover without --fix when the worktree has changes" 2 "has local changes" dp R5 --skip agy --quota-json "$(quota agy grok)"
-  # New attempts do not inherit prior review failures or check failures.
   "$here/rowstate.sh" --state-dir "$st" set R5 reviews=2 check_fails=1
   expect "A fix handoff to grok retains in-progress work" 0 '"session_id": "sess-grok-1"' dp R5 --skip agy --fix "$fx" --quota-json "$(quota agy grok)"
   expect "A handoff drops the earlier review records" 1 "" "$here/rowstate.sh" --state-dir "$st" get R5 reviews

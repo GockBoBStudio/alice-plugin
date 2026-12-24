@@ -9,9 +9,9 @@
 - `guardrails`: `서브에이전트 브리프에 항상 넣을 규칙`
 - `time limit`: `3600`
 - `review env`: `github-pr`
-- `qa setup`: `python3 -m http.server 8765 --bind 127.0.0.1 --directory docs/qa-fixture` (AI 실사용 QA 시험 페이지. 행에 "verify" 칸이 있을 때만 돈다)
+- `qa setup`: `python3 -m http.server "$ALICE_PORT_BASE" --bind 127.0.0.1 --directory docs/qa-fixture` (AI 실사용 QA 시험 페이지. 행에 "verify" 칸이 있을 때만 돈다)
 - `qa setup ios`: `xcrun simctl launch "$ALICE_QA_SIM_UDID" com.apple.Preferences` (iOS 시뮬레이터 QA 시험: 설정 앱을 띄운다. 능력 ios 행에 "verify" 칸이 있을 때만 돈다)
-- `qa url`: `http://127.0.0.1:8765/`
+- `qa url`: `http://127.0.0.1:${ALICE_PORT_BASE}/`
 - `qa timeout`: `600`
 
 ## 서브에이전트 브리프에 항상 넣을 규칙
