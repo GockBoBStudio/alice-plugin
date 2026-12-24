@@ -49,10 +49,10 @@ t_environment() {
   expect "Local integration setup failure" 5 "tool-missing" env_merge
   base=$(git -C "$d" rev-parse HEAD); tip=$(git -C "$w" rev-parse HEAD)
   git -C "$d" worktree add -q --detach "$sandbox/envpv" "$base" && git -C "$sandbox/envpv" merge -q --no-verify --no-edit "$tip" || { fails=$((fails+1)); return; }
-  env_gh() { "$g" --dir "$sandbox/envpv" --base "$base" --head "$tip" --branch srd-RW1 --dry-run --reviewer-cmd false --out "$o" "$@"; }
+  env_gh() { review_pr --dir "$sandbox/envpv" --base "$base" --head "$tip" --branch srd-RW1 --dry-run --reviewer-cmd false --out "$o" "$@"; }
   expect "GitHub environment ERROR" 3 "tool-missing" env_gh
   rm -f "$sandbox/envpv/.prepared"
-  expect "GitHub --no-prep skips diagnosis and escalates acceptance without reviewer" 10 "value=ESCALATE" env_gh --no-prep
+  expect "GitHub --no-prep skips diagnosis and escalates a missing prerequisite even when review fails" 10 "value=ESCALATE" env_gh --no-prep
   expect "Include the reason in the PR comment" 0 "alice: missing prerequisite: display" cat "$o/comment.md"
   expect "--no-prep also skips setup" 1 "" test -e "$sandbox/envpv/.prepared"
   mr_cfg "$d" -e '/env setup/d' -e '/env doctor/d' -e 's|`check`: `true`|`check`: `./check.sh`|' || { fails=$((fails+1)); return; }

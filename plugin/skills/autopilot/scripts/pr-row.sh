@@ -1,6 +1,6 @@
 #!/bin/bash
 # In GitHub PR review mode ("review env" github-pr), submit a row and follow the PR review job's verdict (SKILL §3b).
-# The PR job (review/github/gh-review.sh --merge-on-pass) reviews and merges in place of local review and merge-row.sh.
+# The PR workflow reviews the change and gh-review.sh judge --merge-on-pass merges reversible PASS verdicts.
 #   pr-row.sh [--root <dir>] [--state-dir <dir>] <command> ...
 #     submit <row> --report <file> [--audit-skip <reason>]   Submit a committed row after row-check.sh passes.
 #        ⓪ The row must be open in the origin/<target> plan. Use pr-row.sh plan first for plan commits only on the local target.
