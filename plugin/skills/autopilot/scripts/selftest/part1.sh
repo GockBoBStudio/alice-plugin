@@ -1271,9 +1271,11 @@ t_review-protection() {
 printf '%s\n' "$PROTECTION" >> "$PROTECTION_LOG"
 case "$PROTECTION" in
   missing) exit 1 ;;
-  unrelated) echo '{"required_status_checks":{"contexts":["build"]}}' ;;
-  checks) echo '{"required_status_checks":{"checks":[{"context":"judge","app_id":15368}]}}' ;;
+  empty) echo '{"required_status_checks":null}' ;;
+  unrelated) echo '{"required_status_checks":{"contexts":["build"],"checks":[{"context":"ci / test"}]}}' ;;
+  checks) echo '{"required_status_checks":{"contexts":["build"],"checks":[{"context":"judge","app_id":15368}]}}' ;;
   contexts) echo '{"required_status_checks":{"contexts":["judge"]}}' ;;
+  renamed) echo '{"required_status_checks":{"contexts":["Release review"]}}' ;;
 esac
 SH
   chmod +x "$sandbox/bin/gh"
@@ -1296,14 +1298,15 @@ SH
     cp "$templates/alice-review-hosted.yml" "$wf"
     expect "$entry warns when protection cannot be verified" 0 "could not verify branch protection" \
       protection_with missing
-    expect "$entry requires the review job, even with another required check" 0 \
-      'Enable “Require status checks to pass before merging” and require `judge` from GitHub Actions.' \
-      protection_with unrelated
+    expect "$entry warns when no status check is required" 0 "no status check is required" \
+      protection_with empty
     for result in checks contexts; do
-      out=$(protection_with "$result" 2>&1)
-      expect "$entry succeeds with a required judge $result" 0 "" test "$?" -eq 0
-      expect "$entry accepts the required judge $result" 1 "" grep -q '^Warning: --merge-on-pass' <<< "$out"
+      expect "$entry warns when judge is required ($result)" 0 \
+        '`judge` blocks its own merge' protection_with "$result"
     done
+    out=$(protection_with unrelated 2>&1)
+    expect "$entry succeeds with only CI checks required" 0 "" test "$?" -eq 0
+    expect "$entry omits the warning with only CI checks required" 1 "" grep -q '^Warning: --merge-on-pass' <<< "$out"
     cp "$templates/alice-review-split.yml" "$wf"
     : > "$PROTECTION_LOG"
     out=$(protection_with missing 2>&1)
@@ -1316,7 +1319,7 @@ SH
     name: Release review
 ' -e 's/ --merge-on-pass ||/ "--merge-on-pass" ||/' "$templates/alice-review-hosted.yml" > "$wf"
   expect "Startup names the installed review job with a quoted merge flag" 0 \
-    'require `Release review` from GitHub Actions' protection_with contexts
+    '`Release review` blocks its own merge' protection_with renamed
 }
 
 t_ap-run() {

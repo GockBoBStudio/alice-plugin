@@ -1,4 +1,4 @@
-"""Report installed merge-on-PASS workflows and warn about missing protection."""
+"""Report installed merge-on-PASS workflows and warn about branch protection."""
 
 import json
 import os
@@ -63,15 +63,20 @@ def warn(root, checks):
     except (OSError, ValueError, AttributeError, TypeError, subprocess.SubprocessError):
         reason = "could not verify branch protection"
     else:
-        checks -= required
-        if not checks:
+        blocking = checks & required
+        if blocking:
+            reason = ", and ".join(f"requiring `{name}` blocks its own merge" for name in sorted(blocking))
+        elif not required:
+            reason = "no status check is required"
+        else:
             return
-        reason = "branch protection does not require the alice review check"
 
-    names = ", ".join(f"`{name}`" for name in sorted(checks))
     print(f"Warning: --merge-on-pass is enabled for PRs targeting {target}, but {reason}.\n"
           f"In GitHub Settings → Branches → Branch protection rules, add or edit the rule for {target}. "
-          f"Enable “Require status checks to pass before merging” and require {names} from GitHub Actions.",
+          "Require CI checks that finish before the merging job, using `ci / <name>` for CI called from "
+          "the review workflow or the plain check name for separate CI. Keep the merging job's check "
+          "out of the required checks. Set required approvals to zero and turn off the requirement for "
+          "branches to be up to date. Read the PR verdict comment before merging by hand.",
           file=sys.stderr)
 
 
