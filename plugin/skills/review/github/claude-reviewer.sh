@@ -18,7 +18,9 @@ fi
 adds=(); IFS=: read -r -a dirs <<< "${ALICE_REVIEW_ADD_DIRS:-}"; for a in ${dirs[@]+"${dirs[@]}"}; do [ -d "$a" ] && adds+=(--add-dir "$a"); done
 audit="${ALICE_REVIEW_MODE:-}"
 if [ "$audit" = comment-audit ]; then
-  schema=$(jq -c '{type, properties: {findings: .properties.findings}, required: ["findings"]}' <<< "$schema") || exit 2
+  schema=$(jq -c '{type, properties: {findings: .properties.findings}, required: ["findings"]}
+    | .properties.findings.items |= (.properties.kind = {type: "string", enum: ["commented-out-code", "hidden-lint", "restatement", "excuse", "other"]}
+      | .required += ["kind", "evidence"])' <<< "$schema") || exit 2
 fi
 prompt() {
   cat
