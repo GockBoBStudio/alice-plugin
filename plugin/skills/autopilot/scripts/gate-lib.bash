@@ -27,12 +27,17 @@ gate_marker() {
   LC_ALL=C awk '/^alice: missing prerequisite: [[:space:]]*[^[:space:]]/ { sub(/\r$/, ""); print; exit }' "$1"
 }
 
+gate_port_error() {
+  [ "$1" = 125 ] && grep -qs '^ERROR environment: with-ports:' "$2/output"
+}
+
 # run_gate <config root> <working directory> <log path> <command> calls ap-run and returns {cmd, exit, out}. If the run does not start, exit is null.
 run_gate() {
   local cfg_root="$1" p="$2" out_dir="$3" cmd="$4" rc
   echo "gate: ${out_dir##*/}: $cmd" >&2
-  (cd "$p" && exec "$here/ap-run.sh" --root "$cfg_root" --out "$out_dir" "time limit" -- bash -c "$cmd") >&2
+  (cd "$p" && exec "$here/ap-run.sh" --root "$cfg_root" --out "$out_dir" "time limit" -- python3 "$here/with-ports.py" bash -c "$cmd") >&2
   rc=$?
+  gate_port_error "$rc" "$out_dir" && rc=null
   [ -f "$out_dir/exit" ] || rc=null
   jq -n --arg cmd "$cmd" --argjson rc "$rc" --arg out "$out_dir" '{cmd: $cmd, exit: $rc, out: $out}'
 }

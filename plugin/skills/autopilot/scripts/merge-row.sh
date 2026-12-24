@@ -333,10 +333,14 @@ if [ "$status" = "merge-pending" ] && ! mg merge-base --is-ancestor "$tip" "$tar
       local out_dir rc marker
       out_dir="$(dirname "$state_dir")/runs/$row/$(date -u +%Y%m%dT%H%M%SZ)-merge-$2"
       say "② Checking the integrated tree: $1"
-      (cd "$wt_c" && exec "$here/ap-run.sh" --root "$main_wt" --out "$out_dir" "time limit" -- bash -c "$1") &
+      (cd "$wt_c" && exec "$here/ap-run.sh" --root "$main_wt" --out "$out_dir" "time limit" -- python3 "$here/with-ports.py" bash -c "$1") &
       ar_pid=$!
       wait "$ar_pid"; rc=$?; ar_pid=""
-      if [ -n "${3:-}" ]; then
+      if gate_port_error "$rc" "$out_dir"; then
+        abort_reflect
+        echo "ERROR environment: could not allocate merge check ports ($out_dir/output)" >&2
+        exit 5
+      elif [ -n "${3:-}" ]; then
         if [ "$rc" -ne 0 ]; then
           abort_reflect
           gate_environment_error "$3" "$out_dir" >&2

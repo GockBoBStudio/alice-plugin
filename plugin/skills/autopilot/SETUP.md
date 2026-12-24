@@ -18,6 +18,7 @@
   - `max rows` takes a positive integer and caps new rows per run. The default is unlimited. Resumes and handovers do not count toward the cap. `scripts/dispatch.sh --new-run` resets the count.
   - `max parallel` takes a positive integer and caps the total of `in-progress`, `merge-pending` and `pr-pending` rows. The default adds no cap. `parallel` set to `off` caps active rows at one.
   - `quota unknown` defaults to `allow`, which permits otherwise eligible executors without a quota reading. `hold` excludes them and `scripts/ap-start.sh` lists them with the reason.
+- [ ] Test servers should read `ALICE_PORT_BASE`. Alice picks a fresh block of 19 TCP ports (base through base + 18) for each gate, shell executor and QA run. For web QA, pair `qa setup` such as `npm run preview -- --port "$ALICE_PORT_BASE"` with `qa url` set to `http://127.0.0.1:${ALICE_PORT_BASE}/`. Fixed URLs still work. Your project’s own CI must choose free ports itself.
 - [ ] Configure `env setup` for dependency installation and `env doctor` as needed. Setup must be safe to repeat for new worktrees and after each target update.
 - [ ] Optionally set an absolute `check target` in seconds. `row-check.sh` also warns when checks slow significantly against their own baseline.
 - [ ] In PR mode, missing or `on` `serial prs` defers submission while another row is pr-pending (exit 31). Use `off` for concurrent reviews with multiple runners.
