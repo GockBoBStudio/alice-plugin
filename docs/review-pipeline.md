@@ -99,6 +99,23 @@ pull_request (same-repo, non-draft)
 
 Every new candidate blocking rule starts in **`record-only`** mode (`block: false`), logging structured findings (`axis`, `claim`, `where`, `evidence`) without turning `PASS` into `FAIL`. Its false positive rate is measured offline on past PR merge previews with `review-replay.sh` and monitored on live PRs with `review-stats.sh`. A rule is promoted to `block: true` only after its measured false positive rate meets the repository's threshold and every blocking finding carries reproducible evidence; noisy rules are refined, replaced with unambiguous lint, or dropped.
 
+### Comment audit measurement
+
+The replay selected 40 recent merged PRs with at least three changed comment lines from this repository and three private repositories. It replayed 37 and skipped 3 whose rows required hands-on QA.
+
+| Finding kind | Findings | Right | Wrong | False positive rate (wrong / findings) | PRs replayed | Date | Prompt commit |
+|---|---:|---:|---:|---:|---:|---|---|
+| commented-out-code | 0 | 0 | 0 | Unknown (0/0) | | | |
+| hidden-lint | 0 | 0 | 0 | Unknown (0/0) | | | |
+| restatement | 14 | 12 | 2 | 14.3% (2/14) | | | |
+| excuse | 2 | 1 | 1 | 50% (1/2) | | | |
+| other | 6 | 4 | 2 | 33.3% (2/6) | | | |
+| **Total** | **22** | **17** | **5** | **22.7% (5/22)** | **37** | 2026-12-24 | `446937a` |
+
+A GPT model and Claude Opus independently labeled every finding and agreed on 19 of 22. The main agent, also an AI, resolved the remaining 3 by inspecting the code. The labels had no human verification. The sample was small, and all selected PRs had already passed review.
+
+The maintainer requires at least 20 labeled findings per kind and a false positive rate of 5% or less before a kind can block. All five kinds fell short of the sample minimum. The two blocking candidates, `commented-out-code` and `hidden-lint`, yielded zero findings, so their rates are unknown. All kinds stay record-only.
+
 ---
 
 ## Staged Roadmap (Stages A–E)
