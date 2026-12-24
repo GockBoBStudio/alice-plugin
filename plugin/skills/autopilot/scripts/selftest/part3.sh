@@ -1607,7 +1607,6 @@ EOF
   expect "A new QA branch gets one commit with .since and the PR path" 0 "1 .since pr-5/" sh -c 'grep -c "POST repos/o/r/git/commits" "$1" | tr -d "\n"; printf " "; grep -o "\.since" -m1 "$1" | head -1 | tr -d "\n"; printf " "; grep -o "pr-5/" -m1 "$1" | head -1' _ "$sandbox/ghs-api-x"
   expect "Create the QA branch ref when it is missing" 0 "POST repos/o/r/git/refs " cat "$sandbox/ghs-api-x"
   expect "Comment explains screenshot and artifact retention" 0 "Screenshots live on alice-qa and expire about 30 days after the PR closes. Artifacts are retained for 7 days." cat "$o/comment.md"
-  # Keep open and recent PRs while rebuilding the QA branch, then append normally.
   echo tip-old > "$sandbox/ghs-qa-tip"; printf 'pr-1\tt1\npr-2\tt2\n' > "$sandbox/ghs-qa-tree"; echo drop > "$sandbox/ghs-qa-pr-2"; rm -f "$sandbox/ghs-api-x"
   expect "Rotate old alice-qa before upload" 0 "Verdict PASS" combine
   expect "Retain recent PR folders and upload after rotation" 0 "PR folders retained: 1, removed: 1|true|false" sh -c 'grep -o "PR folders retained: 1, removed: 1" -m1 "$1" | head -1 | tr -d "\n"; printf "|"; grep -o "\"force\": [a-z]*" "$1" | sed "s/.*: //" | tr "\n" "|" | sed "s/|$//"' _ "$sandbox/ghs-api-x"

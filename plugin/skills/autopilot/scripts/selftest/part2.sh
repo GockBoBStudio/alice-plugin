@@ -1083,7 +1083,6 @@ EOF
   expect "Mask credentials and preserve surrounding text in JSON" 0 "" cmp -s "$output" "$sandbox/expected"
 }
 
-# Run the Linux workflow against one merge preview, using the digest from the review job.
 review_pr() {
   local digest
   mkdir -p "$o/gates" || return 1
