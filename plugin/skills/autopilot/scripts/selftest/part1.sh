@@ -270,7 +270,7 @@ t_ap-config() {
   # Generate the key table from spec_rows even outside a repository, escaping pipes in cells.
   expect "--table works outside a repository" 0 "| Key | Requirement | Format | Example |" env -C "$sandbox" "$cfg" --table
   local k n=0 pat
-  for k in "plan files" check "full check" "codex rules" "executor tests" "baseline tests" "needs full" "preflight" branch merge "stamp check" "record status" "shrink baselines" "guardrails" cautions "intent diff" "t1 paths" "code paths" "docs check" "review levels" "time limit" "check target" parallel "max parallel" "max rows" "quota unknown" "review accounts" "serial prs" "sleep guard" "preview setup" "env setup" "env doctor" "review env" "check runs" "caps" "qa setup" "qa setup ios" "qa url" "qa timeout"; do
+  for k in "plan files" check "full check" "codex rules" "executor tests" "baseline tests" "needs full" "preflight" branch merge "stamp check" "record status" "shrink baselines" "guardrails" cautions "intent diff" "t1 paths" "code paths" "docs check" "review levels" "time limit" "check target" parallel "max parallel" "max rows" "quota unknown" "review accounts" "serial prs" "submit audit" "sleep guard" "preview setup" "env setup" "env doctor" "review env" "check runs" "caps" "qa setup" "qa setup ios" "qa url" "qa timeout"; do
     pat=$(printf '| \140%s\140 |' "$k")
     if "$cfg" --table | grep -qF -e "$pat"; then n=$((n+1)); else echo "FAIL Table is missing key $k"; fails=$((fails+1)); fi
   done

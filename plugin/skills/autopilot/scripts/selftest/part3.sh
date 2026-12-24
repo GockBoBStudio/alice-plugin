@@ -891,6 +891,14 @@ case "$1 $2" in
   "run rerun") printf '%s\n' "$*" >> "$F/reruns" ;;
 esac
 SH
+  cat > "$FAKE_GH/bin/claude" <<'SH'
+#!/bin/bash
+cat > "$FAKE_GH/prompt"
+[ "$ALICE_REVIEW_MODE" = comment-audit ] || exit 1
+if [ -f "$FAKE_GH/block" ]; then exec perl -MPOSIX -e 'alarm 15; POSIX::pause()'; fi
+jq -e '{structured_output:{findings:.}}' "$FAKE_GH/reply"
+SH
+  chmod +x "$FAKE_GH/bin/claude"
   chmod +x "$FAKE_GH/bin/gh"
   local PATH="$FAKE_GH/bin:$PATH"
   rsh="$here/rowstate.sh --state-dir $sd"
@@ -903,6 +911,86 @@ SH
   sed 's/`github-pr`/`github`/' "$d/CLAUDE.md" > "$sandbox/bad.md"; mkdir -p "$sandbox/badcfg"; cp "$sandbox/bad.md" "$sandbox/badcfg/CLAUDE.md"
   expect "Reject invalid review environment values" 2 "review env" "$here/ap-config.sh" --root "$sandbox/badcfg" --check
   om=$(git -C "$o" rev-parse main)
+
+  local ad="$sandbox/audit" ao="$sandbox/audit.git" rows="$sandbox/audit-state/rows" r before
+  local submit=("$p" --root "$ad" --state-dir "$rows" submit)
+  pr_box "$ad" "$ao" || { echo "FAIL Could not create audit fixture"; fails=$((fails+1)); return; }
+  for r in P1 P2 P3 P4 P5 P6; do
+    pr_row "$ad" "$rows" "$r" || { echo "FAIL Could not create audit row $r"; fails=$((fails+1)); return; }
+    if [ "$r" = P5 ]; then
+      echo 'n = count // 2' > "$ad-$r/math.py"
+      echo 'git diff -- file' > "$ad-$r/show.sh"
+    else
+      echo 'echo ok # prints ok' >> "$ad-$r/$r.txt"
+    fi
+    git -C "$ad-$r" add -A && git -C "$ad-$r" commit -qm fixture ||
+      { echo "FAIL Could not commit fixture $r"; fails=$((fails+1)); return; }
+  done
+  echo 6 > "$FAKE_GH/next-pr"
+  jq -n '["restatement","hidden-lint","excuse","commented-out-code","other"] | to_entries |
+    map({id:"C\(.key)",kind:.value,claim:"Remove redundant text",where:"P1.txt:2",evidence:"prints ok"})' > "$FAKE_GH/reply"
+  before=$(git -C "$ad-P1" rev-parse HEAD)
+  expect "Stop for changed comments" 32 "Remove redundant text" "${submit[@]}" P1 --report "$rep"
+  expect "Audit leaves head unchanged" 0 "$before" git -C "$ad-P1" rev-parse HEAD
+  expect "No push on findings" 1 "" git -C "$ao" show-ref --verify --quiet refs/heads/ap-P1
+  expect "No PR calls on findings" 0 "" test ! -e "$FAKE_GH/calls"
+  expect "Reviewer receives the changed comment" 0 "prints ok" cat "$FAKE_GH/prompt"
+  expect "Unresolved findings still stop submission" 32 "dispatch.sh P1 --fix" "${submit[@]}" P1 --report "$rep"
+  sed 's/Remove redundant text/New opinion/' "$FAKE_GH/reply" > "$sandbox/new"
+  mv "$sandbox/new" "$FAKE_GH/reply"
+  local audit_state=("$here/rowstate.sh" --state-dir "$rows")
+  expect "Hand over P1 to a different executor" 0 "" "${audit_state[@]}" begin P1 status=in-progress branch=ap-P1 \
+    worktree="$ad-P1" base="$(git -C "$ad" rev-parse main)" executor=claude rework_count=1 started_at=2026-12-13T00:00:00Z
+  rm -f "$FAKE_GH/prompt"
+  expect "New opinions cannot stop rework" 0 "Opened PR" "${submit[@]}" P1 --report "$rep"
+  expect "Recheck only the four actionable kinds" 0 "" jq -Rse '
+    split("\n") | map(fromjson? | arrays | .[] | select(.where == "P1.txt:2") | .kind)
+    | sort == ["commented-out-code","excuse","hidden-lint","restatement"]
+  ' "$FAKE_GH/prompt"
+  expect "Recheck includes saved findings" 0 "Remove redundant text" cat "$FAKE_GH/prompt"
+  expect "Require a skip reason" 2 "" "${submit[@]}" P2 --report "$rep" --audit-skip " "
+  expect "Allow an override" 0 "Opened PR" "${submit[@]}" P2 --report "$rep" --audit-skip "required by policy"
+  expect "Publish the reason" 0 "required by policy" cat "$FAKE_GH/body"
+  echo '[]' > "$FAKE_GH/reply"
+  rm -f "$FAKE_GH/prompt"
+  expect "Submit after a clean audit" 0 "Opened PR" "${submit[@]}" P6 --report "$rep"
+  expect "Audit P6 on its first submission" 0 "P6.txt" cat "$FAKE_GH/prompt"
+  rm -f "$FAKE_GH/prompt"
+  for r in P2 P6; do
+    echo '# more changes' >> "$ad-$r/$r.txt"
+    expect "Commit fixture rework for $r" 0 "" git -C "$ad-$r" commit -qam rework
+    expect "Refresh PR for $r" 0 "Pushed PR" "${submit[@]}" "$r" --report "$rep"
+    expect "Keep prior audit result for $r" 0 "" test ! -e "$FAKE_GH/prompt"
+    if [ "$r" = P2 ]; then expect "Keep skip reason on edit" 0 "required by policy" cat "$FAKE_GH/body"; fi
+  done
+  rm -f "$FAKE_GH/reply"
+  expect "Warn and submit after reviewer failure" 0 "Warning" "${submit[@]}" P3 --report "$rep"
+  echo '[{"kind":"excuse","claim":"Fix the name","evidence":"prints ok"}]' > "$FAKE_GH/reply"
+  echo '# changed' >> "$ad-P3/P3.txt"
+  expect "Commit after audit failure" 0 "" git -C "$ad-P3" commit -qam retry
+  touch "$FAKE_GH/block"
+  expect "Bound a stuck reviewer and submit" 0 "timed out" env ALICE_SUBMIT_AUDIT_TIMEOUT=1 "${submit[@]}" P3 --report "$rep"
+  expect "Push despite timeout" 0 "$(git -C "$ad-P3" rev-parse HEAD)" git -C "$ao" rev-parse ap-P3
+  rm -f "$FAKE_GH/block"
+  echo '# retry' >> "$ad-P3/P3.txt"
+  expect "Commit after timeout" 0 "" git -C "$ad-P3" commit -qam retry
+  expect "Retry failed audit" 32 "Fix the name" "${submit[@]}" P3 --report "$rep"
+  expect "Abort fixture attempt" 0 "" "$here/abort-row.sh" --root "$ad-P3" --state-dir "$rows" P3 --discard-commits
+  expect "Restart fixture attempt" 0 "" "${audit_state[@]}" begin P3 status=in-progress branch=ap-P3 \
+    worktree="$ad-P3" base="$(git -C "$ad" rev-parse main)" executor=codex rework_count=0 started_at=2026-12-14T00:00:00Z
+  echo '# fresh' > "$ad-P3/P3.txt"
+  git -C "$ad-P3" add P3.txt
+  expect "Commit restarted fixture" 0 "" git -C "$ad-P3" commit -qm restart
+  echo '[{"kind":"restatement","claim":"Fresh opinion","evidence":"fresh"}]' > "$FAKE_GH/reply"
+  expect "Start a fresh audit after abort" 32 "Fresh opinion" "${submit[@]}" P3 --report "$rep"
+  rm -f "$FAKE_GH/prompt"
+  expect "Submit code without comments" 0 "Opened PR" "${submit[@]}" P5 --report "$rep"
+  expect "Ignore floor division and shell options" 0 "" test ! -e "$FAKE_GH/prompt"
+  sed -i.bak '/serial prs/a\
+- `submit audit`: `off`
+' "$ad/CLAUDE.md"
+  expect "Submit with audit off" 0 "Opened PR" "${submit[@]}" P4 --report "$rep"
+  expect "Disabled audit makes no reviewer call" 0 "" test ! -e "$FAKE_GH/prompt"
 
   # Submit records completion, pushes the row branch, and creates a pending PR.
   pr_row "$d" "$sd" P1 || { echo "FAIL Could not set up P1"; fails=$((fails+1)); return; }
@@ -917,6 +1005,7 @@ SH
   cp "$rep" "$sandbox/clean-report"
   echo "TOKEN=plantedValue" >> "$rep"
   expect "Open a PR after command acceptance without a legacy red record" 0 "Opened PR #7" "$p" --root "$d" --state-dir "$sd" submit P1 --report "$rep"
+  expect "No reviewer call without comments" 0 "" test ! -e "$FAKE_GH/prompt"
   tip=$(git -C "$d-P1" rev-parse HEAD)
   expect "The remote row branch points to the exact tip" 0 "$tip" git -C "$o" rev-parse ap-P1
   expect "Submission leaves remote main unchanged" 0 "$om" git -C "$o" rev-parse main
