@@ -285,6 +285,13 @@ if [ -n "$qa_scn" ]; then
   if [ -n "$qa_setup" ]; then qa_plat=linux; [ "$need_macos" != true ] || qa_plat=macos
   else say "Row $row has a verify field. Skipping QA because \"$qkey\" is unset."; fi
 fi
+# A row without a verify field gets no hands-on QA. With QA configured, ask the reviewer to report visible changes.
+ask_verify=""
+if [ -n "$row" ] && [ -z "$qa_scn" ]; then
+  for qkey in "qa setup" "qa setup ios"; do
+    [ -z "$("$lib/ap-config.sh" --root "$cfg_root" --optional "$qkey" 2>/dev/null)" ] || ask_verify=1
+  done
+fi
 
 if [ "$mode" = route ]; then
   [ -z "$caps_err" ] || say "$caps_err(the judge will report ERROR)"
@@ -510,6 +517,11 @@ get_reply() {
   } > "$tmp/project-rules.md"
   {
     cat "$here/../reviewer.md"
+    if [ -n "$ask_verify" ]; then
+      printf '\n## Missing hands-on QA\nThis project has hands-on QA, but the row has no verify field. Decide whether the diff changes what users see.\n'
+      printf 'If it does, add one finding with "kind": "missing-verify", "axis": "spec" and "block": false. In claim, name the changed screen and propose a verify scenario with concrete steps and an observable expected result.\n'
+      printf 'If it does not, add no such finding. This finding only records the gap and never affects value.\n'
+    fi
     printf '\n## Review materials\n'
     printf -- '- base: %s, head: %s, merge base: %s\n' "$base" "$head" "$mbase"
     printf '%s\n' "$diff_line"
@@ -560,7 +572,7 @@ else
     value=$(jq -r '.value' "$tmp/reply.json"); note=$(jq -r '.note // ""' "$tmp/reply.json")
     rev=$(jq -r 'if .reversible == true then "true" else "false" end' "$tmp/reply.json")
     rev_why=$(jq -r '.reversible_why // (if .reversible == null then "Reviewer did not state whether the change is reversible" else "" end)' "$tmp/reply.json")
-    jq '[(.findings // [])[] | {id: (.id // "?" | tostring), axis: (if (.axis == "spec" or .axis == "standards" or .axis == "gate" or .axis == "adversarial") then .axis else "spec" end), block: (.block == true), claim: (.claim // "(No description)"), where, evidence}]' "$tmp/reply.json" > "$tmp/findings.json" || echo '[]' > "$tmp/findings.json"
+    jq '[(.findings // [])[] | {id: (.id // "?" | tostring), axis: (if (.axis == "spec" or .axis == "standards" or .axis == "gate" or .axis == "adversarial") then .axis else "spec" end), block: (.block == true and .kind != "missing-verify"), claim: (.claim // "(No description)"), where, evidence} + (if .kind == "missing-verify" then {kind} else {} end)]' "$tmp/reply.json" > "$tmp/findings.json" || echo '[]' > "$tmp/findings.json"
     cp "$tmp/reply.json" "$out/reply-$label.json" 2>/dev/null || true
     if [ "$early" -eq 1 ]; then
       audit_note=$(jq -r '.audit.note' "$tmp/early.json")

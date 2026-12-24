@@ -59,6 +59,7 @@ if [ "${ALICE_REVIEW_MODE:-}" = comment-audit ]; then
   jq -nc --arg a "$added" '[{claim: ("Remove comment near " + $a), where: "a:1", kind: "restatement"}]'
 else
   [ "${RR_MODE:-}" != error ] || { echo boom >&2; exit 1; }
+  [ "${RR_MODE:-}" != missing-verify ] || { echo '{"value":"PASS","note":"","findings":[{"axis":"spec","block":true,"claim":"screen","kind":"missing-verify"}]}'; exit 0; }
   jq -nc --arg a "$added" '{value: "FAIL", note: "", findings: [{id: "S1", axis: "spec", block: true, claim: $a, where: "a:1", evidence: "diff"}, {axis: "odd", claim: "note"}]}'
 fi
 REVIEWER
@@ -89,6 +90,8 @@ REVIEWER
   RR_MODE=error expect "A failed reviewer is not reported as no findings" 1 "The reviewer returned ERROR" rr --out "$d/error.jsonl" 8
   RR_MODE=audit-fail expect "A failed audit is reported" 1 "Comment audit did not run" rr --out "$d/audit.jsonl" 8
   expect "Review findings survive a failed audit" 0 '2' jq -s length "$d/audit.jsonl"
+  RR_MODE=missing-verify expect "A missing-verify finding is replayed" 0 "findings" rr --out "$d/verify.jsonl" 8
+  expect "It keeps its kind and never blocks" 0 '["spec",false,"missing-verify"]' lines 'select(.axis == "spec") | [.axis, .block, .kind]' "$d/verify.jsonl"
   expect "No preview worktree is left behind" 0 "" test "$(git -C "$repo" worktree list | wc -l)" -eq "$n"
 
   jq -nc '(["spec",true,"wrong"], ["spec",true,"right"], ["spec",true,"right"], ["spec",true,"right"], ["spec",true,""],
@@ -99,6 +102,8 @@ REVIEWER
     "comment-audit excuse nonblocking: false positive rate 100% (1 wrong of 1 labeled, 0 unlabeled)
 comment-audit other nonblocking: false positive rate 0% (0 wrong of 1 labeled, 1 unlabeled)
 spec blocking: false positive rate 25% (1 wrong of 4 labeled, 1 unlabeled)" "$script" --summary "$d/labeled.jsonl"
+  echo '{"axis":"spec","kind":"missing-verify","block":false,"label":"wrong"}' > "$d/verify-labeled.jsonl"
+  expect "The summary rates missing-verify apart" 0 "spec missing-verify nonblocking: false positive rate 100%" "$script" --summary "$d/verify-labeled.jsonl"
   echo '{"axis":"spec","block":true,"label":"wrnog"}' >> "$d/labeled.jsonl"
   expect "An unknown label is rejected" 2 "Could not read the labeled file" "$script" --summary "$d/labeled.jsonl"
   expect "An output path is required" 2 "--out" rr 7

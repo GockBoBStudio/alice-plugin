@@ -178,7 +178,7 @@ review-replay.sh --summary <labeled file>
 ```
 
 - `review-stats.sh` reports runner wait and run time per job, the slowest steps, total time per head, verdicts and blocking findings of recent PR runs (default 30).
-- `review-replay.sh` repeats the AI review and comment audit on past PRs with the current prompts and writes one JSON line per finding. Set each `label` to `right` or `wrong`, then run `--summary` for the false positive rate per axis and blocking state. Comment audit findings are further split by `kind`. Lines without one count as `other`.
+- `review-replay.sh` repeats the AI review and comment audit on past PRs with the current prompts and writes one JSON line per finding. Set each `label` to `right` or `wrong`, then run `--summary` for the false positive rate per axis and blocking state. Comment audit findings are further split by `kind`. Lines without one count as `other`. When the target sets `qa setup` or `qa setup ios` and the row has no `verify` field, the reviewer is asked to report a visible change as a `missing-verify` finding, which never blocks and which `--summary` counts separately.
 - Neither script writes to GitHub. Replay output can contain private code. Never commit or publish it.
 
 ## Safety
