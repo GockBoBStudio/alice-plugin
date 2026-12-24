@@ -883,6 +883,12 @@ case "$1 $2" in
         cat "$F/run-list.json" 2>/dev/null || echo '[]' ;;
       *) cat "$F/run-list-other.json" 2>/dev/null || echo '[]' ;;
     esac ;;
+  "api --paginate")
+    case "$3" in
+      'repos/{owner}/{repo}/actions/runs/55/jobs?filter=all&per_page=100') cat "$F/run-jobs.json" ;;
+      *) exit 1 ;;
+    esac ;;
+  "run rerun") printf '%s\n' "$*" >> "$F/reruns" ;;
 esac
 SH
   chmod +x "$FAKE_GH/bin/gh"
@@ -1016,12 +1022,41 @@ SH
   expect "The first ERROR exits 3 with rerun guidance" 3 "rerun P4" "$p" --root "$d" --state-dir "$sd" wait P4 --interval 0
   printf '[{"databaseId": 55, "headSha": "%s", "status": "completed", "conclusion": "failure"}]' "$tip" > "$FAKE_GH/run-list.json"
   printf '[{"databaseId": 77, "headSha": "%s", "status": "completed", "conclusion": "failure"}]' "$tip" > "$FAKE_GH/run-list-other.json"
-  expect "Rerun the job for the current tip" 0 "job 55" "$p" --root "$d" --state-dir "$sd" rerun P4
-  expect "Call gh run rerun" 0 "run rerun 55" cat "$FAKE_GH/calls"
+  cat > "$FAKE_GH/run-jobs.json" <<'JSON'
+{"jobs":[
+  {"id":101,"name":"route","run_attempt":1,"conclusion":"success"},
+  {"id":102,"name":"gate-linux","run_attempt":1,"conclusion":"success"}
+]}
+JSON
+  expect "Rerun the whole legacy workflow with no embedded CI" 0 "job 55" "$p" --root "$d" --state-dir "$sd" rerun P4
+  expect "Request a whole-run rerun for legacy review" 0 "" diff -u <(printf 'run rerun 55\n') "$FAKE_GH/reruns"
   pr_view OPEN "$tip" "[$(vc OLD ERROR "$tip" none), $(vc NEW ERROR "$tip" none | sed 's/base=0000000/base=1234567/')]"
   expect "Detect a target that moved after the last review" 4 "pr-row.sh update P4" "$p" --root "$d" --state-dir "$sd" rerun P4
-  expect "Avoid rerunning the stale workflow" 0 "1" grep -c 'run rerun 55' "$FAKE_GH/calls"
+  expect "Avoid rerunning the stale workflow" 0 "1" grep -c '^run rerun ' "$FAKE_GH/reruns"
   pr_view OPEN "$tip" "[$(vc C6 ERROR "$tip" none)]"
+  cat > "$FAKE_GH/run-jobs.json" <<'JSON'
+{"jobs":[
+  {"id":201,"name":"route","run_attempt":2,"conclusion":"success"},
+  {"id":101,"name":"route","run_attempt":1,"conclusion":"success"},
+  {"id":103,"name":"ci / check","run_attempt":1,"conclusion":"success"},
+  {"id":104,"name":"ci / test","run_attempt":1,"conclusion":"failure"}
+]}
+{"jobs":[
+  {"id":204,"name":"ci / test","run_attempt":2,"conclusion":"success"},
+  {"id":202,"name":"gate-linux","run_attempt":2,"conclusion":"success"}
+]}
+JSON
+  : > "$FAKE_GH/reruns"
+  expect "Rerun route when every CI job succeeded in an earlier attempt" 0 "" "$p" --root "$d" --state-dir "$sd" rerun P4
+  expect "Request only the latest route job" 0 "" diff -u <(printf 'run rerun --job 201\n') "$FAKE_GH/reruns"
+  printf '%s\n' '{"jobs":[{"id":205,"name":"ci / check","run_attempt":2,"conclusion":"failure"}]}' >> "$FAKE_GH/run-jobs.json"
+  : > "$FAKE_GH/reruns"
+  expect "Rerun the whole workflow when a CI job failed" 0 "" "$p" --root "$d" --state-dir "$sd" rerun P4
+  expect "Request a whole-run rerun with failed CI" 0 "" diff -u <(printf 'run rerun 55\n') "$FAKE_GH/reruns"
+  printf '%s\n' '{"jobs":[{"id":105,"name":"ci / test","run_attempt":1,"conclusion":"failure"},{"id":305,"name":"ci / check","run_attempt":3,"conclusion":"success"}]}' >> "$FAKE_GH/run-jobs.json"
+  : > "$FAKE_GH/reruns"
+  expect "Rerun the whole workflow when a same-named CI job may still be failed" 0 "" "$p" --root "$d" --state-dir "$sd" rerun P4
+  expect "Request a whole-run rerun with ambiguous CI results" 0 "" diff -u <(printf 'run rerun 55\n') "$FAKE_GH/reruns"
   printf '[{"databaseId": 55, "attempt": 2, "headSha": "%s", "status": "in_progress", "conclusion": ""}]' "$tip" > "$FAKE_GH/run-list.json"
   expect "Ignore unrelated workflow failures and time out without a new verdict" 13 "No verdict or merge" "$p" --root "$d" --state-dir "$sd" wait P4 --interval 0 --timeout 0
   rm -f "$FAKE_GH/run-list-other.json"
