@@ -939,7 +939,6 @@ t_review() {
   expect "Reject a dirty row worktree" 2 "has local changes" "$rc" --root "$d" --state-dir "$sd" RW7
   rm -f "$d-RW7/dirty.txt"
   expect "A missing row state exits 2" 2 "No state file" "$rc" --root "$d" --state-dir "$sd" RWX
-  # Preview preparation errors produce ERROR with exit 3.
   mr_cfg "$d" -e '$a\
 - `env setup`: `false`' || { echo "FAIL Could not configure setup"; fails=$((fails+1)); return; }
   expect "Preview preparation failure exits 3" 3 "env setup failed" "$rc" --root "$d" --state-dir "$sd" RW7
