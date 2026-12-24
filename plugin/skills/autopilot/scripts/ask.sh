@@ -19,9 +19,9 @@ command -v jq >/dev/null || die "jq is required"
 
 if [ "${1:-}" = --panel ]; then
   models check >&2 || exit 2
-  for n in $(models list --role 자문); do
+  for n in $(models list --role advisory); do
     t=$(models def "$n" | cut -f6)
-    printf '%s\t%s\t%s\n' "$n" "$(models get "$n" 자문)" "$([ "$t" = "-" ] && echo Agent || echo Shell)"
+    printf '%s\t%s\t%s\n' "$n" "$(models get "$n" advisory)" "$([ "$t" = "-" ] && echo Agent || echo Shell)"
   done
   exit 0
 fi
@@ -46,7 +46,7 @@ case "$secs" in ''|*[!0-9]*) die "--timeout must be a positive integer in second
 [ -n "$root" ] || root=$(git rev-parse --show-toplevel 2>/dev/null) || root=$(pwd)
 root=$(cd "$root" && pwd -P) || die "Could not enter $root"
 
-cell=$(models get "$tool" 자문) || die "Tool $tool is missing from the model table ($(models file))"
+cell=$(models get "$tool" advisory) || die "Tool $tool is missing from the model table ($(models file))"
 [ -z "$override" ] || cell="$override"
 [ "$cell" != "-" ] || die "Advisory role disabled for $tool (model table $(models file))"
 model="${cell%@*}"; effort=""; case "$cell" in *@*) effort="${cell#*@}" ;; esac

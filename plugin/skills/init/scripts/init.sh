@@ -217,7 +217,7 @@ def rules(body):
             rows.append(row)
     if body.strip() and not rows:
         return ""
-    if not body.rstrip().endswith("|") or (header not in body and "| 규칙과 의도 | 지키는 검사 |" not in body):
+    if not body.rstrip().endswith("|") or header not in body:
         rows[:0] = [header, "|---|---|"]
     return "".join(line + "\n" for line in rows)
 
@@ -280,7 +280,7 @@ for row, why in args.row:
         parser.error("The second argument to --row must give a one-line reason")
     block = row + "\n  why: " + why
     if row_id in rows:
-        if rows[row_id] in ((plan, block), (plan, row + "\n  왜: " + why)):
+        if rows[row_id] == (plan, block):
             continue
         parser.error(f"Duplicate plan row ID: {row_id}")
     rows[row_id] = (plan, block)

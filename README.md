@@ -87,7 +87,7 @@ Alice uses Claude only by default. When enabled in the model table, Codex (`code
 
 ## Versioning
 
-alice uses semantic versioning. Breaking changes to config keys, row format or `.autopilot` state ship with a migrate script.
+alice uses semantic versioning.
 
 ## Known limitations
 

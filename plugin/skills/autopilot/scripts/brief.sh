@@ -42,8 +42,6 @@ work_dir=$(cd "$here/../../work" 2>/dev/null && pwd -P) || work_dir="$here/../..
 executor_md="$work_dir/executor.md"; principles_tsv="$work_dir/principles.tsv"
 [ -f "$executor_md" ] || err "Work procedure file $executor_md is missing. Check the plugin installation."
 [ -f "$principles_tsv" ] || err "Principles table $principles_tsv is missing. Check the plugin installation."
-# kind_key <kind> prints the principles.tsv key, mapping the Korean aliases to the English kinds.
-kind_key() { case "$1" in 기본) echo default ;; 기능) echo feature ;; 버그) echo bug ;; 리팩터) echo refactor ;; 운영) echo ops ;; *) printf '%s\n' "$1" ;; esac; }
 # has_kind <key> succeeds when principles.tsv defines that row kind.
 has_kind() { [ "$1" != common ] && awk -F '\t' -v k="$1" '!/^#/ && NF >= 2 && $1 == k { f = 1 } END { exit !f }' "$principles_tsv"; }
 # bundle <key> prints unique principle names, shared entries first.
@@ -106,8 +104,8 @@ cautions() {
       i = index($0, "] ")
       if (substr($0, 1, 3) != "- [" || i == 0) { print "BAD\t" NR; next }
       m = substr($0, 4, i - 4); text = substr($0, i + 2)
-      if (m != "active" && m != "유효" && m != "main-only" && m != "메인 전용" && m !~ /^(expired|만료)\(.+\)$/) { print "BAD\t" NR; next }
-      if (m == "active" || m == "유효") print NR "\t" s "\t" text
+      if (m != "active" && m != "main-only" && m !~ /^expired\(.+\)$/) { print "BAD\t" NR; next }
+      if (m == "active") print NR "\t" s "\t" text
     }' "$cautions_file"
 }
 load_cautions() {
@@ -247,10 +245,9 @@ for t in $targets; do
 done
 kind=$(awk -v n="$row_line" 'NR == n' "$root/$plan_file" 2>/dev/null | awk -F ' — ' '{ for (i = 2; i <= NF; i++) if (sub(/^kind: */, "", $i)) { split($i, w, /[ ,|*]/); print w[1]; exit } }')
 [ -n "$kind" ] || kind=default
-kind_k=$(kind_key "$kind")
-if ! has_kind "$kind_k"; then
+if ! has_kind "$kind"; then
   echo "brief: unknown row kind '$kind'. Using the default principles. Known kinds: feature, bug, refactor, ops, default." >&2
-  kind=default; kind_k=default
+  kind=default
 fi
 principle_files=""
 if [ -f "$principles_tsv" ]; then
@@ -260,7 +257,7 @@ if [ -f "$principles_tsv" ]; then
 "
     else err "Principle $p has no file at $work_dir/principles/$p.md"; fi
   done <<EOF
-$(bundle "$kind_k")
+$(bundle "$kind")
 EOF
 fi
 die_if_errs

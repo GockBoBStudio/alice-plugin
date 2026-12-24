@@ -89,7 +89,6 @@ suspects=$(CHECK="$check" PRMODE="$prmode" awk -v vocab="$("$here/caps.sh" vocab
     n = split($0, parts, " — "); has_dep = has_acc = 0; acc = area = ""
     for (i = 2; i <= n; i++) {
       p = parts[i]
-      if (p ~ /^(인수|의존|영역|등급|능력|확인|종류):/ || p ~ /^accept: *(사람|비용):/ || p ~ /^depends: *없음 *$/) bad("migrate-en.sh")
       if (sub(/^depends: */, "", p)) {
         has_dep = 1
         gsub(/ +$/, "", p)

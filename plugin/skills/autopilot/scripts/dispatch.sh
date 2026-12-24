@@ -54,7 +54,7 @@
 #   AUTOPILOT_EXECUTOR and AUTOPILOT_ROW let project checks recognize executor runs.
 #   Before Codex dispatch, sync allow rules via exec-tests.sh codex-rules. A rules update failure does not stop dispatch.
 # Record status, branch, worktree, base, executor and started_at. Store pid while running and session on completion.
-#   Use rowstate.sh begin for a new attempt so earlier head, red, reviews, check_fails, session and pending fields are cleared.
+#   Use rowstate.sh begin for a new attempt so earlier head, reviews, check_fails, session and pending fields are cleared.
 #   Keep the original base for changeset.sh to detect executor commits.
 # Exit 0 when the executor succeeds and returns its result.
 #      1 for executor failure (including timeout 142), empty output or headless permission denial with an empty response.
@@ -233,13 +233,13 @@ stale_sources() { # <brief>: print changed sources or return 1 for no markers. C
     if [ ! -f "$f" ]; then echo "$p (missing)"; continue; fi
     cur=$("$here/sha256.sh" "$f")
     [ "$cur" = "$h" ] || echo "$p"
-  done < <(sed -n -E 's/^<!-- (source|출처): (.*) sha256:([0-9a-f]{64}) -->$/\3 \2/p' "$1")
+  done < <(sed -n -E 's/^<!-- source: (.*) sha256:([0-9a-f]{64}) -->$/\2 \1/p' "$1")
   [ "$saw_self" -eq 1 ] || echo "brief.sh"
   [ "$n" -gt 0 ]
 }
 if [ -n "$brief_in" ]; then
   [ -f "$brief_in" ] || die "Brief $brief_in is missing"
-  grep -qF -e "<!-- brief.sh row=$row " -e "<!-- brief.sh 행=$row " "$brief_in" || die "Brief $brief_in lacks the brief.sh header for row $row"
+  grep -qF "<!-- brief.sh row=$row " "$brief_in" || die "Brief $brief_in lacks the brief.sh header for row $row"
   changed=$(stale_sources "$brief_in") || die "Brief $brief_in has no source markers. Rebuild it with brief.sh $row."
   if [ -n "$changed" ]; then
     selfc="" otherc=""
@@ -437,7 +437,7 @@ if [ -n "$executor" ]; then
   model="${cell%@*}"; case "$cell" in *@*) effort="${cell#*@}" ;; esac
 fi
 
-cautions_of() { awk '/^## (Cautions|주의사항)/ { on = 1; next } /^## / { on = 0 } on && /^- / { print }' "$1"; }
+cautions_of() { awk '/^## Cautions/ { on = 1; next } /^## / { on = 0 } on && /^- / { print }' "$1"; }
 prompt="$tmp/prompt.md"
 # Agent tools lack a shell working directory, so include the row worktree in the prompt.
 # For --start, use the expected path and verify it after creation.
@@ -593,7 +593,7 @@ elif [ "$mode" = new ]; then
   reworks=0
 fi
 if [ "$mode" = new ]; then
-  # Start a new attempt without inheriting head, red, reviews, check_fails, session or pending.
+  # Start a new attempt without inheriting head, reviews, check_fails, session or pending.
   rs begin "$row" status=in-progress branch="$branch" worktree="$root" base="$base" executor="$executor" grade="$grade" model="$model" rework_count="$reworks" started_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)" || exit 2
   [ "$handover" = 1 ] || grep -qxF "$row" "$ledger" 2>/dev/null || printf '%s\n' "$row" >> "$ledger" || die "Could not record row $row in $ledger"
   created_wt=""; created_branch=""

@@ -1,99 +1,5 @@
 # selftest.sh sources this part inside main(): helpers and t_ suites share its globals ($here, $sandbox, $fails, expect).
 
-t_migrate-en() {
-  local d="$sandbox/migrate" script="$here/migrate-en.sh"
-  mkdir -p "$d/plans"
-  cat > "$d/CLAUDE.md" <<'MD'
-## autopilot
-- `계획 파일`: `plans/*.md`
-- `검사`: `echo 검사` (검사)
-- `검사 check`: `build; test`
-- `브랜치`: `ap-{행}`
-- `보호 원칙`: `원칙`
-- `시간 한도`: `60`
-- `검수 환경`: `로컬`
-- `주의사항`: `notes/cautions.md`
-## 원칙
-- `검사`: `그대로`
-MD
-  cat > "$d/plans/a.md" <<'MD'
-## 행
-- [ ] 보류-결정(질문) A 제목 등급: 상 — 인수: 사람: 확인: 검사 — 의존: 없음 — 영역: a — 등급: 상 — 능력: ios — 확인: 없음 — 종류: 버그
-  결정: 설명 승인: 없음
-  - 승인: 사람: 사용자
-  설명: 결정: 등급: 중
-```
-- [ ] 예시 — 의존: 없음
-```
-## 기타
-- [ ] 무관 — 의존: 없음
-MD
-  cat > "$d/expected" <<'MD'
-## Rows
-- [ ] hold-decision(질문) A 제목 등급: 상 — accept: human: 확인: 검사 — depends: none — area: a — grade: high — caps: ios — verify: 없음 — kind: bug
-  decision: 설명 승인: 없음
-  - approved: 사람: 사용자
-  설명: 결정: 등급: 중
-```
-- [ ] 예시 — 의존: 없음
-```
-## 기타
-- [ ] 무관 — 의존: 없음
-MD
-  mkdir -p "$d/notes" && printf '## 공통\n- [유효] 유효 설명\n- [메인 전용] M\n- [만료(2026-12-01, 줄)] E\n' > "$d/notes/cautions.md"
-  cp "$d/CLAUDE.md" "$d/original"
-  expect "Reject legacy key" 2 "" "$here/ap-config.sh" --root "$d" "계획 파일"
-  expect "Preview the diff" 0 "+## Rows" "$script" --root "$d" --dry-run
-  expect "Preview preserves settings" 0 "" cmp "$d/original" "$d/CLAUDE.md"
-  expect "Preview preserves the row" 0 "" grep -qx '## 행' "$d/plans/a.md"
-  expect "Migrate legacy settings and rows" 0 "" "$script" --root "$d"
-  expect "Validate migrated settings" 0 "" "$here/ap-config.sh" --root "$d" --check
-  expect "Preserve commands and explanations" 0 '- `check`: `echo 검사` (검사)' cat "$d/CLAUDE.md"
-  expect "Preserve content outside settings" 0 '- `검사`: `그대로`' cat "$d/CLAUDE.md"
-  expect "Preserve row prose, examples, and other sections" 0 "" diff -u "$d/expected" "$d/plans/a.md"
-  expect "Migrate caution markers and keep their text" 0 "" sh -c 'printf "## 공통\n- [active] 유효 설명\n- [main-only] M\n- [expired(2026-12-01, 줄)] E\n" | diff -u - "$1"' _ "$d/notes/cautions.md"
-  printf '## 기타\n- [ ] 보류-막힘 B 설명 — 인수: 비용: 검토 — 의존: A — 영역: b — 등급: 중' > "$d/plans/b.md"
-  expect "Migrate plans with English settings" 0 "" "$script" --root "$d"
-  expect "Migrate a plan without a Rows section" 0 "hold-blocked B 설명 — accept: cost: 검토 — depends: A — area: b — grade: mid" cat "$d/plans/b.md"
-  expect "Lint the migrated row" 0 "" "$here/plan-lint.sh" --root "$d"
-  expect "Migration is idempotent" 0 "" sh -c '"$1" --root "$2" --dry-run > "$2/diff" && test ! -s "$2/diff"' _ "$script" "$d"
-  expect "Reject legacy status" 2 "" "$here/rowstate.sh" --state-dir "$d/state" set A status=진행
-  local sd="$d/.autopilot/rows" rs="$here/rowstate.sh" old new
-  mkdir -p "$sd/000.json"
-  while read -r new old; do
-    printf '{"row":"%s","status":"%s","grade":"상","session":"진행","folded":[{"status":"완료"}]}\n' "$new" "$old" > "$sd/$new.json"
-  done <<'STATES'
-in-progress 진행
-pr-pending PR 대기
-merge-pending 병합 대기
-done 완료
-hold-decision 보류-결정
-hold-blocked 보류-막힘
-cancelled 취소
-STATES
-  expect "Reading legacy state suggests migration" 2 "migrate-en.sh" "$rs" --state-dir "$sd" get pr-pending status
-  expect "Starting a row preserves legacy state" 2 "migrate-en.sh" "$rs" --state-dir "$sd" begin done status=in-progress
-  expect "Row selection stops on legacy state" 2 "migrate-en.sh" "$here/ap-status.sh" --root "$d" --state-dir "$sd" --next
-  expect "Preview state migration" 0 "" sh -c '"$1" --root "$2" --dry-run > "$2/preview"' _ "$script" "$d"
-  expect "Preview shows only the row and status" 0 "" grep -qxF 'pr-pending: PR 대기 -> pr-pending' "$d/preview"
-  expect "Preview omits other fields" 1 "" grep -E 'session|folded|grade' "$d/preview"
-  expect "Preview preserves original state" 0 "PR 대기" jq -r .status "$sd/pr-pending.json"
-  local custom="$d/local rows\test"
-  mkdir -p "$custom"
-  cp "$sd/done.json" "$custom/done.json"
-  expect "Select a custom state directory" 0 "" "$script" --root "$d" --state-dir "$custom"
-  expect "Migrate the selected directory" 0 "done" "$rs" --state-dir "$custom" get done status
-  expect "Preserve state in the other directory" 0 "진행" jq -r .status "$sd/in-progress.json"
-  expect "Migrate state in the default directory" 0 "" "$script" --root "$d"
-  for new in in-progress pr-pending merge-pending done hold-decision hold-blocked cancelled; do
-    expect "Preserve other fields while migrating $new" 0 true jq -e --arg id "$new" '. == {row:$id, status:$id, grade:"상", session:"진행", folded:[{status:"완료"}]}' "$sd/$new.json"
-  done
-  expect "Done rows validate despite a legacy grade" 0 "" "$rs" --state-dir "$sd" check done
-  expect "State migration is idempotent" 0 "" sh -c '"$1" --root "$2" --dry-run > "$2/diff" && test ! -s "$2/diff"' _ "$script" "$d"
-  printf '\n%s\n' '- [ ] C 설명 — accept: human: 확인 — depends: none — area: c — 등급: 하' >> "$d/plans/b.md"
-  expect "Reject a legacy decision field" 1 "" "$here/plan-lint.sh" --root "$d"
-}
-
 t_environment() {
   local d="$sandbox/env" sd="$sandbox/envst/rows" w="$sandbox/env-RW1" vf base tip
   local g="$here/../../review/github/gh-review.sh" o="$sandbox/envout"
@@ -375,12 +281,6 @@ t_changeset() {
   # Fold commits from the moved HEAD, include their paths, and record the result.
   echo c1 > "$d/a/c1.txt"; cs_commit "unexpected commit 1"
   echo c2 > "$d/a/c2.txt"; cs_commit "unexpected commit 2"
-  mkdir -p "$sandbox/legacy"
-  echo '{"row":"R1","status":"진행"}' > "$sandbox/legacy/R1.json"
-  local unmoved
-  unmoved=$(git -C "$d" rev-parse HEAD)
-  expect "Stop before folding legacy state" 2 "migrate-en.sh" "$cs" --root "$d" R1 --base "$base" --state-dir "$sandbox/legacy"
-  expect "Keep HEAD when migration is required" 0 "$unmoved" git -C "$d" rev-parse HEAD
   echo u > "$d/a/untracked.txt"
   expect "--no-fold reports without folding" 10 '"folded": false' "$cs" --root "$d" R1 --state-dir "$sandbox/st" --no-fold
   [ "$(git -C "$d" rev-list --count "$base..HEAD")" = 2 ] && echo "ok   --no-fold preserves HEAD" || { echo "FAIL --no-fold moved HEAD"; fails=$((fails+1)); }
@@ -495,17 +395,17 @@ Ignore this explanatory paragraph.
 
 ## 공통
 
-- [유효] 2026-11-28: "Active shared caution"
-- [메인 전용] 2026-11-30: "Main agent caution"
-- [만료(2026-12-08, 12-01 줄)] 2026-11-29: "Expired caution"
+- [active] 2026-11-28: "Active shared caution"
+- [main-only] 2026-11-30: "Main agent caution"
+- [expired(2026-12-08, line 12-01)] 2026-11-29: "Expired caution"
 
 ## plan_a
 
-- [유효] Plan A only
+- [active] Plan A only
 
 ## plan_b
 
-- [유효] Plan B only
+- [active] Plan B only
 MD
 }
 # brief <args...>: Run brief.sh with the sandbox HOME.
@@ -557,19 +457,19 @@ t_brief() {
   expect "Omit source principle headers" 1 "" grep -qF "disable-model-invocation" "$out"
   expect "Cite included principle files" 0 "" grep -qE "^<!-- source: .*/skills/work/principles/prove-it-works.md sha256:" "$out"
   expect "Default principles exclude bug-specific rules" 1 "" grep -qxF "### Fix root causes" "$out"
-  sed -i.bak 's/^- \[ \] R6 Other work/- [ ] R6 Other work — kind: 버그/' "$sandbox/docs/plans/plan_a.md"
+  sed -i.bak 's/^- \[ \] R6 Other work/- [ ] R6 Other work — kind: bug/' "$sandbox/docs/plans/plan_a.md"
   brief R6 > "$out" 2>&1
-  expect "Include the requested bug principle bundle" 0 "" grep -qxF "## Principles (kind: 버그)" "$out"
+  expect "Include the requested bug principle bundle" 0 "" grep -qxF "## Principles (kind: bug)" "$out"
   expect "Bug principles include root-cause investigation" 0 "" grep -qxF "### Fix root causes" "$out"
   expect "Deduplicate repeated principles" 0 "1" sh -c 'grep -cxF "### Prove it works" "$1"' _ "$out"
-  sed -i.bak 's/ — kind: 버그/ — kind: feature/' "$sandbox/docs/plans/plan_a.md"
+  sed -i.bak 's/ — kind: bug/ — kind: feature/' "$sandbox/docs/plans/plan_a.md"
   brief R6 > "$out" 2> "$sandbox/brief-err"
   expect "Include the English feature kind's principles" 0 "" grep -qxF "### Model the domain" "$out"
   expect "A known kind prints no warning" 1 "" grep -qF "unknown row kind" "$sandbox/brief-err"
-  sed -i.bak 's/ — kind: feature/ — kind: 리팩터/' "$sandbox/docs/plans/plan_a.md"
+  sed -i.bak 's/ — kind: feature/ — kind: refactor/' "$sandbox/docs/plans/plan_a.md"
   brief R6 > "$out" 2>&1
-  expect "Map a Korean kind alias to its English bundle" 0 "" grep -qxF "### Subtract before adding" "$out"
-  sed -i.bak 's/ — kind: 리팩터/ — kind: nonsense/' "$sandbox/docs/plans/plan_a.md"
+  expect "Include the refactor kind's principles" 0 "" grep -qxF "### Subtract before adding" "$out"
+  sed -i.bak 's/ — kind: refactor/ — kind: nonsense/' "$sandbox/docs/plans/plan_a.md"
   expect "Warn about an unknown kind" 0 "unknown row kind 'nonsense'" brief R6
   brief R6 > "$out" 2>/dev/null
   expect "An unknown kind uses the default principles" 0 "" grep -qxF "### Test observable behavior" "$out"
@@ -583,7 +483,7 @@ t_brief() {
   brief R6 > "$out" 2> "$sandbox/brief-err"
   expect "Read the kind field after row text with kind:" 0 "" grep -qxF "## Principles (kind: bug)" "$out"
   expect "The kind field after row text prints no warning" 1 "" grep -qF "unknown row kind" "$sandbox/brief-err"
-  sed -i.bak 's/ — Header reads.*$/ — kind: 버그/' "$sandbox/docs/plans/plan_a.md"
+  sed -i.bak 's/ — Header reads.*$/ — kind: bug/' "$sandbox/docs/plans/plan_a.md"
   brief R6 > "$out" 2>&1
   expect "--check validates procedures and principles" 0 "" brief --check "$out"
   sed '/^## Work procedure$/d' "$out" > "$sandbox/out2.md"
@@ -603,7 +503,7 @@ t_brief-cautions() {
   printf -- '- Untagged caution\n' >> "$sandbox/docs/plans/cautions.md"
   expect "Reject a caution entry without a marker" 2 "cautions.md:18: missing or invalid marker" brief R5
   brief_box
-  sed -i.bak 's/^- \[유효\] 2026-11-28/- [유요] 2026-11-28/' "$sandbox/docs/plans/cautions.md"
+  sed -i.bak 's/^- \[active\] 2026-11-28/- [invalid] 2026-11-28/' "$sandbox/docs/plans/cautions.md"
   expect "Reject an unknown caution marker" 2 "missing or invalid marker" brief R5
   printf '# Cautions\n\n## General\n\n- [active] English active\n- [main-only] English main\n- [expired(2026-12-08, line)] English expired\n' > "$sandbox/docs/plans/cautions.md"
   brief R5 > "$out" 2>&1
@@ -611,7 +511,7 @@ t_brief-cautions() {
   expect "Omit English main-only cautions" 1 "" grep -qF "English main" "$out"
   expect "Omit English expired cautions" 1 "" grep -qF "English expired" "$out"
   brief_box
-  printf '# 주의사항\n\n## 공통\n\n- [메인 전용] M\n' > "$sandbox/docs/plans/cautions.md"
+  printf '# 주의사항\n\n## 공통\n\n- [main-only] M\n' > "$sandbox/docs/plans/cautions.md"
   expect "Require an active caution entry" 2 "has no active entries" brief R5
   rm -f "$sandbox/docs/plans/cautions.md"
   expect "Report a missing cautions source" 2 "Cautions file" brief R5
@@ -623,7 +523,6 @@ t_brief-sources() {
   hash=$(shasum -a 256 "$sandbox/docs/plans/cautions.md" | cut -d' ' -f1)
   brief R5 > "$out"
   expect "Cite the cautions with their source hash" 0 "" grep -qxF "<!-- source: docs/plans/cautions.md sha256:$hash -->" "$out"
-  expect "Emit only English header markers" 1 "" grep -qE '^<!-- (brief\.sh 행=|출처:)' "$out"
   sed -i.bak 's/^## 서브에이전트 브리프에 항상 넣을 규칙$/## Executor rules/' "$sandbox/CLAUDE.md"
   expect "Report a missing guardrails section" 2 "Guardrails section '## 서브에이전트 브리프에 항상 넣을 규칙' is missing from CLAUDE.md" brief R5
   expect "Report a missing guardrails source during --check" 2 "Guardrails section" brief --check "$sandbox/CLAUDE.md"
@@ -884,6 +783,8 @@ t_rowstate() {
   expect "A new attempt discards the earlier verdict" 0 "" "$rsh" --state-dir "$d" begin R1 status=in-progress
   expect "No verdict after begin" 1 "" "$rsh" --state-dir "$d" get R1 verdict
   expect "No review failure count after begin" 1 "" "$rsh" --state-dir "$d" get R1 review_fails
+  printf '{"row":' > "$d/R7.json"
+  expect "Do not list rows when a state file contains truncated JSON" 2 "" "$rsh" --state-dir "$d" rows
 }
 
 # pl_del <row>: Remove a completed row. pl_hold <row> <prefix or empty>: Set its hold prefix.
@@ -978,9 +879,6 @@ t_status() {
   rs set R1 head="$base"
   expect "Report a recorded head that differs from the branch tip" 10 "Recorded head" "$as" --root "$d" --state-dir "$sd"
   rs set R1 head="$tip"
-  # Ignore legacy inline status text in plan rows.
-  sed -i.bak -e '/^- \[ \] R1 /s/$/ — 상태: 완료/' "$d/docs/plans/plan_x.md" && rm -f "$d/docs/plans/plan_x.md.bak"
-  expect "Ignore trailing legacy status text" 0 "" "$as" --root "$d" --state-dir "$sd"
   cs_repo_plan_reset() { git -C "$d" checkout -q -- docs/plans/plan_x.md; }
   cs_repo_plan_reset
   pl_hold R1 "hold-decision(question)"
@@ -1148,11 +1046,11 @@ JSON
   expect "Show the unknown quota hold and its reason" 0 "claude  Ineligible  -  quota unknown (quota unknown: hold)" "$as" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd"
   git -C "$d" checkout -q -- CLAUDE.md
   expect "Display the model table" 0 "gpt-6.3-astra@medium" "$as" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd"
-  # List main-only cautions in English and Korean, but not active ones.
+  # List main-only cautions and omit active ones.
   cs_cfg '- `cautions`: `docs/cautions.md`'
-  printf '## General\n- [active] Shared A\n- [main-only] English main M\n- [메인 전용] Korean main K\n' > "$d/docs/cautions.md"
+  printf '## General\n- [active] Shared A\n- [main-only] Main M\n' > "$d/docs/cautions.md"
   out=$("$as" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd" 2>&1 | awk '/^== Main-agent cautions/ { on = 1; next } /^==/ { on = 0 } on')
-  [ "$out" = "$(printf -- '- [main-only] English main M\n- [메인 전용] Korean main K')" ] && echo "ok   List English and Korean main-only cautions only" || { echo "FAIL Main-agent cautions: $out"; fails=$((fails+1)); }
+  [ "$out" = "$(printf -- '- [main-only] Main M')" ] && echo "ok   List main-only cautions only" || { echo "FAIL Main-agent cautions: $out"; fails=$((fails+1)); }
   git -C "$d" checkout -q -- CLAUDE.md; rm -f "$d/docs/cautions.md"
   # An enabled tool missing from PATH exits 2 immediately.
   rm -f "$sandbox/startbin/agy"
@@ -1487,7 +1385,7 @@ SH
 }
 # models_fixture: Install four tools with the priority order used by executor tests.
 models_fixture() {
-  printf '도구\thigh\tmid\t자문\n'
+  printf 'tool\thigh\tmid\tadvisory\n'
   printf 'codex\tgpt-6.3-astra@medium\tgpt-6.2-sol@medium\tgpt-6.3-astra@low\n'
   printf 'grok\tgrok-4.7-xhigh\tgrok-4.7-high\t-\n'
   printf 'claude\topus@medium\tsonnet@medium\topus@high\n'
@@ -1700,13 +1598,6 @@ Row worktree: $(cd "$d" && pwd -P)" dp --dry-run R5 --skip agy --skip grok --ski
   env HOME="$sandbox/home" "$here/brief.sh" --root "$d" R5 > "$sandbox/old-brief.md"
   printf '\nAdditional instruction: adapt to the row.\n' >> "$sandbox/old-brief.md"
   expect "Accept a brief with matching sources and appended instructions" 0 "Additional instruction: adapt to the row." dp --dry-run R5 --brief "$sandbox/old-brief.md" --quota-json "$(quota agy)"
-  sed -E -e 's/^<!-- brief\.sh row=(.*) plan=/<!-- brief.sh 행=\1 계획=/' \
-    -e 's/^<!-- source:/<!-- 출처:/' \
-    "$sandbox/old-brief.md" > "$sandbox/legacy-brief.md"
-  expect "Accept a Korean-marker brief with matching sources" 0 "Additional instruction: adapt to the row." dp --dry-run R5 --brief "$sandbox/legacy-brief.md" --quota-json "$(quota agy)"
-  sed -E 's|(<!-- 출처: .*/brief\.sh sha256:)[0-9a-f]{64}|\13f300aa94a6cd22b4d69037804418a34e3470a247bf85ffcb18be329a94bea08|' \
-    "$sandbox/legacy-brief.md" > "$sandbox/stale-legacy-brief.md"
-  expect "Report a Korean-marker brief with the pre-upgrade generator hash as stale" 2 "brief.sh changed. Regenerate the brief" dp --dry-run R5 --brief "$sandbox/stale-legacy-brief.md" --quota-json "$(quota agy)"
   sed -E 's|(<!-- source: .*/brief\.sh sha256:)[0-9a-f]{64}|\1aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|' "$sandbox/old-brief.md" > "$sandbox/stale-briefsh.md"
   expect "Reject a brief whose brief.sh source hash is stale" 2 "brief.sh changed. Regenerate the brief" dp --dry-run R5 --brief "$sandbox/stale-briefsh.md" --quota-json "$(quota agy)"
   grep -v -E '^<!-- source: .*/brief\.sh sha256:[0-9a-f]{64} -->$' "$sandbox/old-brief.md" > "$sandbox/no-briefsh.md"
@@ -1717,10 +1608,9 @@ Row worktree: $(cd "$d" && pwd -P)" dp --dry-run R5 --skip agy --skip grok --ski
   oh=$(shasum -a 256 "$other" | cut -d' ' -f1)
   sed -E "s|(<!-- source: ).*/brief\\.sh sha256:[0-9a-f]{64}|\\1${other} sha256:${oh}|" "$sandbox/old-brief.md" > "$sandbox/other-path.md"
   expect "Check the installed brief.sh hash regardless of the recorded path" 2 "brief.sh changed. Regenerate the brief" dp --dry-run R5 --brief "$sandbox/other-path.md" --quota-json "$(quota agy)"
-  printf -- '- [유효] 2026-12-08: "New caution"\n' >> "$d/docs/plans/cautions.md"
+  printf -- '- [active] 2026-12-08: "New caution"\n' >> "$d/docs/plans/cautions.md"
   expect "Refuse a stale brief after its source changes" 2 "Brief sources changed. Regenerate the brief" dp --dry-run R5 --brief "$sandbox/old-brief.md" --quota-json "$(quota agy)"
   expect "Name the stale source in the error" 2 "- docs/plans/cautions.md" dp --dry-run R5 --brief "$sandbox/old-brief.md" --quota-json "$(quota agy)"
-  expect "Name the stale source in a Korean-marker brief" 2 "- docs/plans/cautions.md" dp --dry-run R5 --brief "$sandbox/legacy-brief.md" --quota-json "$(quota agy)"
   expect "Reject a brief without its marker" 2 "lacks the brief.sh header" dp --dry-run R5 --brief "$fx" --quota-json "$(quota agy)"
   printf '%s\n' '- `preflight`: `test ! -e NOPRE`' > "$sandbox/pre.tmp"
   sed -i.bak -e '/^- .parallel./r '"$sandbox/pre.tmp" "$d/CLAUDE.md" && rm -f "$d/CLAUDE.md.bak"
@@ -1755,7 +1645,7 @@ Row worktree: $(cd "$d" && pwd -P)" dp --dry-run R5 --skip agy --skip grok --ski
   expect "Clear the PID after execution" 1 "" "$here/rowstate.sh" --state-dir "$st" get R5 pid
   expect "Populate all required state fields" 0 "" "$here/rowstate.sh" --state-dir "$st" check R5
   # Resume the same session with the full brief, caution changes, and fix instructions.
-  printf -- '- [유효] 2026-12-08: "Caution added after dispatch"\n' >> "$d/docs/plans/cautions.md"
+  printf -- '- [active] 2026-12-08: "Caution added after dispatch"\n' >> "$d/docs/plans/cautions.md"
   expect "--fix resumes the recorded session" 0 "resume conv-agy-1" dp R5 --fix "$fx" --quota-json "$(quota agy)"
   l=$(lastlog agy)
   expect "Resume the recorded session on --fix" 0 "arg=--conversation" cat "$l"
@@ -1767,12 +1657,11 @@ Row worktree: $(cd "$d" && pwd -P)" dp --dry-run R5 --skip agy --skip grok --ski
   expect "Resume the same executor regardless of quota" 0 "resume conv-agy-1" dp R5 --fix "$fx" --quota-json "$(quota claude)"
   # Reassign without --fix only from a clean base. A fix handoff carries work forward.
   expect "Reject handover without --fix when the worktree has changes" 2 "has local changes" dp R5 --skip agy --quota-json "$(quota agy grok)"
-  # New attempts do not inherit prior review failures, check failures, or red records.
-  "$here/rowstate.sh" --state-dir "$st" set R5 reviews=2 check_fails=1 red="$base"
+  # New attempts do not inherit prior review failures or check failures.
+  "$here/rowstate.sh" --state-dir "$st" set R5 reviews=2 check_fails=1
   expect "A fix handoff to grok retains in-progress work" 0 '"session_id": "sess-grok-1"' dp R5 --skip agy --fix "$fx" --quota-json "$(quota agy grok)"
   expect "A handoff drops the earlier review records" 1 "" "$here/rowstate.sh" --state-dir "$st" get R5 reviews
   expect "A handoff drops the earlier check failure count" 1 "" "$here/rowstate.sh" --state-dir "$st" get R5 check_fails
-  expect "A handoff drops the earlier red record" 1 "" "$here/rowstate.sh" --state-dir "$st" get R5 red
   expect "A handoff prompt identifies the transfer" 0 "Build on the changes above the base commit" cat "$(lastlog cursor-agent).prompt"
   expect "Reject commits in the grok environment" 0 "Executors cannot commit or push" cat "$(lastlog cursor-agent)"
   expect "A handoff prompt includes fix instructions" 0 "Review finding" cat "$(lastlog cursor-agent).prompt"

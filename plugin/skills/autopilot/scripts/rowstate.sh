@@ -3,7 +3,6 @@
 # Plans contain open, held or checked rows. This file defines machine state. ap-status.sh compares the two.
 #   rowstate.sh [--root <dir>] [--state-dir <dir>] <command> ...
 #     dir                         Print the state directory (default .autopilot/rows in the main worktree).
-#     migrate-status [--dry-run]  Migrate legacy status values (migrate-en.sh).
 #     fields                      Show each schema field, type, writer and meaning.
 #     rows                        Print one recorded row ID per line.
 #     exists <row>                Exit 0 if present, 1 otherwise.
@@ -31,7 +30,6 @@ spec() {
     worktree path   "dispatch.sh"              "Absolute path to the row worktree" \
     base     sha    "dispatch.sh"              "Commit the row started from" \
     head     sha    "Main agent (merge-pending)" "Branch tip at that transition" \
-    red      sha    "Earlier versions"         "Compatibility field for existing row state files" \
     grade    str    "dispatch.sh"              "Plan row grade" \
     model    str    "dispatch.sh"              "Executor model" \
     reviewer_model str "Main agent"           "Reviewer model, if known" \
@@ -89,7 +87,7 @@ while [ $# -gt 0 ]; do
     *) break ;;
   esac
 done
-[ $# -ge 1 ] || die "Usage: rowstate.sh [--root <dir>] [--state-dir <dir>] dir|migrate-status|fields|rows|exists|get|set|begin|unset|fold|check ..."
+[ $# -ge 1 ] || die "Usage: rowstate.sh [--root <dir>] [--state-dir <dir>] dir|fields|rows|exists|get|set|begin|unset|fold|check ..."
 cmd="$1"; shift
 
 if [ -z "$state_dir" ] && [ "$cmd" != fields ]; then
@@ -121,13 +119,6 @@ atomic() {
   rm -f "$tmp"; die "Could not write $f"
 }
 
-legacy='{"진행":"in-progress","PR 대기":"pr-pending","병합 대기":"merge-pending",
-         "완료":"done","보류-결정":"hold-decision","보류-막힘":"hold-blocked","취소":"cancelled"}'
-
-# Stop before emitting values or row lists so callers can distinguish a legacy status from a missing field.
-guard='if type == "object" and (.status | type == "string") and $map[.status] then
-         "rowstate: Legacy row state found. Run migrate-en.sh. (\(input_filename))\n" | halt_error(2)
-       else . end'
 files=()
 case "$cmd" in
   dir|rows)
@@ -137,7 +128,7 @@ case "$cmd" in
     [ ! -f "$f" ] || files+=("$f") ;;
 esac
 if [ "${#files[@]}" -gt 0 ]; then
-  jq --argjson map "$legacy" "$guard | empty" "${files[@]}" || {
+  jq empty "${files[@]}" || {
     rc=$?
     if [ "$cmd" = check ] && [ "$rc" != 2 ]; then echo "Expected a JSON object"; exit 10; fi
     exit 2
@@ -145,21 +136,6 @@ if [ "${#files[@]}" -gt 0 ]; then
 fi
 
 case "$cmd" in
-  migrate-status)
-    [ $# -eq 0 ] || { [ $# -eq 1 ] && [ "$1" = --dry-run ]; } || die "Usage: migrate-status [--dry-run]"
-    for f in "$state_dir"/*.json; do
-      [ -f "$f" ] || continue
-      [ ! -L "$f" ] || die "$f"
-      change=$(jq -r --argjson map "$legacy" '
-        select(.status | type == "string") | select($map[.status]) | [.status, $map[.status]] | @tsv' "$f") || exit 2
-      [ -n "$change" ] || continue
-      IFS=$'\t' read -r before after <<< "$change"
-      if [ $# -eq 1 ]; then
-        row=${f##*/}; printf '%s: %s -> %s\n' "${row%.json}" "$before" "$after"
-      else
-        atomic "$f" jq --arg before "$before" --arg after "$after" 'if .status == $before then .status = $after else error("status") end' "$f"
-      fi
-    done ;;
   dir) printf '%s\n' "$state_dir" ;;
   fields) spec | awk -F'\t' '{ printf "%-10s %-7s %-34s %s\n", $1, $2, $3, $4 }' ;;
   rows)
@@ -170,7 +146,7 @@ case "$cmd" in
     [ $# -eq 2 ] || die "Usage: get <row> <field>"
     ftype "$2" >/dev/null || die "Unknown schema field $2"
     f=$(file_of "$1"); [ -f "$f" ] || exit 1
-    v=$(jq -er --argjson map "$legacy" --arg k "$2" "$guard | "'.[$k] | select(. != null) | if type == "array" then tojson else tostring end' "$f") || { [ "$?" != 2 ] || exit 2; exit 1; }
+    v=$(jq -er --arg k "$2" '.[$k] | select(. != null) | if type == "array" then tojson else tostring end' "$f") || { [ "$?" != 2 ] || exit 2; exit 1; }
     printf '%s\n' "$v" ;;
   set|begin)
     [ $# -ge 2 ] || die "Usage: $cmd <row> <field=value>..."
