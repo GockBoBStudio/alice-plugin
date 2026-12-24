@@ -1,7 +1,10 @@
 # GitHub-hosted review workflow template. Copy one review template to the project's .github/workflows/.
-# route runs before the Linux and conditional macOS gates, followed by judge. Each job runs in a fresh VM.
+# route detects capabilities. The Linux and conditional macOS gates, the AI review and the optional ci job run in parallel before judge publishes the verdict and optionally merges.
+# Only the gate and ci jobs run PR code, with no review credentials. Judge reads the gate artifacts and recomputes T1, scope, and capabilities from the target.
+# Those jobs can overwrite any artifact of the run, so judge accepts the AI review only if it matches the digest in the review job's output.
+# When "check runs" is configured, judge reads the authoritative CI result and the gates skip that check. See Split jobs in the README.
 # Gates run PR code. Checkout uses read access and leaves no credentials in the checkout.
-# The judge review step reads the CLAUDE_CODE_OAUTH_TOKEN repository secret provisioned with claude setup-token.
+# Only review and judge receive Claude credentials. Each reads the CLAUDE_CODE_OAUTH_TOKEN repository secret provisioned with claude setup-token.
 # Pin vars.ALICE_PLUGIN_REF to a release tag so hosted review uses a published plugin version.
 name: alice review
 
@@ -16,7 +19,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  ALICE_PLUGIN_REF: ${{ vars.ALICE_PLUGIN_REF || '2bcb784fdb2584305fb5c39e7650e86bf4b00a89' }}
+  ALICE_PLUGIN_REF: ${{ vars.ALICE_PLUGIN_REF || '9c9c2b131d56519bb2142631896925a257f50325' }}
 
 defaults:
   run:
@@ -31,7 +34,9 @@ jobs:
     permissions:
       contents: read
     outputs:
+      caps: ${{ steps.route.outputs.caps }}
       macos: ${{ steps.route.outputs.macos }}
+      qa: ${{ steps.route.outputs.qa }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -140,15 +145,15 @@ jobs:
           overwrite: true
 
   judge:
-    needs: [route, gate-linux, gate-macos]
-    # Judge handles failed or skipped gates. Skip runs cancelled by a newer push.
+    needs: [route, review, gate-linux, gate-macos]
+    # Judge still runs and reports when a needed job failed, was canceled or was skipped. Skip runs cancelled by a newer push.
     if: "!cancelled() && github.event.pull_request.draft == false && github.event.pull_request.head.repo.full_name == github.repository"
     runs-on: ubuntu-latest
     timeout-minutes: 120
     permissions:
       contents: write   # For manual merging, use read and remove --merge-on-pass below.
       pull-requests: write
-      checks: read
+      checks: read      # Read CI results for the configured "check runs".
     steps:
       - uses: actions/checkout@v4
         with:
@@ -179,16 +184,28 @@ jobs:
         with:
           name: alice-gate-macos
           path: ${{ runner.temp }}/alice-gates/macos
+      - name: Download AI review
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: alice-early-review
+          path: ${{ runner.temp }}/alice-early-review
       - name: alice review
+        shell: bash
         env:
+          REVIEW_SHA256: ${{ needs.review.outputs.digest }}
+          CI_JOB: ""   # Set to ci with the ci job below. Empty looks up "check runs" from a separate CI workflow.
+          # Only this step receives the Claude credential together with GitHub write access. gh-review.sh uses them for Claude review, CI results, and PR comments. Judge runs no PR code.
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          mkdir -p "$RUNNER_TEMP/alice-gates"
-          rc=0
           d="$GITHUB_WORKSPACE/alice-plugin"
           review="$d/plugin/skills/review/github"
-          "$review/gh-review.sh" judge --gates "$RUNNER_TEMP/alice-gates" --dir . --out "$RUNNER_TEMP/alice-review" --merge-on-pass || rc=$?
+          mkdir -p "$RUNNER_TEMP/alice-gates"
+          rc=0
+          "$review/gh-review.sh" judge --gates "$RUNNER_TEMP/alice-gates" --review "$RUNNER_TEMP/alice-early-review/review.json" --review-sha256 "$REVIEW_SHA256" ${CI_JOB:+--ci-job "$CI_JOB"} --dir . --out "$RUNNER_TEMP/alice-review" --merge-on-pass || rc=$?
+          # ESCALATE (10) reports a human decision through the alice:decision-needed label and verdict comment, and exits successfully.
+          # FAIL (1), ERROR (3), and environment errors (2) fail the job. --merge-on-pass applies only to PASS.
           if [ "$rc" -eq 10 ]; then echo "::notice title=alice review::ESCALATE: A human decision is required. See the alice:decision-needed label and PR comment. A person must merge."; exit 0; fi
           exit "$rc"
       - name: Redact upload artifacts
@@ -209,3 +226,68 @@ jobs:
           path: ${{ steps.redact.outputs.path }}
           if-no-files-found: ignore
           retention-days: 7
+          overwrite: true
+
+  # Review the diff against the target rules while the gates and CI run. This job runs no PR code and writes nothing to GitHub.
+  review:
+    needs: route
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      pull-requests: read   # Read earlier verdict comments for verdict reuse and the comment audit.
+    outputs:
+      digest: ${{ steps.early.outputs.review_sha256 }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: project
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: GockBoBStudio/alice-plugin
+          ref: ${{ env.ALICE_PLUGIN_REF }}
+          path: alice-plugin
+          persist-credentials: false
+      - name: Install Claude Code
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL https://claude.ai/install.sh | bash
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Verify reviewer setup
+        shell: bash
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          d="$GITHUB_WORKSPACE/alice-plugin"
+          review="$d/plugin/skills/review/github"
+          "$review/claude-reviewer.sh" --ping
+      - name: Early AI review
+        id: early
+        shell: bash
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          d="$GITHUB_WORKSPACE/alice-plugin"
+          review="$d/plugin/skills/review/github"
+          "$review/gh-review.sh" review --dir . --out "$RUNNER_TEMP/alice-early-review"
+      # gh-review.sh redacts review.json before hashing it. Upload it unchanged, because another redaction pass could break the digest.
+      - name: Upload AI review
+        uses: actions/upload-artifact@v4
+        with:
+          name: alice-early-review
+          path: ${{ runner.temp }}/alice-early-review/review.json
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
+
+  # Optional. Run the project's CI inside this workflow so that judge starts after it and holds no runner while waiting. See In-workflow CI in the README.
+  # Uncomment the job, add ci to judge's needs and set CI_JOB to ci. Keep the job id ci, which pr-row.sh rerun recognizes.
+  # Do not add "needs: route", because rerunning a review through route would then repeat a passed CI.
+  # ci:
+  #   if: github.event.pull_request.draft == false && github.event.pull_request.head.repo.full_name == github.repository
+  #   permissions:
+  #     contents: read
+  #   uses: ./.github/workflows/ci.yml

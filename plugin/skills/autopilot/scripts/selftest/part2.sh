@@ -969,7 +969,7 @@ YAML
   printf '%s\n' 'runs:' '  steps:' '    - uses: actions/upload-artifact@v4' '      with:' '        retention-days: 1' > "$d/$a"
   git -C "$d" add . && git -C "$d" commit -qm valid
   expect "Ignore unchanged uploads and accept short block retention" 0 "" "$check" "$d" HEAD~1 HEAD
-  expect "Full scan finds legacy upload without retention" 1 "$f" "$check" "$d" HEAD
+  expect "Full scan finds existing upload without retention" 1 "$f" "$check" "$d" HEAD
   sed 's/retention-days: 1/retention-days: 8/' "$d/$a" > "$d/tmp"; mv "$d/tmp" "$d/$a"
   sed 's/path: out/path: dist/' "$d/$f" > "$d/tmp"; mv "$d/tmp" "$d/$f"
   git -C "$d" commit -qam long
@@ -1083,6 +1083,19 @@ EOF
   expect "Mask credentials and preserve surrounding text in JSON" 0 "" cmp -s "$output" "$sandbox/expected"
 }
 
+# Run the Linux workflow against one merge preview, using the digest from the review job.
+review_pr() {
+  local digest
+  mkdir -p "$o/gates" || return 1
+  "$g" gate --platform linux "$@" || return 1
+  rm -rf "$o/gates/linux"
+  cp -R "$o/gate-linux" "$o/gates/linux" || return 1
+  : > "$o/outputs"
+  GITHUB_OUTPUT="$o/outputs" "$g" review "$@" || return 1
+  digest=$(sed -n 's/^review_sha256=//p' "$o/outputs")
+  "$g" judge --gates "$o/gates" --review "$o/review.json" --review-sha256 "$digest" "$@"
+}
+
 t_gh-review() {
   local d="$sandbox/gh" pv="$sandbox/gh-pv" o="$sandbox/gh-out" g="$here/../../review/github/gh-review.sh" fk="$sandbox/fake-rev.sh" base head
   mr_box "$d" "$sandbox/ghst" || { echo "FAIL Could not set up gh"; fails=$((fails+1)); return; }
@@ -1095,7 +1108,7 @@ t_gh-review() {
   base=$(git -C "$d" rev-parse main); head=$(git -C "$d" rev-parse srd-G1)
   rm -rf "$pv"; git -C "$d" worktree add -q --detach "$pv" "$base" && git -C "$pv" merge -q --no-ff --no-edit --no-verify "$head" >/dev/null || { echo "FAIL Could not create the GitHub merge preview"; fails=$((fails+1)); return; }
   printf '#!/bin/bash\ncat > "$(dirname "$0")/fake-prompt.md"\necho "${CLAUDE_CODE_OAUTH_TOKEN:-unset}" > "$(dirname "$0")/fake-tok"\nprintf "%%s" "$FAKE_REPLY"\n' > "$fk"; chmod +x "$fk"
-  gh() { env FAKE_REPLY="$1" "$g" --dir "$pv" --head "$head" --base "$base" --branch "${2:-srd-G1}" --dry-run --reviewer-cmd "$fk" --out "$o" ${3:+--body-file "$3"}; }
+  gh() { FAKE_REPLY="$1" review_pr --dir "$pv" --head "$head" --base "$base" --branch "${2:-srd-G1}" --dry-run --reviewer-cmd "$fk" --out "$o" ${3:+--body-file "$3"}; }
   expect "PASS when gates pass and the reviewer confirms reversibility" 0 "alice review: **PASS**" gh '{"value":"PASS","note":"looks good","reversible":true,"findings":[]}'
   expect "Preserve the check log path in the published verdict" 0 "" test -f "$(jq -r '.gates.check.out' "$o"/*.final.json)/output"
   expect "Missing reversibility requires a human decision (exit 10)" 10 "Human decision required (irreversible)" gh '{"value":"PASS","note":"looks good","findings":[]}'
@@ -1113,10 +1126,15 @@ t_gh-review() {
   expect "Unsupported FAIL becomes ERROR" 3 "Review rules rejected the FAIL recommendation" gh '{"value":"FAIL","note":"unsupported","findings":[]}'
   expect "A non-JSON reviewer reply becomes ERROR" 3 "Reviewer execution failed" gh 'not json'
   printf 'Row: G1\nChanged: G1.txt\n' > "$sandbox/gh-body.md"
-  expect "Find the row from the PR body's Row line" 0 "Acceptance command exit 0" sh -c 'env FAKE_REPLY="{\"value\":\"PASS\",\"note\":\"\",\"reversible\":true,\"findings\":[]}" "$1" --dir "$2" --head "$3" --base "$4" --branch feature/x --body-file "$5" --dry-run --reviewer-cmd "$6" --out "$7" >/dev/null && ls -t "$7"/*.final.json | head -1 | xargs jq -r "\"Acceptance \(.gates.accept.kind) exit \(.gates.accept.exit)\""' _ "$g" "$pv" "$head" "$base" "$sandbox/gh-body.md" "$fk" "$o"
+  local pass='{"value":"PASS","note":"","reversible":true,"findings":[]}'
+  expect "Find the row from the PR body's Row line" 0 "" gh "$pass" feature/x "$sandbox/gh-body.md"
+  expect "Run the acceptance from the selected row" 0 "0" jq -r '.gates.accept.exit' "$o/gate-linux/draft.json"
   printf 'Row: G2\n' > "$sandbox/gh-body2.md"
-  expect "Keep the reviewer credential out of the PR gate" 0 "Acceptance command exit 0" sh -c 'env CLAUDE_CODE_OAUTH_TOKEN=stub-credential FAKE_REPLY="{\"value\":\"PASS\",\"note\":\"\",\"reversible\":true,\"findings\":[]}" "$1" --dir "$2" --head "$3" --base "$4" --branch feature/x --body-file "$5" --dry-run --reviewer-cmd "$6" --out "$7" >/dev/null && ls -t "$7"/*.final.json | head -1 | xargs jq -r "\"Acceptance \(.gates.accept.kind) exit \(.gates.accept.exit)\""' _ "$g" "$pv" "$head" "$base" "$sandbox/gh-body2.md" "$fk" "$o"
+  CLAUDE_CODE_OAUTH_TOKEN=stub-credential expect "Keep the reviewer credential out of the PR gate" 0 "" gh "$pass" feature/x "$sandbox/gh-body2.md"
+  expect "Credential check ran in the gate" 0 "0" jq -r '.gates.accept.exit' "$o/gate-linux/draft.json"
   expect "Pass the credential to the reviewer" 0 "stub-credential" cat "$sandbox/fake-tok"
+  expect "Review a PR without a tracked row" 0 "" gh "$pass" feature/x
+  expect "Use the PR label without a row" 0 "" test -d "$o/verdicts/pr-local"
   # The default reviewer's output schema, read from the claude call.
   local cr="$here/../../review/github/claude-reviewer.sh" cb="$sandbox/gh-claude"
   mkdir -p "$cb"
@@ -1125,40 +1143,39 @@ t_gh-review() {
   expect "The review schema declares kind as an optional string" 0 '{"type":"object","properties":{"value":{"type":"string","enum":["PASS","FAIL","ESCALATE","ERROR"]},"note":{"type":"string"},"reversible":{"type":"boolean"},"reversible_why":{"type":"string"},"findings":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"axis":{"type":"string"},"block":{"type":"boolean"},"claim":{"type":"string"},"where":{"type":"string"},"evidence":{"type":"string"},"kind":{"type":"string"}},"required":["id","axis","block","claim"]}}},"required":["value","note","reversible","reversible_why","findings"]}' cat "$cb/schema"
   expect "The audit call runs the default reviewer" 0 "[]" sh -c 'echo p | env ALICE_REVIEW_MODE=comment-audit PATH="$1:$PATH" "$2"' _ "$cb" "$cr"
   expect "The audit schema limits kind and requires kind and evidence" 0 '[["commented-out-code","hidden-lint","restatement","excuse","other"],["id","axis","block","claim","kind","evidence"]]' jq -c '.properties.findings.items | [.properties.kind.enum, .required]' "$cb/schema"
-  expect "Review a PR without a tracked row" 0 "pr-local" sh -c 'env FAKE_REPLY="{\"value\":\"PASS\",\"note\":\"\",\"reversible\":true,\"findings\":[]}" "$1" --dir "$2" --head "$3" --base "$4" --branch feature/x --dry-run --reviewer-cmd "$5" --out "$6" >/dev/null; ls "$6/verdicts"' _ "$g" "$pv" "$head" "$base" "$fk" "$o"
   # T1 paths require a user decision even if the reviewer calls the change reversible.
   local pv3="$sandbox/gh-pv3" h3
   git -C "$d" checkout -q -b srd-G3 "$base" && echo t > "$d/T1MARK.txt" && git -C "$d" add -A && git -C "$d" commit -q --no-verify -m G3 && git -C "$d" checkout -q main || { echo "FAIL gh G3"; fails=$((fails+1)); return; }
   h3=$(git -C "$d" rev-parse srd-G3)
   rm -rf "$pv3"; git -C "$d" worktree add -q --detach "$pv3" "$base" && git -C "$pv3" merge -q --no-ff --no-edit --no-verify "$h3" >/dev/null || { echo "FAIL Could not create the G3 merge preview"; fails=$((fails+1)); return; }
-  expect "A T1 path requires human review even with a reversible recommendation" 10 "T1 path or intent diff" env FAKE_REPLY='{"value":"PASS","note":"","reversible":true,"findings":[]}' "$g" --dir "$pv3" --head "$h3" --base "$base" --branch feature/t1 --dry-run --reviewer-cmd "$fk" --out "$o"
+  FAKE_REPLY='{"value":"PASS","note":"","reversible":true,"findings":[]}' expect "A T1 path requires human review even with a reversible recommendation" 10 "T1 path or intent diff" review_pr --dir "$pv3" --head "$h3" --base "$base" --branch feature/t1 --dry-run --reviewer-cmd "$fk" --out "$o"
   mkdir -p "$pv3/.github/workflows"
   printf '%s\n' 'jobs:' '  build:' '    steps:' '      - uses: actions/upload-artifact@v4' > "$pv3/.github/workflows/build.yml"
   git -C "$pv3" add .github && git -C "$pv3" commit -qm upload --no-verify
-  expect "Missing retention overrides T1 escalation" 1 "retention-days" env FAKE_REPLY='{"value":"ESCALATE","note":"T1","findings":[]}' "$g" --dir "$pv3" --head "$(git -C "$pv3" rev-parse HEAD)" --base "$base" --branch feature/t1 --dry-run --reviewer-cmd "$fk" --out "$o"
+  FAKE_REPLY='{"value":"ESCALATE","note":"T1","findings":[]}' expect "Missing retention overrides T1 escalation" 1 "retention-days" review_pr --dir "$pv3" --head "$(git -C "$pv3" rev-parse HEAD)" --base "$base" --branch feature/t1 --dry-run --reviewer-cmd "$fk" --out "$o"
   git -C "$d" worktree remove --force "$pv3"
   echo x > "$pv/FAIL"; git -C "$pv" add FAIL && git -C "$pv" commit -q --no-verify -m "Merge result breaks the check"
-  expect "Failed gates override a reviewer PASS" 1 "Review rules rejected the PASS recommendation" gh '{"value":"PASS","note":"","findings":[]}'
-  expect "Reject a preview that does not contain the head" 2 "head" env FAKE_REPLY='{}' "$g" --dir "$d" --head "$head" --base "$base" --dry-run --reviewer-cmd "$fk"
+  expect "Failed gates override a reviewer PASS" 1 "Mechanical gates failed" gh '{"value":"PASS","note":"","findings":[]}'
+  expect "Reject a preview that does not contain the head" 2 "head" "$g" review --out "$o" --dir "$d" --head "$head" --base "$base" --dry-run --reviewer-cmd "$fk"
   unset -f gh
   # PR mode applies the escalation label on ESCALATE and removes it on PASS.
   local fb="$sandbox/fakebin"; mkdir -p "$fb"
   printf '#!/bin/bash\necho "$*" >> "%s/gh-calls"\ncase "$1 $2" in "pr view") echo "{\\"headRefOid\\":\\"%s\\",\\"baseRefOid\\":\\"%s\\",\\"headRefName\\":\\"srd-G1\\",\\"title\\":\\"t\\",\\"body\\":\\"\\"}" ;; esac\n' "$sandbox" "$head" "$base" > "$fb/gh"; chmod +x "$fb/gh"
   git -C "$pv" reset -q --hard HEAD~1
   rm -f "$sandbox/gh-calls"
-  expect "A reviewer ESCALATE labels the PR and exits 10" 10 "" env PATH="$fb:$PATH" FAKE_REPLY='{"value":"ESCALATE","note":"Decision needed","reversible":true,"findings":[]}' "$g" --dir "$pv" --pr 9 --reviewer-cmd "$fk" --out "$o"
+  PATH="$fb:$PATH" FAKE_REPLY='{"value":"ESCALATE","note":"Decision needed","reversible":true,"findings":[]}' expect "A reviewer ESCALATE labels the PR and exits 10" 10 "" review_pr --dir "$pv" --pr 9 --reviewer-cmd "$fk" --out "$o"
   expect "Record the escalation labeling call" 0 "--add-label alice:decision-needed" cat "$sandbox/gh-calls"
   expect "Disable auto-merge on ESCALATE" 0 "pr merge 9 --disable-auto" cat "$sandbox/gh-calls"
   expect "Do not merge an escalated PR" 0 "" sh -c '! grep -q "pr merge 9 --merge" "$1"' _ "$sandbox/gh-calls"
   rm -f "$sandbox/gh-calls"
-  expect "Remove the label on PASS" 0 "" env PATH="$fb:$PATH" FAKE_REPLY='{"value":"PASS","note":"","reversible":true,"findings":[]}' "$g" --dir "$pv" --pr 9 --reviewer-cmd "$fk" --out "$o"
+  PATH="$fb:$PATH" FAKE_REPLY='{"value":"PASS","note":"","reversible":true,"findings":[]}' expect "Remove the label on PASS" 0 "" review_pr --dir "$pv" --pr 9 --reviewer-cmd "$fk" --out "$o"
   expect "Record the label-removal call" 0 "--remove-label alice:decision-needed" cat "$sandbox/gh-calls"
   # Failure to publish the verdict or disable auto-merge on ESCALATE must yield ERROR.
   local fb2="$sandbox/fakebin2"; mkdir -p "$fb2"
   printf '#!/bin/bash\ncase "$1 $2" in "pr view") case "$*" in *autoMergeRequest*) echo true ;; *) echo "{\\"headRefOid\\":\\"%s\\",\\"baseRefOid\\":\\"%s\\",\\"headRefName\\":\\"srd-G1\\",\\"title\\":\\"t\\",\\"body\\":\\"\\"}" ;; esac ;; "pr comment") exit 1 ;; "pr merge") exit 1 ;; esac\n' "$head" "$base" > "$fb2/gh"; chmod +x "$fb2/gh"
-  expect "A failed PR comment yields ERROR (3)" 3 "Could not report verdict" env PATH="$fb2:$PATH" FAKE_REPLY='{"value":"PASS","note":"","reversible":true,"findings":[]}' "$g" --dir "$pv" --pr 9 --reviewer-cmd "$fk" --out "$o"
+  PATH="$fb2:$PATH" FAKE_REPLY='{"value":"PASS","note":"","reversible":true,"findings":[]}' expect "A failed PR comment yields ERROR (3)" 3 "Could not report verdict" review_pr --dir "$pv" --pr 9 --reviewer-cmd "$fk" --out "$o"
   sed -i.bak 's/"pr comment") exit 1 ;; //' "$fb2/gh" && rm -f "$fb2/gh.bak"
-  expect "ESCALATE with auto-merge still enabled yields ERROR (3)" 3 "Could not disable auto-merge" env PATH="$fb2:$PATH" FAKE_REPLY='{"value":"ESCALATE","note":"Decision needed","reversible":true,"findings":[]}' "$g" --dir "$pv" --pr 9 --reviewer-cmd "$fk" --out "$o"
+  PATH="$fb2:$PATH" FAKE_REPLY='{"value":"ESCALATE","note":"Decision needed","reversible":true,"findings":[]}' expect "ESCALATE with auto-merge still enabled yields ERROR (3)" 3 "Could not disable auto-merge" review_pr --dir "$pv" --pr 9 --reviewer-cmd "$fk" --out "$o"
   git -C "$d" worktree remove --force "$pv"
   # Rows without a verify field are asked about visible changes only when QA is configured.
   local asked='## Missing hands-on QA' mv='{"id":"S1","axis":"spec","block":true,"claim":"Settings screen lacks verify","kind":"missing-verify"}' pv4="$sandbox/gh-mv-pv" cfg h4 b4
@@ -1167,7 +1184,9 @@ t_gh-review() {
     b4=$(git -C "$d" rev-parse main); rm -f "$sandbox/fake-prompt.md"
     git -C "$d" worktree remove --force "$pv4" >/dev/null 2>&1
     git -C "$d" worktree add -q --detach "$pv4" "$b4" && git -C "$pv4" merge -q --no-ff --no-edit --no-verify "$head" >/dev/null || return 1
-    env FAKE_REPLY="${reply:-}" "$g" --dir "$pv4" --head "$head" --base "$b4" --branch "$1" --dry-run --reviewer-cmd "$fk" --out "$o" >/dev/null 2>&1
+    local command=(review_pr)
+    [ -n "${reply:-}" ] || command=("$g" review)
+    FAKE_REPLY="${reply:-}" "${command[@]}" --dir "$pv4" --head "$head" --base "$b4" --branch "$1" --dry-run --reviewer-cmd "$fk" --out "$o" >/dev/null 2>&1
     [ -f "$sandbox/fake-prompt.md" ]
   }
   printf '%s\n' '- [ ] V1 Verified row — accept: true — depends: none — area: G1.txt — verify: Open the page' >> "$d/docs/plans/plan_gh.md"

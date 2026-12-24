@@ -71,6 +71,8 @@ For planned work, use `/alice:init` to configure design intent, checks and plan 
 
 Both environments share work and review skills, core gates (`review-gates.sh`) and verdict format. They differ in triggers and recording. Use local review for non-GitHub remotes. `/alice:init` asks which environment to use. See [setup](plugin/skills/autopilot/SETUP.md) for status line and executor settings.
 
+Both PR templates run early AI review alongside the gates. The optional `ci` job starts with `route`. The judge verifies the review digest and combines the review with gate and CI results.
+
 For self-hosted review, set `ALICE_PLUGIN_DIR` to the absolute path of the trusted alice-plugin checkout on each runner. The split workflow runs scripts from `plugin/skills/review/github/` inside that checkout.
 
 Before using `--merge-on-pass`, protect the target branch and require the CI checks that finish before the merging job. Use `ci / <name>` for CI called from the review workflow and the plain check name for separate CI. Keep `judge` out of the required checks because requiring its check blocks its own merge. Set required approvals to zero and leave **Require branches to be up to date before merging** unchecked. Read the PR verdict before merging by hand. The hosted template merges on PASS by default. PR content can prompt-inject the reviewer into issuing an incorrect PASS, and a merge based on that verdict can land unsafe changes. See the [branch protection setup](plugin/skills/review/github/README.md#auto-merge-prerequisite).

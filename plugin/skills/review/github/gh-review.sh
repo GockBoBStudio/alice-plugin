@@ -3,12 +3,12 @@
 # In Actions (pull_request), run from the merge-ref checkout. Read the PR number, head and base from GITHUB_EVENT_PATH.
 # Local simulation: --dir <merge checkout> --head <tip> --base <target> [--branch <name>] [--title <text>] [--body-file <file>] --dry-run
 # Usage
-#   gh-review.sh [--dir <preview, default .>] [--pr <number>] [--head <sha> --base <sha>] [--branch <head branch>] [--title <text>]
+#   gh-review.sh route|gate|review|judge [--dir <preview, default .>] [--pr <number>] [--head <sha> --base <sha>] [--branch <head branch>] [--title <text>]
 #                [--base-ref <target branch>] [--body-file <file>] [--out <directory>] [--reviewer-cmd <command>] [--no-prep] [--merge-on-pass] [--dry-run]
 # Review sequence
 #   1. Read settings and plans from a temporary worktree at base so PR changes cannot override the checks or plan.
 #   2. Find a row by the configured branch pattern (such as ap-{row}) or "Row: <row>" in the PR body. Without a row, omit acceptance and area checks.
-#   3. review-gates.sh writes a draft. Gate execution errors (exit 3) yield ERROR and missing prerequisites yield ESCALATE without a reviewer. --no-prep skips setup and diagnosis.
+#   3. Gate runs review-gates.sh while review starts step 4 independently. Gate execution errors (exit 3) yield ERROR and missing prerequisites yield ESCALATE in judge. --no-prep skips setup and diagnosis.
 #   4. Send skills/review/reviewer.md and the evidence to --reviewer-cmd through stdin and read {value, note, findings} JSON.
 #      The default is claude-reviewer.sh alongside this script (claude -p with read tools only).
 #   5. Finalize via verdict.sh --sink none. If the reviewer recommendation violates the rules, use FAIL for failed gates, ESCALATE for T1 or judgment items, or ERROR otherwise.
@@ -26,7 +26,7 @@
 #   Drafts, final verdicts, gate logs and reviewer prompts go under --out (temporary and cleaned up by default). Actions uploads this directory as an artifact.
 #   ESCALATE exits successfully in the workflow, satisfying required checks. Disable any existing auto-merge with gh pr merge --disable-auto
 #   so the human can decide. This script merges only PASS.
-# Split-job subcommands (alice-review-split.yml). With no subcommand, use the single-job flow.
+# Workflow subcommands
 #   route writes caps and macos=true|false to stdout and GITHUB_OUTPUT, using caps.sh row and target-side configuration.
 #         Also write qa=linux|macos|empty according to the row's verify field and configured QA setup. No PR code runs here.
 #   gate --platform linux|macos
@@ -37,8 +37,8 @@
 #         Exit 0 after writing results even if the gate failed. Exit 2 on write failure.
 #   review --out <directory>
 #         Write review.json (alice-review/1) and review_sha256 to GITHUB_OUTPUT without gates or GitHub writes.
-#   judge --gates <directory> [--ci-job <caller job>] [--review <review.json> --review-sha256 <job output>]
-#         Read <directory>/<platform>/ and follow steps 4–6. Trust artifacts for execution exits and output only.
+#   judge --gates <directory> [--ci-job <caller job>] --review <review.json> --review-sha256 <job output>
+#         Read <directory>/<platform>/ and combine the verified review with gate results. Call the reviewer for QA, additional judgment or lost reuse. Trust artifacts for execution exits and output only.
 #         Recompute capabilities, platforms, T1, intent diff, area, acceptance kind and approval against the target (review-gates.sh --results).
 #         Missing results or mismatched schema, head, base, rbase, merge or caps yield ERROR. If "check runs" is configured, poll those checks via GitHub
 #         for GH_REVIEW_CI_WAIT seconds (default 2700). A check failure supports FAIL. A skipped, unfinished or missing check yields ERROR.
@@ -171,8 +171,9 @@ qa_rotate() {
 command -v jq >/dev/null || die "jq is required"
 
 dir="."; pr=""; head=""; base=""; base_ref=""; branch=""; title=""; body_file=""; out=""; reviewer_cmd=""; no_prep=""; merge_on_pass=0; dry=0
-mode=full; platform=""; gates=""; ci_job=""; review_file=""; expected=""; supplied=0; early=0
-case "${1:-}" in route|gate|review|judge) mode="$1"; shift ;; esac
+platform=""; gates=""; ci_job=""; review_file=""; early=0
+unset expected
+case "${1:-}" in route|gate|review|judge) mode="$1"; shift ;; *) die "Expected route, gate, review, judge or redact-upload" ;; esac
 while [ $# -gt 0 ]; do
   case "$1" in
     --dir) dir="${2:-}"; shift 2 ;;
@@ -191,9 +192,9 @@ while [ $# -gt 0 ]; do
     --platform) platform="${2:-}"; shift 2 ;;
     --review|--review-sha256)
       [ "$mode" = judge ] || die "Use $1 with judge"
-      supplied=1
-      if [ "$1" = --review ]; then review_file="${2:-}"; else expected="${2:-}"; fi
-      shift; [ $# -eq 0 ] || shift ;;
+      [ "$#" -ge 2 ] || die "Missing value for $1"
+      if [ "$1" = --review ]; then review_file="${2:-}"; else expected="$2"; fi
+      shift 2 ;;
     --gates) gates="${2:-}"; shift 2 ;;
     --ci-job)
       [ "$mode" = judge ] && [ -n "${2:-}" ] || die "Use --ci-job <caller job> with judge"
@@ -202,6 +203,9 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ "$mode" != review ] || [ -n "$out" ] || die "review requires --out <directory>"
+if [ "$mode" = judge ]; then
+  [ -n "$review_file" ] && [ "${expected+x}" = x ] || die "judge requires --review and --review-sha256"
+fi
 dir=$(cd "$dir" && pwd -P) || die "Could not enter directory $dir"
 git -C "$dir" rev-parse --git-dir >/dev/null 2>&1 || die "$dir is not a Git checkout"
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/gh-review.XXXXXX") || die "Could not create a temporary directory"
@@ -346,21 +350,19 @@ if [ "$mode" = judge ]; then
   gates=$(cd "$gates" && pwd -P)
   jerr="$caps_err"
   addr() { jerr="${jerr:+$jerr; }$*"; }
-  if [ "$supplied" -eq 1 ]; then
-    # Validate and consume the same private snapshot, even if the downloaded file changes.
-    if [ ! -f "$review_file" ] || ! cp -- "$review_file" "$tmp/early.json"; then
-      addr "Missing early review"
-    elif ! [[ "$expected" =~ ^[0-9a-f]{64}$ ]] || [ "$("$lib/sha256.sh" "$tmp/early.json")" != "$expected" ]; then
-      addr "Early review digest mismatch"
-    elif ! jq -se --argjson id "$identity" '
-      length == 1 and (.[0] | ({schema,head,base,rbase,merge,patch} == $id) and
-        (.audit.findings | type == "array") and
-        (if .skipped == "qa" or .skipped == "reuse" then .reply == null
-         else .skipped == "" and (.reply.value | type == "string") end))' "$tmp/early.json" >/dev/null; then
-      addr "Invalid or stale early review"
-    elif [ -z "$qa_plat" ] && jq -e '.reply != null' "$tmp/early.json" >/dev/null; then
-      early=1
-    fi
+  # Validate and consume the same private snapshot, even if the downloaded file changes.
+  if [ ! -f "$review_file" ] || ! cp -- "$review_file" "$tmp/early.json"; then
+    addr "Missing early review"
+  elif ! [[ "$expected" =~ ^[0-9a-f]{64}$ ]] || [ "$("$lib/sha256.sh" "$tmp/early.json")" != "$expected" ]; then
+    addr "Early review digest mismatch"
+  elif ! jq -se --argjson id "$identity" '
+    length == 1 and (.[0] | ({schema,head,base,rbase,merge,patch} == $id) and
+      (.audit.findings | type == "array") and
+      (if .skipped == "qa" or .skipped == "reuse" then .reply == null
+       else .skipped == "" and (.reply.value | type == "string") end))' "$tmp/early.json" >/dev/null; then
+    addr "Invalid or stale early review"
+  elif [ -z "$qa_plat" ] && jq -e '.reply != null' "$tmp/early.json" >/dev/null; then
+    early=1
   fi
   missing_gate=0
   : > "$tmp/drafts.jsonl"
@@ -454,13 +456,6 @@ if [ "$mode" = judge ]; then
       [ "$grc" -ne 0 ] || grc=10
     fi
   fi
-elif [ "$mode" = full ]; then
-# Gates run PR code for checks, acceptance and setup. Remove the reviewer and GitHub tokens.
-env -u CLAUDE_CODE_OAUTH_TOKEN -u ANTHROPIC_API_KEY -u GH_TOKEN -u GITHUB_TOKEN CAPS="$caps" \
-  "$lib/review-gates.sh" --dir "$dir" --config-root "$cfg_root" --head "$head" --base "$base" --merge "$merge" \
-  ${row:+--row "$row"} --target "PR ${pr:-local}" --runs "$out/runs/$label" --out "$draft" $no_prep >&2 || grc=$?
-fi
-if [ "$mode" != review ]; then
   [ "$grc" -ne 2 ] || die "Gate command reported a usage error"
   [ -f "$draft" ] || die "Verdict draft is missing"
   if [ -z "$row" ]; then jq --arg l "$label" '.row = $l' "$draft" > "$draft.t" && mv "$draft.t" "$draft"; fi
@@ -483,9 +478,8 @@ elif [ -n "$pr" ] && comments=$(gh pr view "$pr" --json comments 2>/dev/null); t
 fi
 can_reuse() {
   [ "$mode" != review ] || return 0
-  [ "$supplied" -eq 0 ] || [ -z "$qa_plat" ] || return 1
-  [ "$grc" -eq 0 ] && jq -e '.gates_ok and (.t1 | not) and (.needs_judgment | length == 0)' "$draft" >/dev/null &&
-    { [ -z "$qa_plat" ] || [ "$(printf '%s' "$qa_json" | jq -r '.result // ""')" = ok ]; }
+  [ -z "$qa_plat" ] || return 1
+  [ "$grc" -eq 0 ] && jq -e '.gates_ok and (.t1 | not) and (.needs_judgment | length == 0)' "$draft" >/dev/null
 }
 if [ -n "$patch" ] && [ -n "$history" ] && [ "$dry" -eq 0 ] && [ "$early" -eq 0 ] && can_reuse; then
   reuse=$(jq -r --arg patch "$patch" --arg h "$head" '
@@ -607,7 +601,7 @@ else
       jq -n --arg note "$note" '{value:"ERROR", note:$note, findings:[]}' > "$tmp/reply.json" || die "Could not record reviewer error"
     fi
   fi
-  if [ "$supplied" -eq 1 ] && [ "$grc" -eq 1 ]; then
+  if [ "$grc" -eq 1 ]; then
     value=FAIL; note="Mechanical gates failed.${note:+ Reviewer: $note}"
   fi
 fi

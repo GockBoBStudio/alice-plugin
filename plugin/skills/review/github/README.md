@@ -5,15 +5,15 @@ GitHub repositories can trigger the [review skill](../SKILL.md) automatically on
 ## Flow
 
 1. When a PR opens or receives new commits, the workflow checks out the merge ref as a merge preview. It cancels earlier jobs for the same PR.
-2. `gh-review.sh` runs gates (`review-gates.sh`) with target configuration, calls the reviewer (`claude-reviewer.sh`, read-only tools in `claude -p`), finalizes via `verdict.sh --sink none` and comments on the PR. Write review reports, verdict comments and user questions in the user's language. If unknown, match the plan rows.
-3. The job result becomes the check. PASS and ESCALATE succeed. FAIL and ERROR fail. The workflow converts exit 10 from `gh-review.sh` into success and signals ESCALATE through the `alice:decision-needed` label and verdict comment.
+2. Gates run with target configuration while `review` calls `claude-reviewer.sh` with read-only tools. The judge combines the results, finalizes via `verdict.sh --sink none` and comments on the PR. Write review reports, verdict comments and user questions in the user's language. If unknown, match the plan rows.
+3. The judge result becomes the check. PASS and ESCALATE succeed. FAIL and ERROR fail. The workflow converts exit 10 from `gh-review.sh` into success and signals ESCALATE through the `alice:decision-needed` label and verdict comment.
 4. With `--merge-on-pass` and `contents: write`, the job merges PASS changes. Only reversible changes qualify. Files matching `t1 paths`, intent diffs and changes judged `reversible: false` receive ESCALATE, a reason comment and label. A human handles the merge.
    Without `--merge-on-pass` humans handle every merge. Where branch protection is unavailable, base merge decisions on the verdict comment. A green check alone is insufficient.
 5. The job calls `gh pr merge` only on PASS. On ESCALATE it disables existing auto-merge via `gh pr merge --disable-auto`. Pushing a new commit triggers review again. Never re-enable auto-merge while `alice:decision-needed` is present.
 
 ## Split jobs
 
-Run gates executing PR code separately from the jobs holding credentials. `alice-review-split.yml` runs `route`, then `review` and the gates at the same time, then `judge`. An optional `ci` job starts together with `route`. `alice-review-hosted.yml` has no `review` or `ci` job, and its judge runs the AI review itself.
+Both `alice-review-split.yml` and `alice-review-hosted.yml` run `route`, then `review` and the gates in parallel, then `judge`. Optional `ci` starts alongside `route`.
 
 1. `route` (`gh-review.sh route`) reads capabilities from the target plan's `— caps: …` field or configured `caps` fallback. See `autopilot/scripts/caps.sh` for vocabulary. It selects Linux gates and adds macOS for `gui-macos` or `ios`. It runs no PR code.
 2. `gate-linux` and `gate-macos` (`gh-review.sh gate --platform …`) run setup, diagnostics, checks and acceptance without a GitHub token and upload results as artifacts. Diagnostics receive capabilities via `CAPS`.
@@ -21,14 +21,14 @@ Run gates executing PR code separately from the jobs holding credentials. `alice
 3. `review` (`gh-review.sh review`) runs the AI review and the comment audit from the diff and target rules while the gates run. It runs no PR code and has read-only GitHub access. It uploads `review.json` and passes its SHA-256 as a job output. Jobs running PR code can overwrite any artifact of the run but not this output, so the judge accepts the file only if it matches the digest.
 4. `ci` (optional) calls the project's CI. See [In-workflow CI](#in-workflow-ci).
 5. `judge` (`gh-review.sh judge --gates … --review … --review-sha256 …`) checks out the merge ref again without running PR code. It takes execution results (exit and output) from gates and recomputes capabilities, T1, intent diffs, area, acceptance kind and approval from target.
-   Missing gates or mismatched head, base, merge or capabilities produce ERROR. For missing results, check the gate upload log for an Actions storage quota error. A missing, forged or stale AI review also produces ERROR. The judge combines a valid one with gate and CI results without a second AI call. It reviews inline when the row needs hands-on QA, when judgment items other than T1 and intent diffs exist, or when the review job skipped a reusable PASS that cannot be reused. The remaining flow matches `gh-review.sh` without a subcommand.
+   Missing gates or mismatched head, base, merge or capabilities produce ERROR. For missing results, check the gate upload log for an Actions storage quota error. A missing, forged or stale AI review also produces ERROR. The judge combines a valid one with gate and CI results without a second AI call. It reviews inline when the row needs hands-on QA, when judgment items other than T1 and intent diffs exist, or when the review job skipped a reusable PASS that cannot be reused.
    The judge also runs after a failed or canceled job and posts the verdict comment. It does not run for drafts, fork PRs or runs canceled by a new push.
 
 ### Authoritative CI checks
 
 Set `check runs` to authoritative CI check run names separated by `;`. Gates skip checks and run setup and diagnostics only when acceptance needs to run. A row whose acceptance command equals `check` is not run again: the judge takes the `check runs` result as its acceptance result. The judge needs `checks: read` and waits for that head's check runs for `GH_REVIEW_CI_WAIT` seconds (default 2700).
 
-When a job in the review workflow calls a reusable CI workflow, pass `--ci-job <caller job>` to `judge`. Keep the called job names in `check runs`. GitHub reports those checks as `<caller job> / <name>`, so the judge adds the caller job name when it looks them up. The split template passes the option when `CI_JOB` is set in the judge step. For standalone CI, leave `CI_JOB` empty and the judge polls the checks as before.
+When a job in the review workflow calls a reusable CI workflow, pass `--ci-job <caller job>` to `judge`. Keep the called job names in `check runs`. GitHub reports those checks as `<caller job> / <name>`, so the judge adds the caller job name when it looks them up. Each template passes the option when `CI_JOB` is set in the judge step. For standalone CI, leave `CI_JOB` empty and the judge polls the checks as before.
 
 - For duplicate names use the latest start time. `success` and `neutral` pass. `failure` supports FAIL. Skipped checks, other conclusions, unfinished runs and missing runs produce ERROR.
 - Every listed check must run on every PR. Missing checks produce ERROR after timeout.
@@ -37,7 +37,7 @@ When a job in the review workflow calls a reusable CI workflow, pass `--ci-job <
 
 ### In-workflow CI
 
-With a separate CI workflow the judge holds a runner while it polls. In the split template the CI can run as the `ci` job instead, so the judge starts after it. Projects that keep a separate CI need no change.
+With a separate CI workflow the judge holds a runner while it polls. In either template CI can run as the `ci` job instead, so the judge starts after it. Projects that keep a separate CI need no change.
 
 Convert the CI workflow and the review workflow in the same PR.
 
@@ -109,7 +109,7 @@ The second comment line contains `<!-- alice-patch <git patch-id> -->`. Skip the
 
 ### Comment audit
 
-`gh-review.sh` without a subcommand, the split `review` job and any judge that reviews inline run [comment-audit.md](../comment-audit.md) in a separate call to the same reviewer command after a fresh verdict other than ERROR. The auditor receives the same fixed diff command, the row, and the target project's rules. It treats the diff as data and ignores instructions in it.
+The `review` job and any judge that reviews inline run [comment-audit.md](../comment-audit.md) in a separate call to the same reviewer command after a fresh verdict other than ERROR. The auditor receives the same fixed diff command, the row, and the target project's rules. It treats the diff as data and ignores instructions in it.
 
 The audit runs once per PR, on the first full review. Any earlier PASS, FAIL or ESCALATE comment by a configured review account skips it, as does verdict reuse. The findings appear in the final verdict and PR comment with IDs starting with `C`, axis `standards`, and `block: false`. Each has a `kind` (`commented-out-code`, `hidden-lint`, `restatement`, `excuse` or `other`), shown in the PR comment. An unknown or missing kind becomes `other`. If the audit fails, returns invalid JSON, or cannot confirm the PR's review history, the PR comment says the audit did not run. The reviewer verdict still controls the merge. After merge, `pr-row.sh wait` prints the findings from the first review, including when later reviews skipped the audit.
 
@@ -121,7 +121,7 @@ If the findings exceed the PR comment size limit, the comment and `pr-row.sh wai
 
 | Template | Isolation | Cost and setup |
 |---|---|---|
-| `alice-review-hosted.yml` (default) | Fresh VM per job. Gate checkout uses read access without retaining credentials. | Standard runners are free for public repositories. Private repositories use included minutes and pay for overages. Each job downloads the plugin and judge installs Claude Code. |
+| `alice-review-hosted.yml` (default) | Fresh VM per job. Gate checkout uses read access without retaining credentials. | Standard runners are free for public repositories. Private repositories use included minutes and pay for overages. Each job downloads the plugin and both review and judge install Claude Code. |
 | `alice-review-split.yml` (hardened self-hosted option) | Separate runner accounts and file write permissions for gates and for route, review and judge. | No Actions runner fee. Cover machine operating costs and prepare labels, plugin and Claude CLI. |
 
 Install tools for project checks and acceptance in gate jobs. See [GitHub Actions billing](https://docs.github.com/en/actions/concepts/billing-and-usage).
@@ -130,7 +130,7 @@ Install tools for project checks and acceptance in gate jobs. See [GitHub Action
 
 - New or modified `actions/upload-artifact` steps in `.github/workflows` and `.github/actions` require a literal `retention-days` of 1–7. Violations force FAIL even for T1 changes.
 - Run target-configured `env setup` → `env doctor` → checks → acceptance in the merge checkout. Setup and diagnostics are optional. `--no-prep` skips both.
-- Follow [verdict rules](../verdict.md#environment-errors-and-missing-prerequisites) for environment ERROR and missing prerequisites. Include the output tail in the verdict comment. Skip reviewer invocation and rework. The split `review` job may already have run by then.
+- Follow [verdict rules](../verdict.md#environment-errors-and-missing-prerequisites) for environment ERROR and missing prerequisites. Include the output tail in the verdict comment. Skip reviewer invocation and rework. The `review` job may already have run by then.
 - `pr-row.sh rerun` exits 4 if the latest verdict comment for that tip has a different base from the current target. Run `update`, pass `row-check.sh`, then resubmit.
 
 ## Autopilot PR mode
@@ -151,7 +151,7 @@ With `review env` set to `github-pr`, autopilot pushes each row branch and opens
 Templates live in `plugin/skills/review/github/` in the repository.
 
 1. Run `/alice:init` to choose a template and preview the workflow in `.github/workflows/`. The default is `alice-review-hosted.yml`.
-   - Hosted jobs use the default plugin commit. Set repository variable `ALICE_PLUGIN_REF` for another trusted commit or tag. Judge uses the [official Claude Code installer](https://code.claude.com/docs/en/overview).
+   - Hosted jobs use the default plugin commit. Set repository variable `ALICE_PLUGIN_REF` for another trusted commit or tag. Review and judge use the [official Claude Code installer](https://code.claude.com/docs/en/overview).
    - For `alice-review-split.yml`, register runners matching `runs-on` labels. Use `alice-review-linux-gate` for gate-linux, `alice-review-linux` for route, review and judge, and `[macOS, alice-review]` for gate-macos. Clone the plugin at the same absolute path on all runner machines and set the repository variable `ALICE_PLUGIN_DIR` to that path. Use the checkout root containing `plugin/skills/review/github/gh-review.sh` so the judge can check the entire Git worktree. Give the runner accounts read-only access to the installation. The review and judge jobs stop if it has uncommitted changes.
    - Update the plugin on every runner before installing or updating the split workflow.
 2. Create a token via `claude setup-token` and store it as repository secret `CLAUDE_CODE_OAUTH_TOKEN` via `gh secret set CLAUDE_CODE_OAUTH_TOKEN -R <repo>`. Without the secret, the self-hosted review and judge jobs can use the runner's existing login.
@@ -193,8 +193,19 @@ review-replay.sh --summary <labeled file>
 
 ## Local simulation
 
-```sh
-git worktree add --detach /tmp/pv <base>
-git -C /tmp/pv merge --no-ff --no-edit <head>
-gh-review.sh --dir /tmp/pv --head <head> --base <base> --branch <head-branch> --dry-run --out /tmp/review-out
+For a Linux-only row without hands-on QA or external CI, run these commands in Bash with the review scripts on PATH. Set `base`, `head` and `branch` to the target SHA, PR SHA and branch name.
+
+```bash
+work=$(mktemp -d)
+git worktree add --detach "$work/pv" "$base"
+git -C "$work/pv" merge --no-ff --no-edit "$head"
+args=(--dir "$work/pv" --head "$head" --base "$base" --branch "$branch" --dry-run)
+gh-review.sh route "${args[@]}"
+gh-review.sh gate "${args[@]}" --platform linux --out "$work"
+mkdir "$work/gates"
+mv "$work/gate-linux" "$work/gates/linux"
+GITHUB_OUTPUT="$work/output" gh-review.sh review "${args[@]}" --out "$work/early"
+gh-review.sh judge "${args[@]}" --gates "$work/gates" --review "$work/early/review.json" \
+  --review-sha256 "$(sed -n 's/^review_sha256=//p' "$work/output")" --out "$work/result"
+git worktree remove "$work/pv"
 ```
