@@ -1806,10 +1806,25 @@ PYEOF
   # Print the job $1 of the workflow $2 without comments.
   job_of() { awk -v job="$1" '/^  [a-z-]+:/ { on = ($1 == job ":") } on && !/^ *#/ { sub(/ +#.*/, ""); print }' "$2"; }
   job_has() { job_of "$1" "$2" | grep -Fx -- "$3"; }
-  local flow
+  local flow job installed="$wf/installed" scripts="$wf/installed/skills/review/github"
+  mkdir -p "$scripts"
+  printf '#!/bin/bash\nexit 0\n' > "$scripts/gh-review.sh"
+  cp "$scripts/gh-review.sh" "$scripts/claude-reviewer.sh"
+  chmod +x "$scripts/"*.sh
+  (cd "$installed" && git init -q && git add . && git commit -qm 'Install plugin fixture') || { echo "FAIL Could not set up the installed plugin fixture"; fails=$((fails+1)); return; }
   for flow in "$yml" "$here/../../../../.github/workflows/alice-review.yml"; do
     expect "Only route, review and judge use the review label in ${flow##*/}" 0 "" test "$(awk '/^  [a-z-]+:/ { job = $1; sub(/:$/, "", job) } !/^ *#/ && /alice-review-linux([^-]|$)/ { print job }' "$flow" | sort | paste -sd' ' -)" = "judge review route"
     expect "Route gets no secrets or token in ${flow##*/}" 0 "" test "$(for job in route review; do { sed '/^jobs:/q' "$flow" | grep -v '^ *#'; job_of "$job" "$flow"; } | grep -Eq 'secrets|github\.token' && echo "$job"; done)" = review
+    for job in route review judge; do
+      job_of "$job" "$flow" | awk '/^        run: \|$/ { run = 1; next } run && /^          / { print; next } run { exit }' > "$wf/setup.sh"
+      expect "$job accepts a clean plugin in ${flow##*/}" 0 "" env ALICE_PLUGIN_DIR="$installed" bash -eo pipefail "$wf/setup.sh"
+      touch "$installed/untracked"
+      expect "$job rejects an untracked plugin file in ${flow##*/}" 1 "?? untracked" env ALICE_PLUGIN_DIR="$installed" bash -eo pipefail "$wf/setup.sh"
+      rm -f "$installed/untracked"
+      printf '\n' >> "$scripts/gh-review.sh"
+      expect "$job rejects a modified plugin file in ${flow##*/}" 1 " M skills/review/github/gh-review.sh" env ALICE_PLUGIN_DIR="$installed" bash -eo pipefail "$wf/setup.sh"
+      git -C "$installed" checkout -q -- skills/review/github/gh-review.sh
+    done
   done
   local same_repo="github.event.pull_request.draft == false && github.event.pull_request.head.repo.full_name == github.repository"
   expect "Judge skips drafts and forks but not failed or canceled jobs" 0 "" job_has judge "$yml" "    if: \"!cancelled() && $same_repo\""

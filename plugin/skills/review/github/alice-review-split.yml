@@ -47,6 +47,9 @@ jobs:
           d="${ALICE_PLUGIN_DIR:-$HOME/.claude/skills/alice}"
           review="$d/plugin/skills/review/github"
           [ -d "$d/plugin" ] || review="$d/skills/review/github"
+          real=$(cd "$d" && pwd -P)
+          dirty=$(git -c safe.directory="$real" -C "$real" status --porcelain 2>&1) || { echo "Could not read plugin status: $dirty"; exit 1; }
+          [ -z "$dirty" ] || { echo "Installed plugin at $real has uncommitted changes:"; echo "$dirty" | head -20; exit 1; }
           "$review/gh-review.sh" route --dir .
 
   gate-linux:
