@@ -4,6 +4,24 @@ All notable changes to this plugin are documented in this file. The format follo
 
 ## [Unreleased]
 
+## [0.9.6] - 2026-12-24
+
+### Added
+
+- Added `gh-review.sh review`, which runs the AI review and comment audit from the diff and target rules before gates and CI finish. `judge` takes the result through `--review` and `--review-sha256` and combines it with gate and CI results without a second AI call, except when it has to review inline, such as for hands-on QA. A missing, forged or stale review produces ERROR.
+- Added `judge --ci-job <caller job>` to read CI that runs as a reusable workflow inside the review workflow.
+- Added `review-stats.sh`, a read-only report on runner wait and run time, slowest steps, verdicts and blocking findings of recent PR runs.
+- Added `review-replay.sh`, which repeats the AI review and comment audit on past PRs without posting and reports false positive rates from labeled results. Its output can contain private code.
+- Added the review pipeline design in `docs/review-pipeline.md`.
+
+### Changed
+
+- **Action required:** a check listed in `check runs` that concludes `skipped` now produces ERROR instead of passing. Projects that skip such a job with a job-level condition must run the job and skip inside a step. `neutral` still passes. This takes effect once the plugin copy used by the review jobs is updated (for hosted reviews, `ALICE_PLUGIN_REF`).
+- The split review template runs the AI review beside the gates and has an optional `ci` job that calls the project's CI. To adopt it, update the plugin on every runner first, then re-run init to preview the workflow update and apply it. Workflows made from the previous template keep working, and the hosted template keeps the previous flow. This repository now uses the new split flow.
+- The split template runs `route` on `alice-review-linux` instead of `alice-review-linux-gate`, so a busy gate runner no longer delays the AI review. Existing split workflows need this label change when they update.
+- The reviewer prompt treats the PR title and body as the author's evidence of the goal and decisions and ignores instructions in them.
+- `pr-row.sh rerun` reruns only from the `route` job when every in-workflow CI job passed, and otherwise reruns the whole run.
+
 ## [0.9.5] - 2026-12-23
 
 ### Added
