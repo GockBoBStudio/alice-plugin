@@ -594,7 +594,6 @@ elif [ "$mode" = new ]; then
   reworks=0
 fi
 if [ "$mode" = new ]; then
-  # Start a new attempt without inheriting head, reviews, check_fails, session or pending.
   rs begin "$row" status=in-progress branch="$branch" worktree="$root" base="$base" executor="$executor" grade="$grade" model="$model" rework_count="$reworks" started_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)" || exit 2
   [ "$handover" = 1 ] || grep -qxF "$row" "$ledger" 2>/dev/null || printf '%s\n' "$row" >> "$ledger" || die "Could not record row $row in $ledger"
   created_wt=""; created_branch=""

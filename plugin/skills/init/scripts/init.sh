@@ -103,8 +103,6 @@ def review_template(content):
         if all("self-hosted" in runner for runner in runners):
             if {"route", "judge"} <= jobs:
                 return "split"
-            if jobs == {"review"}:
-                return "legacy"
         if {"route", "judge"} <= jobs and all(re.match(r"(ubuntu|macos)-", r) for r in runners):
             return "hosted"
     return "unknown"
@@ -144,7 +142,7 @@ def review_upgrade():
     path, content = candidates.popitem()
     source = review_template(content)
     print(f"{path}: {source}")
-    target = "split" if source == "legacy" else source
+    target = source
     if source == "unknown":
         if not args.template:
             print("Choose --template split or --template hosted to compare")

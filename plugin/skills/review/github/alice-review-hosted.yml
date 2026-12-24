@@ -49,7 +49,6 @@ jobs:
         run: |
           d="$GITHUB_WORKSPACE/alice-plugin"
           review="$d/plugin/skills/review/github"
-          [ -d "$d/plugin" ] || review="$d/skills/review/github"
           "$review/gh-review.sh" route --dir .
 
   gate-linux:
@@ -75,7 +74,6 @@ jobs:
         run: |
           d="$GITHUB_WORKSPACE/alice-plugin"
           review="$d/plugin/skills/review/github"
-          [ -d "$d/plugin" ] || review="$d/skills/review/github"
           "$review/gh-review.sh" gate --platform linux --dir . --out "$RUNNER_TEMP/alice-gate"
       - name: Redact upload artifacts
         id: redact
@@ -84,7 +82,6 @@ jobs:
         run: |
           d="$GITHUB_WORKSPACE/alice-plugin"
           review="$d/plugin/skills/review/github"
-          [ -d "$d/plugin" ] || review="$d/skills/review/github"
           dest=$(mktemp -d "$RUNNER_TEMP/alice-upload.XXXXXX")
           "$review/gh-review.sh" redact-upload "$RUNNER_TEMP/alice-gate/gate-linux" "$dest"
           printf 'path=%s\n' "$dest/artifacts" >> "$GITHUB_OUTPUT"
@@ -121,7 +118,6 @@ jobs:
         run: |
           d="$GITHUB_WORKSPACE/alice-plugin"
           review="$d/plugin/skills/review/github"
-          [ -d "$d/plugin" ] || review="$d/skills/review/github"
           "$review/gh-review.sh" gate --platform macos --dir . --out "$RUNNER_TEMP/alice-gate"
       - name: Redact upload artifacts
         id: redact
@@ -130,7 +126,6 @@ jobs:
         run: |
           d="$GITHUB_WORKSPACE/alice-plugin"
           review="$d/plugin/skills/review/github"
-          [ -d "$d/plugin" ] || review="$d/skills/review/github"
           dest=$(mktemp -d "$RUNNER_TEMP/alice-upload.XXXXXX")
           "$review/gh-review.sh" redact-upload "$RUNNER_TEMP/alice-gate/gate-macos" "$dest"
           printf 'path=%s\n' "$dest/artifacts" >> "$GITHUB_OUTPUT"
@@ -193,7 +188,6 @@ jobs:
           rc=0
           d="$GITHUB_WORKSPACE/alice-plugin"
           review="$d/plugin/skills/review/github"
-          [ -d "$d/plugin" ] || review="$d/skills/review/github"
           "$review/gh-review.sh" judge --gates "$RUNNER_TEMP/alice-gates" --dir . --out "$RUNNER_TEMP/alice-review" --merge-on-pass || rc=$?
           if [ "$rc" -eq 10 ]; then echo "::notice title=alice review::ESCALATE: A human decision is required. See the alice:decision-needed label and PR comment. A person must merge."; exit 0; fi
           exit "$rc"
@@ -204,7 +198,6 @@ jobs:
         run: |
           d="$GITHUB_WORKSPACE/alice-plugin"
           review="$d/plugin/skills/review/github"
-          [ -d "$d/plugin" ] || review="$d/skills/review/github"
           dest=$(mktemp -d "$RUNNER_TEMP/alice-upload.XXXXXX")
           "$review/gh-review.sh" redact-upload "$RUNNER_TEMP/alice-review" "$dest"
           printf 'path=%s\n' "$dest/artifacts" >> "$GITHUB_OUTPUT"

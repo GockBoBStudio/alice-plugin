@@ -46,7 +46,6 @@ jobs:
         run: |
           d="${ALICE_PLUGIN_DIR:-$HOME/.claude/skills/alice}"
           review="$d/plugin/skills/review/github"
-          [ -d "$d/plugin" ] || review="$d/skills/review/github"
           real=$(cd "$d" && pwd -P)
           dirty=$(git -c safe.directory="$real" -C "$real" status --porcelain 2>&1) || { echo "Could not read plugin status: $dirty"; exit 1; }
           [ -z "$dirty" ] || { echo "Installed plugin at $real has uncommitted changes:"; echo "$dirty" | head -20; exit 1; }
@@ -72,7 +71,6 @@ jobs:
         run: |
           d="${ALICE_PLUGIN_DIR:-$HOME/.claude/skills/alice}"
           review="$d/plugin/skills/review/github"
-          [ -d "$d/plugin" ] || review="$d/skills/review/github"
           "$review/gh-review.sh" gate --platform linux --dir . --out "$RUNNER_TEMP/alice-gate"
       # Interactive QA runs here when route reports qa=linux. Browser apps with "qa url" use Node to install Playwright MCP and Chromium.
       # The tool installation step provides app dependencies. The runner needs Xvfb, xdotool, ImageMagick, and the Claude CLI. See Hands-on AI QA in the README.
@@ -91,7 +89,6 @@ jobs:
         run: |
           d="${ALICE_PLUGIN_DIR:-$HOME/.claude/skills/alice}"
           review="$d/plugin/skills/review/github"
-          [ -d "$d/plugin" ] || review="$d/skills/review/github"
           "$review/qa.sh" --dir . --gate "$RUNNER_TEMP/alice-gate/gate-linux"
       - name: Redact upload artifacts
         id: redact
@@ -102,7 +99,6 @@ jobs:
         run: |
           d="${ALICE_PLUGIN_DIR:-$HOME/.claude/skills/alice}"
           review="$d/plugin/skills/review/github"
-          [ -d "$d/plugin" ] || review="$d/skills/review/github"
           dest=$(mktemp -d "$RUNNER_TEMP/alice-upload.XXXXXX")
           "$review/gh-review.sh" redact-upload "$RUNNER_TEMP/alice-gate/gate-linux" "$dest" "$QA_OUTCOME"
           printf 'path=%s\n' "$dest/artifacts" >> "$GITHUB_OUTPUT"
@@ -136,7 +132,6 @@ jobs:
         run: |
           d="${ALICE_PLUGIN_DIR:-$HOME/.claude/skills/alice}"
           review="$d/plugin/skills/review/github"
-          [ -d "$d/plugin" ] || review="$d/skills/review/github"
           "$review/gh-review.sh" gate --platform macos --dir . --out "$RUNNER_TEMP/alice-gate"
       # iOS QA runs here when route reports qa=macos. An iOS row needs "verify" and "qa setup ios" or "qa setup".
       # Each QA run creates and removes its own alice-e2e-qa-* simulator. The runner needs Xcode, AXe, and the Claude CLI. macOS desktop QA currently returns ERROR.
@@ -151,7 +146,6 @@ jobs:
         run: |
           d="${ALICE_PLUGIN_DIR:-$HOME/.claude/skills/alice}"
           review="$d/plugin/skills/review/github"
-          [ -d "$d/plugin" ] || review="$d/skills/review/github"
           "$review/qa.sh" --dir . --gate "$RUNNER_TEMP/alice-gate/gate-macos"
       - name: Clean up simulators
         # Remove only alice-e2e-qa-* simulators left after cancellation or timeout. The dedicated Mac runner handles one job at a time.
@@ -169,7 +163,6 @@ jobs:
         run: |
           d="${ALICE_PLUGIN_DIR:-$HOME/.claude/skills/alice}"
           review="$d/plugin/skills/review/github"
-          [ -d "$d/plugin" ] || review="$d/skills/review/github"
           dest=$(mktemp -d "$RUNNER_TEMP/alice-upload.XXXXXX")
           "$review/gh-review.sh" redact-upload "$RUNNER_TEMP/alice-gate/gate-macos" "$dest" "$QA_OUTCOME"
           printf 'path=%s\n' "$dest/artifacts" >> "$GITHUB_OUTPUT"
@@ -208,7 +201,6 @@ jobs:
         run: |
           d="${ALICE_PLUGIN_DIR:-$HOME/.claude/skills/alice}"
           review="$d/plugin/skills/review/github"
-          [ -d "$d/plugin" ] || review="$d/skills/review/github"
           test -x "$review/gh-review.sh" || { echo "Plugin not found: $d"; exit 1; }
           # Stop if the installed plugin has uncommitted or untracked changes. The gate runs PR code on the same machine.
           real=$(cd "$d" && pwd -P)
@@ -247,7 +239,6 @@ jobs:
         run: |
           d="${ALICE_PLUGIN_DIR:-$HOME/.claude/skills/alice}"
           review="$d/plugin/skills/review/github"
-          [ -d "$d/plugin" ] || review="$d/skills/review/github"
           mkdir -p "$RUNNER_TEMP/alice-gates"
           rc=0
           "$review/gh-review.sh" judge --gates "$RUNNER_TEMP/alice-gates" --review "$RUNNER_TEMP/alice-early-review/review.json" --review-sha256 "$REVIEW_SHA256" ${CI_JOB:+--ci-job "$CI_JOB"} --dir . --out "$RUNNER_TEMP/alice-review" || rc=$?
@@ -262,7 +253,6 @@ jobs:
         run: |
           d="${ALICE_PLUGIN_DIR:-$HOME/.claude/skills/alice}"
           review="$d/plugin/skills/review/github"
-          [ -d "$d/plugin" ] || review="$d/skills/review/github"
           dest=$(mktemp -d "$RUNNER_TEMP/alice-upload.XXXXXX")
           "$review/gh-review.sh" redact-upload "$RUNNER_TEMP/alice-review" "$dest"
           printf 'path=%s\n' "$dest/artifacts" >> "$GITHUB_OUTPUT"
@@ -300,7 +290,6 @@ jobs:
         run: |
           d="${ALICE_PLUGIN_DIR:-$HOME/.claude/skills/alice}"
           review="$d/plugin/skills/review/github"
-          [ -d "$d/plugin" ] || review="$d/skills/review/github"
           test -x "$review/gh-review.sh" || { echo "Plugin not found: $d"; exit 1; }
           # Stop if the installed plugin has uncommitted or untracked changes. Gates run PR code on the same machine.
           real=$(cd "$d" && pwd -P)
@@ -318,7 +307,6 @@ jobs:
         run: |
           d="${ALICE_PLUGIN_DIR:-$HOME/.claude/skills/alice}"
           review="$d/plugin/skills/review/github"
-          [ -d "$d/plugin" ] || review="$d/skills/review/github"
           "$review/gh-review.sh" review --dir . --out "$RUNNER_TEMP/alice-early-review"
       # gh-review.sh redacts review.json before hashing it. Upload it unchanged, because another redaction pass could break the digest.
       - name: Upload AI review

@@ -23,7 +23,6 @@ baseline tests	optional	Semicolon-separated exact commands executors always run 
 needs full	optional	Command taking <base>. Print integration paths that changed. Output or failure requires full check.	scripts/verify-stamp.sh needs-full <base>
 env setup	optional	Install or update dependencies before checks and preview review. Failure means ERROR.	make setup
 env doctor	optional	Check tools and session after setup. Failure means ERROR.	make doctor
-preview setup	optional	Alias for env setup. The latter takes precedence.	make setup
 preflight	optional	Read-only command before dispatch. Failure prevents launch.	scripts/preflight.sh
 branch	required	Branch pattern with {row} for the row ID.	srd-{row}
 merge	optional	Merge options (default --no-ff).	--no-ff
@@ -199,11 +198,6 @@ EOF
 fi
 
 spec "$mode" >/dev/null || { echo "Key $mode: unknown key (ap-config.sh --table)" >&2; exit 2; }
-case "$mode" in
-  "env setup"|"preview setup")
-    if lookup "env setup" >/dev/null; then mode="env setup"
-    elif lookup "preview setup" >/dev/null; then mode="preview setup"; fi ;;
-esac
 if v=$(lookup "$mode"); then
   if valid "$mode" "$v"; then printf '%s\n' "$v"; exit 0; fi
 elif [ "$optional" -eq 1 ]; then

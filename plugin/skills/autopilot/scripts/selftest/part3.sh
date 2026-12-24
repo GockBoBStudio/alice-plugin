@@ -592,10 +592,8 @@ t_row-check() {
   if [ "$(grep -n 'A-done' "$gl" | cut -d: -f1)" ] && [ "$(grep -n 'B-in' "$gl" | cut -d: -f1)" ] && [ "$(grep -n 'A-done' "$gl" | cut -d: -f1)" -lt "$(grep -n 'B-in' "$gl" | cut -d: -f1)" ]; then
     echo "ok   After group TERM, the waiter enters after the owner's cleanup"
   else echo "FAIL Group TERM released the lock before cleanup: $(tr '\n' ' ' < "$gl")"; fails=$((fails+1)); fi
-  # Report a stale legacy directory lock instead of waiting for it.
-  mkdir -p "$sandbox/olddir.lock"
-  expect "Legacy directory lock exits 2 with a reason" 2 "legacy directory lock" bash -c '. "$1/aplock.sh"; lock_take "$2" 1 probe' _ "$here" "$sandbox/olddir.lock"
-  rmdir "$sandbox/olddir.lock"
+  mkdir -p "$sandbox/unopenable.lock"
+  expect "An unopenable lock exits 2 with a reason" 2 "Could not open lock" bash -c '. "$1/aplock.sh"; lock_take "$2" 1 probe' _ "$here" "$sandbox/unopenable.lock"
   # Use the main worktree's time limit.
   sed -i.bak -e 's/^- `time limit`: .*/- `time limit`: `abc`/' "$d-R1/CLAUDE.md" && rm -f "$d-R1/CLAUDE.md.bak"
   expect "Read the time limit from the main worktree" 0 "check passed" "$rck" --root "$d" --state-dir "$sd" R1
@@ -1791,6 +1789,7 @@ PYEOF
     set -- $step
     expect "New workflow: $3 (gh-review exit $1) yields job exit $2" "$2" "" env ALICE_PLUGIN_DIR="$wf" RUNNER_TEMP="$wf" FAKE_RC="$1" bash -eo pipefail "$wf/step.sh"
   done
+  expect "New workflow reports ESCALATE as a notice" 0 "::notice" env ALICE_PLUGIN_DIR="$wf" RUNNER_TEMP="$wf" FAKE_RC=10 bash -eo pipefail "$wf/step.sh"
   expect "Gate job secrets are limited to the QA Claude credential" 0 "2 CLAUDE_CODE_OAUTH_TOKEN" sh -c 'awk "/^  judge:/ { exit } { print }" "$1" | grep "secrets\." | awk "{ n++; k = \$1 } END { sub(/:$/, \"\", k); print n, k }"' _ "$yml"
   expect "Expose that credential only to qa.sh" 0 "qa.sh" sh -c 'awk "/- name: Interactive QA/ { on = 1 } on && /^      - / && !/Interactive QA/ { exit } on { print }" "$1"' _ "$yml"
   expect "Run the gate step without the credential" 0 "" sh -c '! awk "/- name: alice gate/ { on = 1; next } on && /^      - / { exit } on { print }" "$1" | grep -q secrets' _ "$yml"
@@ -1799,7 +1798,7 @@ PYEOF
   # Print the job $1 of the workflow $2 without comments.
   job_of() { awk -v job="$1" '/^  [a-z-]+:/ { on = ($1 == job ":") } on && !/^ *#/ { sub(/ +#.*/, ""); print }' "$2"; }
   job_has() { job_of "$1" "$2" | grep -Fx -- "$3"; }
-  local flow job installed="$wf/installed" scripts="$wf/installed/skills/review/github"
+  local flow job installed="$wf/installed" scripts="$wf/installed/plugin/skills/review/github"
   mkdir -p "$scripts"
   printf '#!/bin/bash\nexit 0\n' > "$scripts/gh-review.sh"
   cp "$scripts/gh-review.sh" "$scripts/claude-reviewer.sh"
@@ -1815,8 +1814,8 @@ PYEOF
       expect "$job rejects an untracked plugin file in ${flow##*/}" 1 "?? untracked" env ALICE_PLUGIN_DIR="$installed" bash -eo pipefail "$wf/setup.sh"
       rm -f "$installed/untracked"
       printf '\n' >> "$scripts/gh-review.sh"
-      expect "$job rejects a modified plugin file in ${flow##*/}" 1 " M skills/review/github/gh-review.sh" env ALICE_PLUGIN_DIR="$installed" bash -eo pipefail "$wf/setup.sh"
-      git -C "$installed" checkout -q -- skills/review/github/gh-review.sh
+      expect "$job rejects a modified plugin file in ${flow##*/}" 1 " M plugin/skills/review/github/gh-review.sh" env ALICE_PLUGIN_DIR="$installed" bash -eo pipefail "$wf/setup.sh"
+      git -C "$installed" checkout -q -- plugin/skills/review/github/gh-review.sh
     done
   done
   local same_repo="github.event.pull_request.draft == false && github.event.pull_request.head.repo.full_name == github.repository"
@@ -2024,15 +2023,4 @@ REVIEWER
   mkpr H3 || { echo "FAIL H3 PR"; fails=$((fails+1)); return; }
   expect "Approved cost acceptance passes and merges" 0 "merge merged" run --merge-on-pass
   git -C "$d" worktree remove --force "$pv"
-  # Run the review step through bash -eo pipefail as Actions does. ESCALATE is success.
-  local yml="$here/../../review/github/alice-review.yml" wf="$sandbox/wf" step
-  rm -rf "$wf"; mkdir -p "$wf/plugin/skills/review/github"
-  printf '#!/bin/bash\nexit "$FAKE_RC"\n' > "$wf/plugin/skills/review/github/gh-review.sh"; chmod +x "$wf/plugin/skills/review/github/gh-review.sh"
-  awk '/- name: alice review$/ { on = 1; next } on && /^      - name:/ { exit } on && /^        run: \|$/ { run = 1; next } on && run { sub(/^          /, ""); print }' "$yml" > "$wf/step.sh"
-  expect "Find the workflow review step" 0 "gh-review.sh" cat "$wf/step.sh"
-  for step in "10 0 ESCALATE" "0 0 PASS" "1 1 FAIL" "3 3 ERROR"; do
-    set -- $step
-    expect "Workflow: $3 (gh-review exit $1) yields job exit $2" "$2" "" env ALICE_PLUGIN_DIR="$wf" RUNNER_TEMP="$wf" FAKE_RC="$1" bash -eo pipefail "$wf/step.sh"
-  done
-  expect "Workflow reports ESCALATE as a notice" 0 "::notice" env ALICE_PLUGIN_DIR="$wf" RUNNER_TEMP="$wf" FAKE_RC=10 bash -eo pipefail "$wf/step.sh"
 }

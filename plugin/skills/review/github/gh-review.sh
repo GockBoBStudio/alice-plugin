@@ -26,7 +26,7 @@
 #   Drafts, final verdicts, gate logs and reviewer prompts go under --out (temporary and cleaned up by default). Actions uploads this directory as an artifact.
 #   ESCALATE exits successfully in the workflow, satisfying required checks. Disable any existing auto-merge with gh pr merge --disable-auto
 #   so the human can decide. This script merges only PASS.
-# Split-job subcommands (alice-review-split.yml). With no subcommand, use the single-job flow (alice-review.yml).
+# Split-job subcommands (alice-review-split.yml). With no subcommand, use the single-job flow.
 #   route writes caps and macos=true|false to stdout and GITHUB_OUTPUT, using caps.sh row and target-side configuration.
 #         Also write qa=linux|macos|empty according to the row's verify field and configured QA setup. No PR code runs here.
 #   gate --platform linux|macos
