@@ -71,7 +71,7 @@ If PR checks are missing, create CI before configuring `check runs`. Init propos
 - On self-hosted runners keep tool and package directories (toolchains, module and package caches) on the machine between jobs instead of uploading and downloading them with `actions/cache`. PR code can write to them, so never share them with the review account.
 - Reserve macOS runners for macOS-only jobs (iOS and macOS apps). Apply row `caps` only where required.
 - Avoid workflow-level `paths` and `paths-ignore`. Always run the job and handle skipping inside a step so the job can conclude with success.
-- Use the job name as the check name (`name:` when set). Update `check runs` on rename.
+- Use the job name as the check name (`name:` when set). When renaming a CI job, update `check runs` and any matching required status check in branch protection. Use `ci / <name>` in branch protection for CI called from the review workflow and the plain name for separate CI. Keep `judge` out of the required checks.
 - Keep deployment-only runners out of CI and review by using distinct labels.
 - Keep build outputs in GitHub Releases. Use Actions artifacts only to pass files between jobs in the same run and set `retention-days` to 1–7.
 - Self-hosted runners retain machine state across jobs. Clean up everything the job starts.
@@ -159,7 +159,13 @@ Templates live in `plugin/skills/review/github/` in the repository. Hosted jobs 
 
 ### Auto-merge prerequisite
 
-The hosted template enables `--merge-on-pass` by default. The self-hosted split template uses manual merges. Before using merge-on-PASS, open **Settings → Branches → Branch protection rules** in GitHub and add or edit the rule for the target branch. Enable **Require status checks to pass before merging** and select the GitHub Actions check for the review job. The check is `judge` in the hosted and split templates and `review` in the legacy template. Save the rule.
+The hosted template enables `--merge-on-pass` by default. The self-hosted split template uses manual merges. Before using merge-on-PASS, open **Settings → Branches → Branch protection rules** in GitHub and add or edit the rule for the target branch.
+
+- Enable **Require status checks to pass before merging** and select the CI checks that finish before the merging job. Use `ci / <name>` for CI called from the review workflow and the plain check name for separate CI.
+- Keep `judge` out of the required checks. The same applies to `review` in the legacy template if it uses `--merge-on-pass`. The job attempts the merge while its check is still in progress, so requiring that check blocks its own merge.
+- Set required approvals to zero and leave **Require branches to be up to date before merging** unchecked. Save the rule.
+
+A human must read the PR verdict comment before merging by hand.
 
 Init and autopilot startup look up branch protection when an installed review workflow uses `--merge-on-pass`. If the lookup fails, verify the rule in GitHub with an account that can read branch protection.
 
@@ -177,7 +183,7 @@ review-replay.sh --summary <labeled file>
 
 ## Safety
 
-- PR content can contain prompt injections that steer the model into issuing an incorrect PASS. Automatic merging can land unsafe changes on that verdict even with a required review check.
+- PR content can contain prompt injections that steer the model into issuing an incorrect PASS. Automatic merging can land unsafe changes on that verdict even when all required CI checks pass.
 - Job conditions exclude fork PRs. Skipped jobs count as passing required checks, so repositories accepting fork PRs need human intervention to block those merges.
 - Both templates use `pull_request` and trust users with same-repository branch push access. Those users can edit the workflow in a PR. See [GitHub Actions security](https://docs.github.com/en/actions/reference/security/secure-use).
 - The reviewer loads no settings so hooks in PR-controlled `.claude/settings.json` cannot run with the token. The prompt includes project rules from target CLAUDE.md.
