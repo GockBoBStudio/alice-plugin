@@ -376,6 +376,34 @@ t_doc-check() {
   printf -- '## Rows\n- [ ] Z4 x — accept: x — depends: none — grade: extreme\n' > "$sandbox/dc-bad/docs/plans/plan_grade.md"
   expect "Allow only high, mid, or low grades" 1 "Grade must be high, mid or low" "$pl" --root "$d" --dir "$sandbox/dc-bad"
   if "$pl" --root "$d" --dir "$sandbox/dc-bad" 2>&1 | grep -qE 'inside-fence|outside-section'; then echo "FAIL Linter considered rows in a fence or another section"; fails=$((fails+1)); else echo "ok   Linter ignores rows in fences and other sections"; fi
+  lint_outside() {
+    printf '## Rows\n- [ ] OA1 Work — accept: test -f a — depends: none — area: a/**\n  decision: ignore /abs/path and *.sh here\n%s\n' "$1" > "$trial"
+    "$pl" --root "$d" --dir "$sandbox/trial"
+  }
+  expect "Accept valid repository-relative outside area paths" 0 "Plan files passed: 1" lint_outside '  outside area: b/other.txt, CLAUDE.md `c/with space.txt` .github/workflows/ci.yml'
+  expect "Warn and pass when outside area matches a tracked suffix (plan_rv.md)" 0 'Warning: outside area path "plan_rv.md" matches tracked "docs/plans/plan_rv.md"' lint_outside '  outside area: plan_rv.md'
+  expect "Warn and pass when outside area matches a tracked suffix (plans/plan_rv.md)" 0 'Warning: outside area path "plans/plan_rv.md" matches tracked "docs/plans/plan_rv.md"' lint_outside '  outside area: plans/plan_rv.md'
+  mkdir -p "$d/nested" && : > "$d/nested/plugin.json" && git -C "$d" add "$d/nested/plugin.json"
+  expect "Pass a new root file sharing a nested tracked filename with a warning" 0 'Warning: outside area path "plugin.json" matches tracked "nested/plugin.json"' lint_outside '  outside area: plugin.json'
+  git -C "$d" rm -qf "$d/nested/plugin.json"
+  for bad_oa in \
+    '  outside area:' \
+    '  outside area: /abs/file.txt' \
+    '  outside area: ~/b/file.txt' \
+    '  outside area: ./b/file.txt' \
+    '  outside area: ../b/file.txt' \
+    '  outside area: a/../b/file.txt' \
+    '  outside area: b/dir/' \
+    '  outside area: b//file.txt' \
+    '  outside area: b/*.txt' \
+    '  outside area: b/**' \
+    '  outside area: {b,c}/file.txt' \
+    '  outside area: docs/plans' \
+    '  outside area: ``' \
+    '  outside area: `unclosed' \
+    '  - outside area: b/file.txt'; do
+    expect "Reject invalid outside area line ($bad_oa)" 1 "" lint_outside "$bad_oa"
+  done
   mkdir -p "$sandbox/dc-ex"
   printf '%s\n' '## Rows' '- [ ] EX1 Example — accept: test -f a — depends: none — area: a' > "$sandbox/dc-ex/plan_example.md"
   expect "Lint plan_*.md files in an explicit --dir when the plan glob matches nothing" 0 "Plan files passed: 1" "$pl" --root "$d" --dir "$sandbox/dc-ex"
