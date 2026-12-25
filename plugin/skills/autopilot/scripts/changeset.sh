@@ -66,7 +66,7 @@ jl() { printf '%s\n' "$1" | jq -Rn '[inputs | select(length > 0)]'; }
 
 . "$here/glob-lib.bash"
 
-# plan_area <row> [body] prints the row body after its ID, or one area glob per line if body is omitted. Missing rows exit 3.
+# plan_area <row> [body] prints the row body after its ID plus indented "outside area:" lines, or one area glob per line if body is omitted. Missing rows exit 3.
 plan_area() {
   local glob
   local -a files
@@ -77,7 +77,16 @@ plan_area() {
   shopt -u nullglob
   [ "${#files[@]}" -gt 0 ] || return 3
   awk -v id="$1" -v mode="${2:-}" '
-  FNR == 1 { sect = 0; fence = 0; while ((getline l < FILENAME) > 0) if (l ~ /^## Rows( |$)/) { sect = 1; break }; close(FILENAME); insect = !sect }
+  FNR == 1 { if (inblk) exit; sect = 0; fence = 0; while ((getline l < FILENAME) > 0) if (l ~ /^## Rows( |$)/) { sect = 1; break }; close(FILENAME); insect = !sect }
+  { sub(/\r$/, "") }
+  inblk {
+    if ($0 ~ /^[ \t]+[^ \t]/) {
+      l = $0
+      if (sub(/^[ \t]+outside area:[ \t]*/, "", l)) print l
+      next
+    }
+    exit
+  }
   /^```/ { fence = !fence; next }
   fence { next }
   /^## / { if (sect) insect = ($0 ~ /^## Rows( |$)/); next }
@@ -90,9 +99,10 @@ plan_area() {
     found = 1
     if (mode == "body") {
       sub(/^[^ ]+ */, "", s)
-      sub(/ — (accept|depends|area|grade|caps|verify):.*/, "", s)
+      sub(/ — (accept|depends|area|grade|caps|verify|kind):.*/, "", s)
       print s
-      exit
+      inblk = 1
+      next
     }
     n = split(s, parts, " — ")
     for (j = 2; j <= n; j++) if (sub(/^area: +/, "", parts[j])) break
@@ -219,12 +229,16 @@ if [ -n "$row" ]; then
     # Require each complete path as a separate entry. Partial filenames or parent directories do not count.
     listed=$(BODY="$body" awk '
       BEGIN {
-        n = split(ENVIRON["BODY"], spans, /`/)
-        for (i = 1; i <= n; i++) {
-          if (i % 2 == 0) names[spans[i]] = 1
-          else {
-            m = split(spans[i], words, /[[:space:],()]+/)
-            for (j = 1; j <= m; j++) names[words[j]] = 1
+        nl = split(ENVIRON["BODY"], lines, /\n/)
+        for (ln = 1; ln <= nl; ln++) {
+          n = split(lines[ln], spans, /`/)
+          sep = (ln == 1) ? "[[:space:],()]+" : "[[:space:],]+"
+          for (i = 1; i <= n; i++) {
+            if (i % 2 == 0) { if (spans[i] != "") names[spans[i]] = 1 }
+            else {
+              m = split(spans[i], words, sep)
+              for (j = 1; j <= m; j++) if (words[j] != "") names[words[j]] = 1
+            }
           }
         }
       }
