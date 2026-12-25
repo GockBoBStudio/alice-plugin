@@ -1650,7 +1650,6 @@ EOF
   expect "Mask the report in gate.json and keep it valid JSON" 0 "Login shows [REDACTED] [REDACTED]|KEY=[REDACTED] is visible" jq -r '.qa | "\(.summary)|\(.findings[0].claim)"' "$o/gate-linux/gate.json"
   expect "Mask the app log in the gate artifact" 0 "API_TOKEN=[REDACTED]" cat "$o/gate-linux/qa/app.log"
   expect "No planted secret remains in the gate artifact or the step log" 1 "" grep -rl plantedValue "$o/gate-linux" "$sandbox/qa-secret.log"
-  # Run the default Claude path with fake npm, npx and claude commands and a 100 second limit.
   local fc="$sandbox/fake-browser" gb="$sandbox/ghs-qa-browser"
   mkdir -p "$fc/chromium"; cp "$fx/curl" "$fc/curl"
   printf '#!/bin/bash\n' > "$fc/chromium/chrome"
