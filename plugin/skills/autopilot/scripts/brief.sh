@@ -6,7 +6,8 @@
 # Sources include the section named by "guardrails" in the project's CLAUDE.md and all active entries from "cautions",
 # grouped under ### headings. Include the plan row, its indented metadata and section, paths cited there,
 # and "executor tests" and "baseline tests". The main agent runs "check" and "full check".
-# work_rules defines the shared Working rules section covering design, intent checks, scope, comments and reporting.
+# work_rules defines the shared Working rules section covering design, intent checks, scope, comments, reporting
+# and the completion marker that dispatch.sh looks for.
 # Read Work procedure from plugin/skills/work/executor.md and Principles from the selected kind and the shared TSV group.
 # Include the principle bodies without front matter and record all their sources.
 # Keep the existing row/plan header and per-source SHA-256 metadata. Paths are relative to the root unless outside it.
@@ -135,6 +136,7 @@ work_rules() {
 - Never commit, push or merge. Leave changes in the working tree.
 - Keep limitations and follow-ups in the report and out of comments.
 - Report: changed files, decisions with proposed tiers (T1, T2 or T3 each), remaining work and reasons, tests and results, pending decisions and options.
+- Completion: End the final report with `ALICE_DONE` alone on the last line. dispatch.sh counts a run without it as unfinished.
 EOF
 }
 

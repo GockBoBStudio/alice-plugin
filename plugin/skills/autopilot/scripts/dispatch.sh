@@ -56,9 +56,12 @@
 # Record status, branch, worktree, base, executor and started_at. Store pid while running and session on completion.
 #   Use rowstate.sh begin for a new attempt so earlier head, reviews, check_fails, session and pending fields are cleared.
 #   Keep the original base for changeset.sh to detect executor commits.
-# Exit 0 when the executor succeeds and returns its result.
-#      1 for executor failure (including timeout 142), empty output or headless permission denial with an empty response.
-#        Report the reason and denied tools if available.
+# A shell executor has finished when the last line of its final text is the completion marker that brief.sh asks for.
+#   If a run exits 0 without the marker and reports refused actions, resume its session once with a prompt naming them.
+#   The resumed run gets its own <timestamp>-<executor>-resume directory and a full "time limit".
+# Exit 0 when the executor exits 0 and has finished.
+#      1 for executor failure (including timeout 142) or a run without the completion marker, after any resume.
+#        Report the reason and the refused commands or paths if available.
 #      2 for usage, configuration, preflight, brief, branch, lock or dispatch state errors.
 #        This includes a row already running or unable to start, or all quota-eligible models being gone.
 #      20 for Claude. The main agent sends the prompt via Agent (or SendMessage on resume), then calls dispatch.sh <row> --sent <run directory>.
@@ -623,37 +626,34 @@ read_session() {
   esac
   return 0
 }
-# did_nothing prints a reason and returns 0 if an executor exited 0 without a result. Return 1 when it produced a result.
-# Judge JSON response or result fields, the configured result file and stdout, or stdout alone as applicable.
-# Permission messages and denied_actions qualify the reason for empty output. They may also appear in valid test logs or source text.
-deny_phrases='headless mode cannot prompt
-no output produced
-cannot prompt for permission'
-did_nothing() {
-  local f p d resp empty="" why=""
-  if jq -e 'type == "object" and (has("response") or has("result"))' "$out/output" >/dev/null 2>&1; then
-    resp=$(jq -r '(.response // .result // "") | tostring' "$out/output" 2>/dev/null | tr -d '[:space:]')
-    [ -n "$resp" ] || empty="JSON response or result is empty"
-  else
-    case "$r_spec" in
-      file:*) [ -n "$(tr -d '[:space:]' < "$out/${r_spec#file:}" 2>/dev/null)" ] || [ -n "$(tr -d '[:space:]' < "$out/output" 2>/dev/null)" ] || empty="Stdout and result file (${r_spec#file:}) are empty" ;;
-      *) [ -n "$(tr -d '[:space:]' < "$out/output" 2>/dev/null)" ] || empty="Stdout is empty" ;;
-    esac
-  fi
-  [ -n "$empty" ] || return 1
-  d=$(jq -r 'if type == "object" then [(.denied_actions // [])[] | (.action // .display_name // tostring)] | join(", ") else "" end' "$out/output" 2>/dev/null || true)
-  [ -z "$d" ] || why="permission denied (denied_actions: $d)"
-  for f in "$out/stderr" "$out/output"; do
-    [ -f "$f" ] && [ -z "$why" ] || continue
-    while IFS= read -r p; do
-      [ -n "$p" ] || continue
-      if grep -qiF -- "$p" "$f"; then why="permission denied ($(basename "$f"): $(grep -iF -m1 -- "$p" "$f" | cut -c1-300))"; break; fi
-    done <<EOF
-$deny_phrases
-EOF
-  done
-  printf '%s%s' "$empty" "${why:+, $why}"
-  return 0
+marker=ALICE_DONE
+# final_text prints the closing text: the response or result of the last JSON value, or the result file. Fall back to stdout.
+final_text() {
+  local t
+  case "$r_spec" in
+    file:*) t=$(cat "$out/${r_spec#file:}" 2>/dev/null); [ -z "${t//[[:space:]]/}" ] || { printf '%s\n' "$t"; return 0; } ;;
+    *) jq -rs 'last | if (.result | type) == "object" then .result else . end | .response // .result // ""' "$out/output" 2>/dev/null && return 0 ;;
+  esac
+  cat "$out/output" 2>/dev/null
+}
+# finished <text> ignores blank lines and Markdown emphasis around the marker.
+finished() { [ "$(printf '%s\n' "$1" | tr -d '\r\t `*' | sed '/^$/d' | tail -n 1)" = "$marker" ]; }
+# refused_actions names what a stream-json run was denied: the refused tool calls after its last text, or its last refused call.
+# If no call is marked as refused, use the tool call the turn ended on, then the action names. Print nothing without denied_actions.
+refused_actions() {
+  jq -rs '
+    def name: .tool_info | .parameters.CommandLine // .parameters.Path // ((.error.message // empty) | split("\n")[0]);
+    (last.result | objects | .denied_actions | select(length > 0)) as $denied
+    | reduce .[].step_update as $s ({};
+        if $s.step_type == "agent_response" and (($s.text_delta // "") | test("\\S")) then .now = [] | .end = []
+        elif $s.step_type == "tool" then
+          .end = [$s]
+          | if ($s.tool_info.error.message // "") | contains("permission check failed") then .last = [$s] | .now += [$s] else . end
+        else . end)
+    | [([.now, .last, .end] | map(select(length > 0)) | .[0] // [])[] | name]
+    | if length > 0 then . else [$denied[] | .action // .display_name // "unknown action"] end
+    | join("; ")
+  ' "$out/output" 2>/dev/null | "$here/redact.sh"
 }
 # set_pid records a PID and its start time for PID reuse checks in abort-row.sh.
 set_pid() {
@@ -661,49 +661,67 @@ set_pid() {
   s=$(LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null | tr -s ' ' | sed 's/^ //; s/ $//')
   if [ -n "$s" ]; then rs set "$row" pid="$1" pid_start="$s"; else rs set "$row" pid="$1" && rs unset "$row" pid_start; fi
 }
+# run_executor runs argv in $out, records the session, prints the result and sets rc.
+# After exit 0 the row keeps this process's PID, so its executor stays occupied if a resume follows. on_exit clears it.
+run_executor() {
+  (
+    cd "$root" || exit 2
+    export GIT_CONFIG_PARAMETERS="$hooks_env" AUTOPILOT_GIT_COMMON_DIR="$common" AUTOPILOT_EXECUTOR="$executor" AUTOPILOT_ROW="$row"
+    exec "$here/ap-run.sh" --out "$out" --split "$secs" -- python3 "$here/with-ports.py" "${argv[@]}"
+  ) > "$out/ap-run.txt" 2>&1 &
+  apr=$!
+  set_pid "$apr" || echo "dispatch: Could not record the PID in row state" >&2
+  cp "$tmp/brief.md" "$runs/sent.md"
+  echo "dispatch: row $row → $executor ($model${effort:+ $effort}, $([ "$mode" = resume ] && echo "resume $session" || echo new assignment)), ap-run pid $apr, output $out"
+  wait "$apr"; rc=$?
+  apr=""
+  if [ "$rc" -eq 0 ]; then set_pid "$$"; else rs unset "$row" pid pid_start; fi || true
+  cat "$out/ap-run.txt"
+  if [ "$rc" = 125 ] && grep -qs '^ERROR environment: with-ports:' "$out/stderr"; then
+    die "ERROR environment: could not allocate executor ports ($out/stderr)"
+  fi
+
+  new_sess=$(read_session)
+  if [ -n "$new_sess" ]; then
+    rs set "$row" session="$new_sess" && echo "Session: $new_sess"
+  else
+    echo "dispatch: Could not read the session ID ($s_spec). Use --resume <session> to continue a known session." >&2
+  fi
+  echo "== Result"
+  case "$r_spec" in
+    json:*) jq "${r_spec#json:}" "$out/output" 2>/dev/null || echo "(Stdout is not JSON: $out/output)" ;;
+    file:*) cat "$out/${r_spec#file:}" 2>/dev/null || echo "(Missing result file $out/${r_spec#file:})" ;;
+  esac
+}
 set_pid "$$" || exit 2
 claimed=1
 rs unset "$row" interrupted >/dev/null 2>&1 || true
 release_lock
-(
-  cd "$root" || exit 2
-  export GIT_CONFIG_PARAMETERS="$hooks_env" AUTOPILOT_GIT_COMMON_DIR="$common" AUTOPILOT_EXECUTOR="$executor" AUTOPILOT_ROW="$row"
-  exec "$here/ap-run.sh" --out "$out" --split "$secs" -- python3 "$here/with-ports.py" "${argv[@]}"
-) > "$out/ap-run.txt" 2>&1 &
-apr=$!
-set_pid "$apr" || echo "dispatch: Could not record the PID in row state" >&2
-cp "$tmp/brief.md" "$runs/sent.md"
-echo "dispatch: row $row → $executor ($model${effort:+ $effort}, $([ "$mode" = resume ] && echo "resume $session" || echo new assignment)), ap-run pid $apr, output $out"
-wait "$apr"; rc=$?
-apr=""
-rs unset "$row" pid pid_start || true
-cat "$out/ap-run.txt"
-if [ "$rc" = 125 ] && grep -qs '^ERROR environment: with-ports:' "$out/stderr"; then
-  die "ERROR environment: could not allocate executor ports ($out/stderr)"
+run_executor
+text=$(final_text); refused=$(refused_actions)
+if [ "$rc" -eq 0 ] && ! finished "$text" && [ -n "$refused" ] && [ -n "$new_sess" ] && [ "$t_resume" != "-" ]; then
+  echo "dispatch: Executor $executor stopped at a refused action: $refused. Resuming session $new_sess once."
+  mode=resume; session="$new_sess"; out="$out-resume"; prompt="$out/prompt.md"
+  mkdir -p "$out" || die "Could not create $out"
+  printf 'Your last turn ended when this action was refused: %s\nContinue row %s without it. The brief still applies.\n' "$refused" "$row" > "$prompt" || die "Could not write $prompt"
+  build_argv "$t_resume" "$out"
+  run_executor
+  text=$(final_text); again=$(refused_actions); refused="${again:-$refused}"
 fi
-
-new_sess=$(read_session)
-if [ -n "$new_sess" ]; then
-  rs set "$row" session="$new_sess" && echo "Session: $new_sess"
-else
-  echo "dispatch: Could not read the session ID ($s_spec). Use --resume <session> to continue a known session." >&2
-fi
-echo "== Result"
-case "$r_spec" in
-  json:*) jq "${r_spec#json:}" "$out/output" 2>/dev/null || echo "(Stdout is not JSON: $out/output)" ;;
-  file:*) cat "$out/${r_spec#file:}" 2>/dev/null || echo "(Missing result file $out/${r_spec#file:})" ;;
-esac
-if [ "$rc" -eq 0 ]; then
-  why=$(did_nothing) || exit 0
-  echo "dispatch: Executor $executor exited 0 without producing a result: $why (output $out)"
-  case "$executor" in
-    agy) echo "dispatch: agy headless (-p) denies permissions it cannot ask for. After user approval, add a narrow rule such as \"read_file(<path>)\" to --settings permissions.allow in the agy row of ~/.config/alice/executors.tsv, excluding secret files. Until then, run abort-row.sh $row and use --skip agy for the next executor." ;;
-    *) echo "dispatch: Check the executor's permissions and login. If its result is unusable, run abort-row.sh $row and use --skip $executor for the next executor." ;;
-  esac
+if [ "$rc" -ne 0 ]; then
+  echo "dispatch: Executor $executor exited $rc ($(sed -n 2p "$out/exit" 2>/dev/null))${refused:+, permission denied (denied_actions: $refused)}. If its result is unusable, run abort-row.sh and use --skip $executor for the next executor."
   exit 1
 fi
-why=$(did_nothing) || why="executor failed"
-echo "dispatch: Executor $executor exited $rc ($(sed -n 2p "$out/exit" 2>/dev/null)). If its result is unusable, run abort-row.sh and use --skip $executor for the next executor."
+! finished "$text" || exit 0
+if [ -n "${text//[[:space:]]/}" ]; then why="the final text does not end with $marker"; else
+  why="the final text is empty"
+  # Test logs and source text can contain these phrases, so they only qualify an empty result.
+  denial=$(grep -ihF -m1 -e 'headless mode cannot prompt' -e 'no output produced' -e 'cannot prompt for permission' "$out/stderr" "$out/output" 2>/dev/null | head -1 | cut -c1-300)
+  [ -n "$refused" ] || [ -z "$denial" ] || why="$why, permission denied ($denial)"
+fi
+echo "dispatch: Executor $executor exited 0 unfinished: $why${refused:+, permission denied (denied_actions: $refused)} (output $out)"
+[ -z "$refused" ] || echo "dispatch: $executor denies permissions it cannot ask for. After user approval, add a narrow rule such as \"read_file(<path>)\" to --settings permissions.allow in the $executor row of ~/.config/alice/executors.tsv, excluding secret files."
+echo "dispatch: Inspect the changes in $root. Continue usable work with dispatch.sh $row --fix <instructions file>. Otherwise run abort-row.sh $row and use --skip $executor for the next executor."
 exit 1
 }
 
