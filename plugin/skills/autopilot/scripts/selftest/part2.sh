@@ -34,7 +34,6 @@ t_dispatch-run() {
   FAKE_OUT=progress expect "Codex progress text without the marker last exits 1" 1 "does not end with ALICE_DONE" dp R5 --quota-json "$(quota codex)"
   dpreset
   FAKE_OUT=early expect "A marker followed by more text exits 1" 1 "does not end with ALICE_DONE" dp R5 --skip codex --quota-json "$(quota grok)"
-  # List the commands the executor could not run, for finished and unfinished runs.
   dpreset
   FAKE_OUT=notrun expect "List the commands Codex could not run" 0 "unless the PR checks cover it:
 - npx playwright test a.spec.ts

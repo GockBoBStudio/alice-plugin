@@ -1461,7 +1461,6 @@ dpr() {
 lastlog() { ls -t "$sandbox/fakelog/$1".* 2>/dev/null | grep -v '\.prompt$' | head -1; }
 dpreset() { git -C "$sandbox/dp" reset -q --hard; git -C "$sandbox/dp" clean -fdq; }
 
-# Test executor and baseline command lists and agy allow rules.
 t_exec-tests() {
   local et="$here/exec-tests.sh" b="$sandbox/et" asd="$sandbox/et/ast/rows" c
   rm -rf "$b"; mkdir -p "$b/x/app/docs/plans" "$b/y/app"
@@ -1490,7 +1489,6 @@ t_exec-tests() {
   expect "Read executor tests from the main worktree" 0 "fake-unit run" ets "$b/x/wt" list "executor tests"
   expect "Read row acceptance from the main worktree" 0 ',"command(fake-e2e --browser*)"' ets "$b/x/wt" --state-dir "$asd" accept-allow A1
   git -C "$b/x/app" worktree remove --force "$b/x/wt"
-  # An invalid quoted command exits 2.
   et_md "$b/x/app" 'fake-unit "q"'
   expect "Reject an allow rule setting containing quotes" 2 "JSON allow rule" ets "$b/x/app" list "executor tests"
 }
