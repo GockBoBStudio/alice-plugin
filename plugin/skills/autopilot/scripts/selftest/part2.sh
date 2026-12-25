@@ -15,7 +15,6 @@ t_dispatch-run() {
   sed -i.bak -e 's/^- `time limit`: `10`/- `time limit`: `120`/' "$d/CLAUDE.md" && rm -f "$d/CLAUDE.md.bak"
   git -C "$d" commit -qam "Raise the time limit"; base=$(git -C "$d" rev-parse HEAD)
   "$here/rowstate.sh" --state-dir "$st" set R5 base="$base"
-  # Executor failure.
   dpreset
   FAKE_EXIT=7 expect "Executor failure exits 1" 1 "exit 7" dp R5 --skip codex --skip grok --quota-json "$(quota agy)"
   # Exit 0 with an empty permission-denied response must count as failure.
@@ -62,16 +61,15 @@ t_dispatch-run() {
   expect "Do not resume without a refused action" 0 "1" sh -c "$runs_of" _ "$sandbox/fakelog"
   # Occupied executors and duplicate dispatches.
   dpreset
-  # The dummy executor runs until its hold file is removed. Probe occupancy as soon as the PID appears.
-  occupied() { for l in $(seq 1 300); do "$here/rowstate.sh" --state-dir "$st" get R5 pid >/dev/null 2>&1 && break; sleep 0.2; done; }
+  wait_for_r5_pid() { for l in $(seq 1 300); do "$here/rowstate.sh" --state-dir "$st" get R5 pid >/dev/null 2>&1 && break; sleep 0.2; done; }
   : > "$hold"; ( FAKE_HOLD="$hold" dp R5 --skip codex --quota-json "$(quota grok)" >/dev/null 2>&1 ) & bg=$!
-  occupied
+  wait_for_r5_pid
   expect "If all eligible executors are occupied, exit 31" 31 "busy" dp R6 --grade mid --quota-json "$(quota grok)"
   expect "Do not launch the same row twice" 2 "already running" dp R5 --fix "$fx" --quota-json "$(quota grok)"
   rm -f "$hold"; wait "$bg"
   dpreset
   : > "$hold"; ( FAKE_HOLD="$hold" dp R5 --skip codex --quota-json "$(quota grok)" >/dev/null 2>&1 ) & bg=$!
-  occupied
+  wait_for_r5_pid
   expect "Another row skips the occupied executor" 0 "grok: busy with row R5" dp --dry-run R6 --grade mid --quota-json "$(quota grok claude)"
   rm -f "$hold"; wait "$bg"
   expect "An inactive in-progress row releases its executor" 0 "Executor: grok" dp --dry-run R6 --grade mid --quota-json "$(quota grok claude)"
