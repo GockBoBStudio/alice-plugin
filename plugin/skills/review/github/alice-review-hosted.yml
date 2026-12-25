@@ -19,7 +19,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  ALICE_PLUGIN_REF: ${{ vars.ALICE_PLUGIN_REF || '9c9c2b131d56519bb2142631896925a257f50325' }}
+  ALICE_PLUGIN_REF: ${{ vars.ALICE_PLUGIN_REF || '472ee0c98194c729f9daa2d45f170d1893d50244' }}
 
 defaults:
   run:
