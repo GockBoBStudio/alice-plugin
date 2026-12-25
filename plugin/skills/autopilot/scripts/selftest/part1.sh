@@ -203,6 +203,9 @@ cs_repo() {
 - [ ] R1 example b/other.txt — area: b/**
 ```
 - [ ] R1 First row `b/extra.txt` `a/file b/other.txt` b/other.txt.bak — accept: test -f b/other.txt — depends: none — area: a/**, {b,c}/x.txt — grade: mid
+  decision: leave b/mentioned.txt and `b/quoted-note.txt` alone / user, 2026-12-26
+  why: see b/note.txt
+  outside area: b/below.txt, `b/space below.txt`
 - [ ] hold-decision(revisit) R2 Second — accept: true — depends: none — area: b/**
 - [ ] R3 No area — accept: true — depends: none
 MD
@@ -226,6 +229,7 @@ t_changeset() {
   expect "Report the out-of-scope reason" 10 'outside_area' "$cs" --root "$d" R1 --base "$base" --state-dir "$none"
   echo y > "$d/b/extra.txt"
   outside_pass() {
+    rm -f "$sandbox/draft.final.json"
     "$cs" --root "$d" R1 --base "$base" --state-dir "$none" > "$sandbox/change.json"
     jq '{row, head, base, tree:"t", gates_ok:true, final:false, t1:false, needs_judgment, gates:{changeset:.}}' "$sandbox/change.json" > "$sandbox/draft.json"
     "$here/verdict.sh" --root "$d" finalize "$sandbox/draft.json" PASS --sink none "$@"
@@ -234,7 +238,14 @@ t_changeset() {
   rm -f "$d/b/other.txt"
   expect "Even documented out-of-scope paths require rationale" 2 "" outside_pass
   expect "Documenting every out-of-scope path allows PASS with a note" 0 "" outside_pass --note "Required files"
-  rm -f "$d/b/extra.txt"; echo y > "$d/b/x.txt"
+  echo z > "$d/b/below.txt"; echo s > "$d/b/space below.txt"
+  expect "Indented outside area lines allow PASS with a note" 0 "" outside_pass --note "Listed below row"
+  for nope in "$d/b/mentioned.txt" "$d/b/quoted-note.txt" "$d/b/note.txt"; do
+    echo n > "$nope"
+    expect "Ignore paths mentioned in non-outside-area indented lines (${nope##*/})" 2 "missing from the plan row body" outside_pass --note "Mentioned for another reason"
+    rm -f "$nope"
+  done
+  rm -f "$d/b/extra.txt" "$d/b/below.txt" "$d/b/space below.txt"; echo y > "$d/b/x.txt"
   expect "Brace glob covers either listed path" 0 '"outside_area": []' "$cs" --root "$d" R1 --base "$base" --state-dir "$none"
   rm -f "$d/b/x.txt"
   echo s > "$d/mig/001.sql"
@@ -274,6 +285,15 @@ t_changeset() {
   expect "Read scope from the plan in the main worktree" 0 '"outside_area": []' "$cs" --root "$sandbox/cs-wt" R1 --state-dir "$sandbox/st"
   expect "Use the recorded worktree from a different directory" 0 '"z/new.txt"' "$cs" --root "$d" R1 --state-dir "$sandbox/st"
   sed -i.bak -e '/^- \[ \] R1 /s|, z/\*\* — | — |' "$d/docs/plans/plan_x.md"; rm -f "$d/docs/plans/plan_x.md.bak"
+  rm -f "$sandbox/cs-wt/z/new.txt"
+  mkdir -p "$sandbox/cs-wt/q"; echo q > "$sandbox/cs-wt/q/only-branch.txt"
+  awk '{ print } /^  outside area:/ { print "  outside area: q/only-branch.txt" }' "$sandbox/cs-wt/docs/plans/plan_x.md" > "$sandbox/cs-wt/plan.tmp" && mv "$sandbox/cs-wt/plan.tmp" "$sandbox/cs-wt/docs/plans/plan_x.md"
+  expect "Ignore outside area lines added only in the row worktree" 0 "[]" sh -c '"$1" --root "$2" R1 --state-dir "$3" | jq -c ".listed_outside"' _ "$cs" "$sandbox/cs-wt" "$sandbox/st"
+  git -C "$sandbox/cs-wt" add -A && git -C "$sandbox/cs-wt" -c user.name=t -c user.email=t@t commit -q -m "branch plan edit"
+  expect "Ignore outside area lines committed on --head" 0 "[]" sh -c '"$1" --root "$2" R1 --base "$3" --head cs-wt --state-dir "$4" | jq -c ".listed_outside"' _ "$cs" "$d" "$base" "$sandbox/st"
+  awk '{ print } /^  outside area:/ { print "  outside area: q/only-branch.txt" }' "$d/docs/plans/plan_x.md" > "$d/plan.tmp" && mv "$d/plan.tmp" "$d/docs/plans/plan_x.md"
+  expect "Read outside area lines from the target plan in the main worktree" 0 '["q/only-branch.txt"]' sh -c '"$1" --root "$2" R1 --base "$3" --head cs-wt --state-dir "$4" | jq -c ".listed_outside"' _ "$cs" "$d" "$base" "$sandbox/st"
+  git -C "$d" checkout -q -- docs/plans/plan_x.md
   git -C "$d" worktree remove --force "$sandbox/cs-wt"; git -C "$d" branch -q -D cs-wt
   "$rsh" --state-dir "$sandbox/st" set R1 worktree="$d"
 
@@ -574,6 +594,9 @@ PHRASES
   expect "Autopilot links to the work skill" 0 "" grep -qF '../work/SKILL.md' "$ap"
   expect "Autopilot tells planners when and how to write a verify scenario" 0 "" grep -qF "$verify_rule" "$ap"
   expect "Work tells executors when and how to write a verify scenario" 0 "" grep -qF "$verify_rule" "$work"
+  local deep_rule='A scenario that starts from a deep state names the prepared state (seed data, saved state or URL), and rules and long progressions belong in end-to-end tests.'
+  expect "Autopilot tells planners how to handle a deep starting state" 0 "" grep -qF "$deep_rule" "$ap"
+  expect "The review README tells planners how to handle a deep starting state" 0 "" grep -qF "$deep_rule" "$qa_readme"
   expect "The review README gives a good verify scenario" 0 "" grep -qF -- '- Good scenario — `— verify: ' "$qa_readme"
   expect "The review README gives a bad verify scenario" 0 "" grep -qF -- '- Bad scenario — `— verify: ' "$qa_readme"
   expect "The review README explains the verdict for a vague scenario" 0 "" grep -qF 'QA reports `blocked` and the review ends in `ERROR`' "$qa_readme"
@@ -596,6 +619,8 @@ PHRASES
   expect "Treat exit 31 as waiting for an occupied slot" 0 "" grep -qF 'A busy executor (dispatch exit 31) also means wait' "$ap"
   expect "Failed and PR-pending rows do not occupy a slot" 0 "" grep -qF 'awaiting FAIL fixes or pr-pending release their executor' "$ap"
   expect "Include the interruption recovery procedure" 0 "" grep -qF 'interrupted status `interrupted`' "$ap"
+  expect "SETUP documents indented outside area lines" 0 "" grep -qF 'indented `outside area:' "$here/../SETUP.md"
+  expect "Autopilot skill mentions indented outside area lines" 0 "" grep -qF 'indented `outside area:` line below the row' "$ap"
 }
 
 t_manifests() {
