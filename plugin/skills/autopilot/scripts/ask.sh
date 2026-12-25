@@ -69,15 +69,43 @@ out=$(cd "$out" && pwd -P)
 
 argv=()
 while IFS= read -r t; do
-  if [ "$t" = "{prompt}" ]; then argv+=("$(cat "$qf")"); continue; fi
+  if [ "$t" = "{prompt}" ]; then prompt_index=${#argv[@]}; argv+=("$(cat "$qf")"); continue; fi
   t="${t//\{model\}/$model}"; t="${t//\{effort\}/$effort}"; t="${t//\{wt\}/$root}"; t="${t//\{out\}/$out}"
+  [ "$t" != --settings ] || settings_index=$((${#argv[@]} + 1))
   argv+=("$t")
 done <<EOF
 $(printf '%s\n' "$tpl" | xargs -n1 printf '%s\n')
 EOF
 
-(cd "$root" && "$here/ap-run.sh" --out "$out/run" --split "$secs" -- "${argv[@]}") > "$out/ap-run.txt" 2>&1
-rc=$?
+if [ "$tool" = agy ]; then
+  if [ -n "${settings_index:-}" ]; then
+    commands=$(jq -r '[.permissions.allow[]? | select(startswith("command(")) | .[8:-1]] | join(", ")' <<< "${argv[$settings_index]}")
+    [ -z "$commands" ] || argv[$prompt_index]+=$'\n\nAvailable shell commands: '"$commands."
+  fi
+  argv[$prompt_index]+=$'\nFiles outside the working directory can be read with cat, not with the file reading tool.'
+fi
+
+for attempt in 1 2; do
+  (cd "$root" && "$here/ap-run.sh" --out "$out/run" --split "$secs" -- "${argv[@]}") > "$out/ap-run.txt" 2>&1
+  rc=$?
+  [[ "$tool" == agy && "$tpl" == *"--output-format stream-json"* ]] || break
+  # A response before the refused tool can be just a progress update.
+  refused=$(jq -rs '
+    .[-1].result as $r | select($r.denied_actions | length > 0) |
+    reduce .[].step_update as $s ({};
+      if $s.step_type == "tool" then {params: $s.tool_info.parameters}
+      elif $s.step_type == "agent_response" then
+        .done = ($s.state == "DONE") | .text = (.text or (($s.text_delta // "") | test("\\S")))
+      else . end) |
+    select((.done and .text and (($r.response // "") | test("\\S"))) | not) |
+    .params.CommandLine // .params.Path // $r.denied_actions[-1].action // "unknown action"
+  ' "$out/run/output" 2>/dev/null)
+  [ -n "$refused" ] || break
+  refused=$(printf '%s\n' "$refused" | "$here/redact.sh") || exit 1
+  echo "ask: agy refused: $refused" >&2
+  [ "$attempt" = 1 ] || exit 1
+  argv[$prompt_index]+=$'\n\nThe previous request was denied this action: '"$refused"
+done
 case "$res" in
   file:*) ans=$(cat "$out/${res#file:}" 2>/dev/null) ;;
   json:*) ans=$(jq -r "${res#json:}" "$out/run/output" 2>/dev/null) ;;
