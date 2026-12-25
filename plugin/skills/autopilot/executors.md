@@ -13,8 +13,8 @@
 - For Claude (20), pass dispatch's model and effort unchanged to Agent's `model` and `effort`. Avoid `isolation: "worktree"`.
 - Use only executor and advisory tools and models from `scripts/models.sh table`. Change the model table only through [model replacement](#model-replacement).
 - Run each new executor CLI to verify it propagates dispatch's commit protection environment to its shell.
-- Limit writes to the row worktree and tests to the brief's test section and row acceptance. Deny irreversible commands, external effects and secret reads. `executors.tsv` defines per-tool permission lists. If port or browser tests are blocked, ask whether to add those test commands to configuration.
-- Missing or `off` `codex rules` removes this repository's global rules file before Codex dispatch. Per-command approval or sandbox limits may block port and browser tests. With `on`, prefix rules for `check`, `full check` and `docs check` apply across projects. Exclude `executor tests`, `baseline tests` and row acceptance from these rules. Only the main agent runs full checks.
+- Limit writes to the row worktree and tests to the brief's test section and row acceptance. Deny irreversible commands, external effects and secret reads. `executors.tsv` defines per-tool permission lists.
+- Dispatch lists the commands an executor could not run (`ALICE_NOT_RUN` lines in its final text). Review each one and run it in the row worktree, unless the PR checks cover it. For Claude, read these lines in the agent's report. The header of `executors.tsv` records what the Codex sandbox itself blocks. Codex's automatic reviewer can approve a blocked command, which then runs outside the sandbox. Only the main agent runs full checks.
 
 ## Model replacement
 

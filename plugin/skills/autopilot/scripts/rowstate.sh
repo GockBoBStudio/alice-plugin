@@ -14,6 +14,7 @@
 #                                 Prior head, reviews, check_fails, session, pending and other attempt fields are cleared.
 #     unset <row> <field>...       Remove fields such as a finished pid or old session. Keep row and folded.
 #     fold <row> <from> <to>       Append stdin lines of folded commits to .folded (changeset.sh).
+#     clear-cache <row>           Remove the row's executor tool cache, runs/<row>/cache beside the state directory.
 #     check <row>                 Print one schema or required-field issue per line. Exit 10 if any issues are found.
 # Write to a temporary file in the same directory and rename it into place. spec defines the schema.
 main() {
@@ -87,7 +88,7 @@ while [ $# -gt 0 ]; do
     *) break ;;
   esac
 done
-[ $# -ge 1 ] || die "Usage: rowstate.sh [--root <dir>] [--state-dir <dir>] dir|fields|rows|exists|get|set|begin|unset|fold|check ..."
+[ $# -ge 1 ] || die "Usage: rowstate.sh [--root <dir>] [--state-dir <dir>] dir|fields|rows|exists|get|set|begin|unset|fold|clear-cache|check ..."
 cmd="$1"; shift
 
 if [ -z "$state_dir" ] && [ "$cmd" != fields ]; then
@@ -193,6 +194,12 @@ case "$cmd" in
     commits=$(jq -Rn '[inputs | select(length > 0)]')
     atomic "$f" jq --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg from "$2" --arg to "$3" --argjson commits "$commits" \
       '.folded = ((.folded // []) + [{at: $at, from: $from, to: $to, commits: $commits}])' "$f" ;;
+  clear-cache)
+    [ $# -eq 1 ] || die "Usage: clear-cache <row>"
+    f=$(file_of "$1") || exit 2
+    f="$(dirname "$state_dir")/runs/$1/cache"
+    # Go writes its module cache read-only.
+    [ ! -d "$f" ] || { chmod -R u+w "$f" && rm -rf "$f"; } || die "Could not remove $f" ;;
   check)
     [ $# -eq 1 ] || die "Usage: check <row>"
     f=$(file_of "$1"); [ -f "$f" ] || die "State file $f is missing"

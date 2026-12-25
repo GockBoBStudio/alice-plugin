@@ -682,7 +682,9 @@ t_abort() {
 
   # --park saves uncommitted and untracked changes while keeping branch commits.
   mkdir -p "$w/park"; echo "parked new file" > "$w/park/new.txt"
+  mkdir -p "$sandbox/abst/runs/R1/cache"
   expect "Park the row" 0 "Parked" "$ab" --root "$w" --state-dir "$sd" R1 --park
+  expect "Parking removes the row's tool cache" 1 "" test -e "$sandbox/abst/runs/R1/cache"
   expect "Parking keeps the branch tip" 0 "$c1" git -C "$w" rev-parse HEAD
   ref=$(git -C "$d" for-each-ref --format='%(refname)' refs/autopilot/wip/R1/ | head -1)
   expect "Parking saves untracked files in the WIP ref" 0 "parked new file" git -C "$d" show "$ref:park/new.txt"
@@ -1097,11 +1099,13 @@ SH
   expect "A human-merge timeout leaves the row state intact" 0 "hold-decision" $rsh get P2 status
   expect "Reject a nonnumeric human-merge timeout" 2 "--timeout requires seconds" "$p" --root "$d" --state-dir "$sd" wait P2 --until-merged --timeout 5m
   m=$(gh_merge "$o" ap-P2) || { echo "FAIL Could not simulate the remote merge"; fails=$((fails+1)); return; }
+  mkdir -p "$sandbox/prst/runs/P2/cache"
   local audit_section=$'#### Comment audit findings\n\n| C1 | standards |  | Remove a redundant comment | P2.txt:1 |'
   pr_view MERGED "$tip" "[$(vc C9 FAIL "$om" none "$audit_section"), $(vc C10 ESCALATE "$tip" none 'Human decision')]" "$m" ap-P2
   expect "Print first-review audit findings after a human merge" 0 "| C1 | standards |  | Remove a redundant comment | P2.txt:1 |" "$p" --root "$d" --state-dir "$sd" wait P2 --until-merged --interval 0
   expect "Waiting until merge updates main to the merge commit" 0 "$m" git -C "$d" rev-parse main
   expect "Waiting until merge removes the P2 worktree" 0 "" test ! -d "$d-P2"
+  expect "Waiting until merge removes the P2 tool cache" 1 "" test -e "$sandbox/prst/runs/P2/cache"
   expect "A completed row exits 0 immediately" 0 "already complete" "$p" --root "$d" --state-dir "$sd" wait P2 --until-merged --interval 0
   # sync picks up a merge that happened while the session was closed.
   $rsh set P2 status=hold-decision

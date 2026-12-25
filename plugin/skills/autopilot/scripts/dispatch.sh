@@ -52,13 +52,14 @@
 #   On TERM, INT or HUP, stop ap-run.sh and its process group and record the signal, timestamp and any recovered executor session.
 #   ap-status.sh shows the interrupted row; dispatch.sh <row> --fix <instructions> can continue the same session.
 #   AUTOPILOT_EXECUTOR and AUTOPILOT_ROW let project checks recognize executor runs.
-#   Before Codex dispatch, sync allow rules via exec-tests.sh codex-rules. A rules update failure does not stop dispatch.
+#   Templates with {cache} get a tool cache directory for the row, runs/<row>/cache, kept across its runs until the row finishes or is aborted.
 # Record status, branch, worktree, base, executor and started_at. Store pid while running and session on completion.
 #   Use rowstate.sh begin for a new attempt so earlier head, reviews, check_fails, session and pending fields are cleared.
 #   Keep the original base for changeset.sh to detect executor commits.
 # A shell executor has finished when the last line of its final text is the completion marker that brief.sh asks for.
 #   If a run exits 0 without the marker and reports refused actions, resume its session once with a prompt naming them.
 #   The resumed run gets its own <timestamp>-<executor>-resume directory and a full "time limit".
+# After any shell run, list the commands its final text marks with ALICE_NOT_RUN. They do not change the exit code.
 # Exit 0 when the executor exits 0 and has finished.
 #      1 for executor failure (including timeout 142) or a run without the completion marker, after any resume.
 #        Report the reason and the refused commands or paths if available.
@@ -116,6 +117,7 @@ state_dir=$(rs dir) || exit 2
 main_wt=$(git -C "$root" worktree list --porcelain | awk '/^worktree /{ print substr($0, 10); exit }')
 [ -n "$main_wt" ] || die "Could not find the main worktree"
 runs="$(dirname "$state_dir")/runs/$row"
+cache="$runs/cache"
 hooks="$skill/executor-githooks"
 lock="$(dirname "$state_dir")/dispatch.lock"
 ledger="$(dirname "$state_dir")/run-rows"
@@ -493,10 +495,6 @@ $cmds
 EOF
   printf '%s' "$out"
 }
-codex_rules() {
-  case "$(basename "${argv[0]}")" in codex) ;; *) return 0 ;; esac
-  "$here/exec-tests.sh" --root "$main_wt" codex-rules "$@" || echo "dispatch: Could not update Codex check rules. Continuing dispatch." >&2
-}
 allow_tests=$(allow_rules "executor tests" " *") || exit 2
 allow_tests="$allow_tests$(allow_rules "baseline tests" "*")" || exit 2
 # Add the row's acceptance command only to agy's allowlist.
@@ -509,7 +507,7 @@ build_argv() { # <template> <output directory>
   while IFS= read -r t; do
     if [ "$t" = "{prompt}" ]; then argv+=("$(cat "$prompt")"); continue; fi
     t="${t//\{model\}/$model}"; t="${t//\{effort\}/$effort}"; t="${t//\{wt\}/$root}"
-    t="${t//\{out\}/$o}"; t="${t//\{session\}/$session}"; t="${t//\{allow_tests\}/$allow_tests}"
+    t="${t//\{out\}/$o}"; t="${t//\{cache\}/$cache}"; t="${t//\{session\}/$session}"; t="${t//\{allow_tests\}/$allow_tests}"
     argv+=("$t")
   done <<EOF
 $(printf '%s\n' "$tpl" | xargs -n1 printf '%s\n')
@@ -550,7 +548,6 @@ if [ "$dry" -eq 1 ]; then
     printf 'Command (worktree %s):' "$root"
     for a in "${argv[@]}"; do case "$a" in *$'\n'*) printf ' <prompt, %s bytes>' "$(printf '%s' "$a" | wc -c | tr -d ' ')" ;; *) printf ' %q' "$a" ;; esac; done
     echo
-    codex_rules --dry-run 2>&1
   fi
   echo "== Prompt"
   cat "$prompt"
@@ -616,8 +613,8 @@ if [ "$tpl" = "-" ]; then
   exit 20
 fi
 
+case "$tpl" in *"{cache}"*) mkdir -p "$cache" && cache=$(cd "$cache" && pwd -P) || die "Could not create $cache" ;; esac
 build_argv "$tpl" "$out"
-codex_rules
 # read_session extracts a session ID from the configured executor output, including partial output after interruption.
 read_session() {
   case "$s_spec" in
@@ -698,7 +695,7 @@ claimed=1
 rs unset "$row" interrupted >/dev/null 2>&1 || true
 release_lock
 run_executor
-text=$(final_text); refused=$(refused_actions)
+text=$(final_text); refused=$(refused_actions); said="$text"
 if [ "$rc" -eq 0 ] && ! finished "$text" && [ -n "$refused" ] && [ -n "$new_sess" ] && [ "$t_resume" != "-" ]; then
   echo "dispatch: Executor $executor stopped at a refused action: $refused. Resuming session $new_sess once."
   mode=resume; session="$new_sess"; out="$out-resume"; prompt="$out/prompt.md"
@@ -706,7 +703,15 @@ if [ "$rc" -eq 0 ] && ! finished "$text" && [ -n "$refused" ] && [ -n "$new_sess
   printf 'Your last turn ended when this action was refused: %s\nContinue row %s without it. The brief still applies.\n' "$refused" "$row" > "$prompt" || die "Could not write $prompt"
   build_argv "$t_resume" "$out"
   run_executor
-  text=$(final_text); again=$(refused_actions); refused="${again:-$refused}"
+  text=$(final_text); again=$(refused_actions); refused="${again:-$refused}"; said="$said"$'\n'"$text"
+fi
+# Accept a list marker, emphasis or backticks around the line, and backticks around the command.
+not_run=$(printf '%s\n' "$said" | tr -d '\r' | sed -nE '
+  s/^[[:space:]]*(([-*]|[0-9]+[.)])[[:space:]]+)?//; s/[[:space:]]+$//; s/^\*\*(ALICE_NOT_RUN:.*)\*\*$/\1/; s/^`(ALICE_NOT_RUN:.*)`$/\1/
+  /^ALICE_NOT_RUN:/ { s/^ALICE_NOT_RUN:[[:space:]]*//; s/^`([^`]*)`$/\1/; /./p; }' | awk '!seen[$0]++')
+if [ -n "$not_run" ]; then
+  echo "dispatch: $executor could not run these commands. Review each one, then run it in $root unless the PR checks cover it:"
+  printf '%s\n' "$not_run" | sed 's/^/- /'
 fi
 if [ "$rc" -ne 0 ]; then
   echo "dispatch: Executor $executor exited $rc ($(sed -n 2p "$out/exit" 2>/dev/null))${refused:+, permission denied (denied_actions: $refused)}. If its result is unusable, run abort-row.sh and use --skip $executor for the next executor."

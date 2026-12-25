@@ -34,6 +34,20 @@ t_dispatch-run() {
   FAKE_OUT=progress expect "Codex progress text without the marker last exits 1" 1 "does not end with ALICE_DONE" dp R5 --quota-json "$(quota codex)"
   dpreset
   FAKE_OUT=early expect "A marker followed by more text exits 1" 1 "does not end with ALICE_DONE" dp R5 --skip codex --quota-json "$(quota grok)"
+  dpreset
+  FAKE_OUT=notrun expect "List the commands Codex could not run" 0 "unless the PR checks cover it:
+- npx playwright test a.spec.ts
+- ps -ax
+- flutter test" dp R5 --quota-json "$(quota codex)"
+  dpreset
+  FAKE_OUT=notrun expect "List them from a JSON result too" 0 "- npx playwright test a.spec.ts
+- ps -ax
+- flutter test" dp R5 --skip codex --quota-json "$(quota grok)"
+  dpreset
+  FAKE_OUT=notrun-progress expect "List them for an unfinished run" 1 "- ps -ax" dp R5 --quota-json "$(quota codex)"
+  dpreset
+  dp R5 --quota-json "$(quota codex)" > "$sandbox/allrun" 2>&1
+  expect "Print no list when every command ran" 1 "" grep -qF "could not run these commands" "$sandbox/allrun"
   # An agy run that a refused action ended resumes its session once.
   local runs_of='ls "$1"/agy.* | grep -vc "\.prompt$"'
   fresh() { dpreset; rm -f "$sandbox/fakelog"/agy.*; }
@@ -46,6 +60,8 @@ t_dispatch-run() {
   rm -f "$hold"; wait "$bg"; l=$?
   expect "A refused run that finishes after one resume exits 0" 0 "" test "$l" = 0
   expect "Resume the refused run in the same session" 0 "resume conv-agy-1" cat "$sandbox/recovers"
+  expect "Keep the commands listed before the resume" 0 "
+- ps -ax" cat "$sandbox/recovers"
   expect "The refused run launches twice" 0 "2" sh -c "$runs_of" _ "$sandbox/fakelog"
   expect "Clear PID after a resumed run" 1 "" "$here/rowstate.sh" --state-dir "$st" get R5 pid
   fresh
@@ -1366,9 +1382,11 @@ t_merge() {
   # An unchanged target goes straight to stamp verification, merge, and cleanup.
   mr_row "$d" "$sd" R1 || { echo "FAIL Could not set up R1"; fails=$((fails+1)); return; }
   tip=$(git -C "$d" rev-parse srd-R1); runs=$(runs_of "$cr")
+  mkdir -p "$sandbox/mrst/runs/R1/cache"
   expect "Skip integration when the target is unchanged" 0 "② The target is unchanged" "$mr" --root "$d" --state-dir "$sd" R1
   expect "The reviewed tip is the second parent of the merge" 0 "$tip" git -C "$d" rev-parse main^2
   expect "Row status is done" 0 "done" $rsh get R1 status
+  expect "Merging removes the row's tool cache" 1 "" test -e "$sandbox/mrst/runs/R1/cache"
   expect "Remove the merged row branch" 1 "" git -C "$d" rev-parse -q --verify refs/heads/srd-R1
   expect "Remove the merged row worktree" 1 "" test -d "$d-R1"
   if [ "$(runs_of "$cr")" = "$runs" ]; then echo "ok   An unchanged target reuses the check"; else echo "FAIL Merge reran the check without target integration"; fails=$((fails+1)); fi

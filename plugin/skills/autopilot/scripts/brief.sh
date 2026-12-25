@@ -7,7 +7,7 @@
 # grouped under ### headings. Include the plan row, its indented metadata and section, paths cited there,
 # and "executor tests" and "baseline tests". The main agent runs "check" and "full check".
 # work_rules defines the shared Working rules section covering design, intent checks, scope, comments, reporting
-# and the completion marker that dispatch.sh looks for.
+# and the lines dispatch.sh looks for: commands the executor could not run and the completion marker.
 # Read Work procedure from plugin/skills/work/executor.md and Principles from the selected kind and the shared TSV group.
 # Include the principle bodies without front matter and record all their sources.
 # Keep the existing row/plan header and per-source SHA-256 metadata. Paths are relative to the root unless outside it.
@@ -136,6 +136,7 @@ work_rules() {
 - Never commit, push or merge. Leave changes in the working tree.
 - Keep limitations and follow-ups in the report and out of comments.
 - Report: changed files, decisions with proposed tiers (T1, T2 or T3 each), remaining work and reasons, tests and results, pending decisions and options.
+- Commands not run: For each test or acceptance command you could not run, put `ALICE_NOT_RUN: <exact command>` on its own line in the final report, before the completion line. dispatch.sh lists them for the main agent.
 - Completion: End the final report with `ALICE_DONE` alone on the last line. dispatch.sh counts a run without it as unfinished.
 EOF
 }
@@ -313,7 +314,7 @@ else
   printf -- '- Run only the tests that exercise your diff and the row acceptance command.\n'
 fi
 [ -z "$base_tests" ] || printf -- '- Always run before finishing regardless of the diff (`baseline tests`): %s.\n' "$(cmd_list "$base_tests")"
-[ -z "$exec_tests$base_tests" ] || printf -- '- Run the listed tests exactly as written, without leading `cd` or `&&`, pipes or redirections. Executor permissions allow only these forms. Sandboxed executors can run only these commands outside the sandbox for port and browser tests.\n'
+[ -z "$exec_tests$base_tests" ] || printf -- '- Run the listed tests exactly as written, without leading `cd` or `&&`, pipes or redirections. Some executors allow only these forms.\n'
 printf -- '- Do not run full checks. The main agent runs them one at a time.\n'
 printf '\n## Working rules\n'
 work_rules
