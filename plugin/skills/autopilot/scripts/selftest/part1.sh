@@ -573,6 +573,9 @@ PHRASES
   expect "Autopilot links to the work skill" 0 "" grep -qF '../work/SKILL.md' "$ap"
   expect "Autopilot tells planners when and how to write a verify scenario" 0 "" grep -qF "$verify_rule" "$ap"
   expect "Work tells executors when and how to write a verify scenario" 0 "" grep -qF "$verify_rule" "$work"
+  local deep_rule='A scenario that starts from a deep state names the prepared state (seed data, saved state or URL), and rules and long progressions belong in end-to-end tests.'
+  expect "Autopilot tells planners how to handle a deep starting state" 0 "" grep -qF "$deep_rule" "$ap"
+  expect "The review README tells planners how to handle a deep starting state" 0 "" grep -qF "$deep_rule" "$qa_readme"
   expect "The review README gives a good verify scenario" 0 "" grep -qF -- '- Good scenario — `— verify: ' "$qa_readme"
   expect "The review README gives a bad verify scenario" 0 "" grep -qF -- '- Bad scenario — `— verify: ' "$qa_readme"
   expect "The review README explains the verdict for a vague scenario" 0 "" grep -qF 'QA reports `blocked` and the review ends in `ERROR`' "$qa_readme"

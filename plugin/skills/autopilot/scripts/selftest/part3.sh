@@ -1650,6 +1650,31 @@ EOF
   expect "Mask the report in gate.json and keep it valid JSON" 0 "Login shows [REDACTED] [REDACTED]|KEY=[REDACTED] is visible" jq -r '.qa | "\(.summary)|\(.findings[0].claim)"' "$o/gate-linux/gate.json"
   expect "Mask the app log in the gate artifact" 0 "API_TOKEN=[REDACTED]" cat "$o/gate-linux/qa/app.log"
   expect "No planted secret remains in the gate artifact or the step log" 1 "" grep -rl plantedValue "$o/gate-linux" "$sandbox/qa-secret.log"
+  local fc="$sandbox/fake-browser" gb="$sandbox/ghs-qa-browser"
+  mkdir -p "$fc/chromium"; cp "$fx/curl" "$fc/curl"
+  printf '#!/bin/bash\n' > "$fc/chromium/chrome"
+  printf '#!/bin/bash\necho 1.0.0\n' > "$fc/npm"
+  printf '#!/bin/bash\necho "Install location: %s"\n' "$fc/chromium" > "$fc/npx"
+  cat > "$fc/claude" <<'EOF'
+#!/bin/bash
+cat > "$FAKE_SEEN/prompt"
+printf '%s\n' "$@" > "$FAKE_SEEN/args"
+while [ $# -gt 0 ]; do [ "$1" != --mcp-config ] || cp "$2" "$FAKE_SEEN/mcp.json"; shift; done
+echo '{"structured_output":{"result":"ok","summary":"Done","findings":[],"shots":[]}}'
+EOF
+  chmod +x "$fc/chromium/chrome" "$fc/npm" "$fc/npx" "$fc/claude"
+  rm -rf "$gb"; cp -R "$o/gate-linux" "$gb"
+  jq '.qa = {state: "pending", scenario: "Drag the card", setup: "sleep 30", url: "http://127.0.0.1:1/", limit: 100}' "$gb/gate.json" > "$gb/q.t" && mv "$gb/q.t" "$gb/gate.json"
+  expect "Browser QA runs through the default Claude command" 0 "QA ok" env PATH="$fc:$PATH" FAKE_SEEN="$fc" ALICE_QA_NO_X=1 "$qa" --dir "$pv" --gate "$gb"
+  expect "Tell Claude a time below the hard limit" 0 "You have 90 seconds." cat "$fc/prompt"
+  expect "Start the browser with coordinate mouse tools" 0 "true" jq -e '.mcpServers.playwright.args | index("--caps") as $i | $i != null and .[$i + 1] == "vision"' "$fc/mcp.json"
+  expect "Allow separate browser mouse press, move and release" 0 "3" grep -cxE 'mcp__playwright__browser_mouse_(down|move_xy|up)' "$fc/args"
+  printf '#!/bin/bash\necho "$*" >> "%s/calls"\n' "$fc" > "$fc/xdotool"; chmod +x "$fc/xdotool"
+  scr() { env PATH="$fc:$PATH" DISPLAY=:qa-test "$here/../../review/github/qa-screen.sh" "$@"; }
+  scr press; scr move 30 40; scr release; scr press 3
+  expect "qa-screen.sh: press, move and release separately" 0 "mousedown 1|mousemove --sync 30 40|mouseup 1|mousedown 3" sh -c 'paste -sd "|" "$1"' _ "$fc/calls"
+  expect "qa-screen.sh: reject an unknown button" 2 "Button must be 1, 2 or 3" scr release 4
+  expect "qa-screen.sh: reject a move without two coordinates" 2 "move <x> <y>" scr move 5
   gates linux; rm -f "$sandbox/ghs-api-x"
   combine >/dev/null 2>&1
   expect "The comment says the screenshot was withheld" 0 'Screenshot `03-login.png` withheld' cat "$o/comment.md"
@@ -1666,6 +1691,23 @@ EOF
   gates linux
   expect "Blocked QA yields ERROR" 3 "Verdict ERROR" combine
   expect "Comment explains blocked QA" 0 "Interactive QA was blocked: No app window" cat "$o/comment.md"
+  rm -f "$sandbox/ghs-other-calls"
+  FAKE_REPLY='{"value":"PASS","note":"Code looks sound","reversible":true,"reversible_why":"","findings":[{"id":"S1","axis":"spec","block":false,"claim":"Save has no hint near the rate limit"}]}' \
+    expect "Blocked QA stays ERROR despite passing CI and reviewer PASS" 3 "Verdict ERROR" combine --merge-on-pass
+  expect "Blocked QA never merges" 1 "" grep "^pr merge" "$sandbox/ghs-other-calls"
+  expect "The comment shows review findings beside the blocked QA" 0 "| S1 | spec |  | Save has no hint near the rate limit |" cat "$o/comment.md"
+  expect "The comment reports blocked QA as a gate error with the reviewer note" 0 "- 게이트 오류: Interactive QA was blocked: No app window Reviewer: Code looks sound" cat "$o/comment.md"
+  FAKE_REPLY='{"value":"FAIL","note":"","reversible":true,"reversible_why":"","findings":[{"id":"S1","axis":"spec","block":true,"claim":"Save drops the record"}]}' \
+    expect "A review FAIL stays FAIL when QA is blocked" 1 "Verdict FAIL" combine
+  expect "The FAIL comment keeps the QA reason" 0 "No app window" cat "$o/comment.md"
+  FAKE_REPLY='{"value":"FAIL","note":"QA did not finish","reversible":true,"reversible_why":"","findings":[]}' \
+    expect "A FAIL without a blocking finding becomes ERROR when QA is blocked" 3 "Verdict ERROR" combine
+  FAKE_REPLY='{"value":"PASS","note":"","reversible":false,"reversible_why":"Drops a table","findings":[]}' \
+    expect "Blocked QA stays ERROR for an irreversible change" 3 "Verdict ERROR" combine
+  jq '.gates.accept.exit = 1' "$gs/linux/draft.json" > "$gs/q.t" && mv "$gs/q.t" "$gs/linux/draft.json"
+  expect "Failed acceptance is FAIL even when QA is blocked" 1 "Verdict FAIL" combine
+  jq '.gates.accept.exit = 0 | .prerequisite = "alice: missing prerequisite: device"' "$gs/linux/draft.json" > "$gs/q.t" && mv "$gs/q.t" "$gs/linux/draft.json"
+  expect "Blocked QA stays ERROR with a missing prerequisite" 3 "Verdict ERROR" combine
   run gate --platform linux >/dev/null 2>&1
   expect "A malformed Claude reply records a QA error with exit 0" 0 "" qrun '{"result":"unrecognized"}'
   gates linux
