@@ -14,7 +14,7 @@ Parenthetical cases are examples. For other cases consider reversibility, intent
 ## 0. Start while the user is present
 
 1. Split large rows. Specify `area:` on every row, including shared changes such as versions, generated files and goldens. Use `depends: none` only when clearly independent of earlier results.
-   - When the project has `qa setup`, every row that changes what users see must include `— verify: <scenario>` with concrete steps and an observable expected result.
+   - When the project has `qa setup`, every row that changes what users see must include `— verify: <scenario>` with concrete steps and an observable expected result. A scenario that starts from a deep state names the prepared state (seed data, saved state or URL), and rules and long progressions belong in end-to-end tests.
    - Run `scripts/plan-lint.sh`. Acceptance is mandatory. Outside docs and plans, commands like `true` or `:` that verify no behavior are rejected. Matching the configured `check` only warns. In that case verify the check gained a test covering changed behavior or that refactoring preserved behavior.
 2. Ask once if the `## autopilot` section is missing.
 3. Ask about remaining T1 candidates (§1) via `AskUserQuestion` in groups of four. Record answers under each row as `decision:`. If the user skips assessment, mark candidates `hold-decision(<question>)`. Identify unattended commands missing from the allowlist.
