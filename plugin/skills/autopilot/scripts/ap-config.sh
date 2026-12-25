@@ -17,7 +17,6 @@ spec_rows() {
 plan files	required	Root-relative glob. Under ## Rows use `- [ ] [hold-decision(reason) or hold-blocked(reason) ]ID goal — accept: command|human: …|cost: … — depends: IDs|none`. Reserve none for an empty dependency list. Remove finished rows.	docs/plans/plan_*.md
 check	required	Single-line pass/fail command for the main agent only.	make verify
 full check	optional	Check including integration tests, used with --full or when required by the stamp.	make verify-full
-codex rules	optional	on or off (default off). Generate global Codex allow rules for check, full check and docs check.	on
 executor tests	optional	Semicolon-separated test command prefixes for changed packages. Exclude full checks and general shell commands.	go test; flutter test
 baseline tests	optional	Semicolon-separated exact commands executors always run before finishing.	go test ./internal/repocheck -count=1 -run '^TestRatchet$'
 needs full	optional	Command taking <base>. Print integration paths that changed. Output or failure requires full check.	scripts/verify-stamp.sh needs-full <base>
@@ -70,7 +69,7 @@ valid() {
           [[ "$v" =~ $pattern ]] ;;
       esac ;;
     "time limit"|"check target"|"qa timeout"|"max rows"|"max parallel") case "$v" in *[!0-9]*) return 1 ;; esac; [ "$v" -gt 0 ] ;;
-    "codex rules"|"parallel"|"serial prs"|"submit audit") [ "$v" = "on" ] || [ "$v" = "off" ] ;;
+    "parallel"|"serial prs"|"submit audit") [ "$v" = "on" ] || [ "$v" = "off" ] ;;
     "review env") [ "$v" = "local" ] || [ "$v" = "github-pr" ] ;;
     "quota unknown") [ "$v" = "allow" ] || [ "$v" = "hold" ] ;;
     "check runs") printf '%s;' "$v" | awk 'BEGIN { RS = ";" } { gsub(/^[ \t\n]+|[ \t\n]+$/, "") } $0 == "" { bad = 1 } END { exit bad || NR == 0 }' ;;

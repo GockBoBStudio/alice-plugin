@@ -83,7 +83,7 @@ Tool and model choices vary by person and machine. Configure `claude`, `codex`, 
 
 ## Data & privacy
 
-Alice uses Claude only by default. When enabled in the model table, Codex (`codex`), Antigravity (`agy`), Grok via Cursor (`grok`, run by `cursor-agent`), and custom tools can receive project data. The selected executor receives the row brief and can read files and Git diffs in its worktree. Enabled advisory tools receive the consultation or adversarial review prompt and can read repository files and diffs within their CLI permissions. The adversarial review prompt identifies the worktree and diff range.
+Alice uses Claude only by default. When enabled in the model table, Codex (`codex`), Antigravity (`agy`), Grok via Cursor (`grok`, run by `cursor-agent`), and custom tools can receive project data. The selected executor receives the row brief and can read files and Git diffs in its worktree. Codex executors run commands in a sandbox that limits file writes but allows internet and Docker access. Codex's automatic reviewer can approve running a blocked command outside the sandbox. Enabled advisory tools receive the consultation or adversarial review prompt and can read repository files and diffs within their CLI permissions. The adversarial review prompt identifies the worktree and diff range.
 
 `/alice:init` asks for approval once before saving any non-Claude entries. The table applies to all projects using that local configuration. PR runners have their own settings.
 

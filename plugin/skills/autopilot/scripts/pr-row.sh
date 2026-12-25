@@ -196,7 +196,7 @@ finish() {
   wt=$(rs get "$r" worktree 2>/dev/null || true); br=$(rs get "$r" branch 2>/dev/null || true); ph=$(rs get "$r" pr_head 2>/dev/null || true)
   rs set "$r" status=done ${mc:+pr_merged="$mc"} || exit 2
   rs unset "$r" pid pid_start >/dev/null 2>&1 || true
-  "$here/exec-tests.sh" --root "$main_wt" ${state_dir:+--state-dir "$state_dir"} codex-rules --if-exists >/dev/null 2>&1 || true
+  rs clear-cache "$r" || true
   if [ -n "$ph" ] && ! git -C "$main_wt" merge-base --is-ancestor "$ph" HEAD 2>/dev/null; then
     say "Row $r: PR merged but head ${ph:0:12} is absent from $target. A squash or rebase merge may omit the Row: trailer. Keeping the worktree and branch."
     return 0
@@ -395,8 +395,6 @@ case "$cmd" in
     fi
     rs set "$row" status="pr-pending" pr="$pr" pr_head="$tip" head="$tip" || exit 2
     rs unset "$row" agent_at >/dev/null 2>&1 || true
-    # Remove the finished executor's acceptance command from Codex allow rules. Dispatch restores it if rework is needed.
-    "$here/exec-tests.sh" --root "$main_wt" ${state_dir:+--state-dir "$state_dir"} codex-rules --if-exists >/dev/null 2>&1 || true
     say "Start pr-row.sh wait $row in the background and end the turn. The command's exit reports the PR result."
     ;;
 

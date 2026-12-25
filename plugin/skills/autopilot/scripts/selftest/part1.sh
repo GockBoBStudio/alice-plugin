@@ -90,8 +90,8 @@ t_ap-config() {
   expect "Read an unquoted two-word key" 0 "3600" "$cfg" --root "$sandbox" time limit
   expect "Read the entire baseline test command" 0 "go test ./x -count=1 -run '^TestR$|^TestS$'; go -C server test ./y -count=1" "$cfg" --root "$sandbox" baseline tests
   mk -e 's/## autopilot/## autopilot\
-- `codex rules`: `예`/'
-  expect "The Codex rules setting only accepts on or off" 2 "" "$cfg" --root "$sandbox" --check
+- `submit audit`: `예`/'
+  expect "The submit audit setting only accepts on or off" 2 "" "$cfg" --root "$sandbox" --check
   # Reject empty commands in semicolon-separated executor and baseline test lists.
   local lk lv
   for lk in "baseline tests" "executor tests"; do
@@ -175,7 +175,7 @@ t_ap-config() {
   # Generate the key table from spec_rows even outside a repository, escaping pipes in cells.
   expect "--table works outside a repository" 0 "| Key | Requirement | Format | Example |" env -C "$sandbox" "$cfg" --table
   local k n=0 pat
-  for k in "plan files" check "full check" "codex rules" "executor tests" "baseline tests" "needs full" "preflight" branch merge "stamp check" "record status" "shrink baselines" "guardrails" cautions "intent diff" "t1 paths" "code paths" "docs check" "review levels" "time limit" "check target" parallel "max parallel" "max rows" "quota unknown" "review accounts" "serial prs" "submit audit" "sleep guard" "env setup" "env doctor" "review env" "check runs" "caps" "qa setup" "qa setup ios" "qa url" "qa timeout"; do
+  for k in "plan files" check "full check" "executor tests" "baseline tests" "needs full" "preflight" branch merge "stamp check" "record status" "shrink baselines" "guardrails" cautions "intent diff" "t1 paths" "code paths" "docs check" "review levels" "time limit" "check target" parallel "max parallel" "max rows" "quota unknown" "review accounts" "serial prs" "submit audit" "sleep guard" "env setup" "env doctor" "review env" "check runs" "caps" "qa setup" "qa setup ios" "qa url" "qa timeout"; do
     pat=$(printf '| \140%s\140 |' "$k")
     if "$cfg" --table | grep -qF -e "$pat"; then n=$((n+1)); else echo "FAIL Table is missing key $k"; fails=$((fails+1)); fi
   done
@@ -464,6 +464,7 @@ t_brief() {
   expect "Include working rules" 0 "" grep -qxF "## Working rules" "$out"
   expect "Include instructions for failed intent checks" 0 "" grep -qF "Never change checks or exception markers" "$out"
   expect "Include reporting requirements" 0 "" grep -qF "Report: changed files" "$out"
+  expect "Ask for the commands that could not run" 0 "" grep -qF 'put `ALICE_NOT_RUN: <exact command>` on its own line' "$out"
   expect "Ask for the completion marker" 0 "" grep -qF 'End the final report with `ALICE_DONE` alone on the last line' "$out"
   expect "Keep limitations and follow-ups in the report" 0 "" grep -qF "Keep limitations and follow-ups in the report and out of comments" "$out"
   expect "Omit the global CLAUDE.md" 1 "" grep -qF "Prefer a clear structure." "$out"
@@ -774,6 +775,11 @@ t_rowstate() {
   expect "set rejects an unknown schema field" 2 "Unknown schema field" "$rsh" --state-dir "$d" set R1 foo=1
   expect "Reject a path as a row ID" 2 "row ID" "$rsh" --state-dir "$d" set ../x status=in-progress
   expect "Only fold can write folded state" 2 "fold" "$rsh" --state-dir "$d" set R1 folded=x
+  mkdir -p "$sandbox/runs/R1/cache/mod" "$sandbox/runs/R1/log"; echo x > "$sandbox/runs/R1/cache/mod/f"; chmod a-w "$sandbox/runs/R1/cache/mod"
+  expect "clear-cache succeeds on a read-only tool cache" 0 "" "$rsh" --state-dir "$d" clear-cache R1
+  expect "clear-cache removes only the cache" 0 "log" ls "$sandbox/runs/R1"
+  expect "clear-cache accepts a row without a cache" 0 "" "$rsh" --state-dir "$d" clear-cache R1
+  expect "clear-cache rejects a path as a row ID" 2 "row ID" "$rsh" --state-dir "$d" clear-cache ..
   expect "Validate row state" 0 "" "$rsh" --state-dir "$d" check R1
   expect "rows" 0 "R1" "$rsh" --state-dir "$d" rows
   expect "Move the row to merge-pending" 0 "" "$rsh" --state-dir "$d" set R1 status="merge-pending"
@@ -1394,9 +1400,11 @@ end='ALICE_DONE\n'
 case "${FAKE_OUT:-}" in
   progress) end='ALICE_DONE comes after the tests\n' ;;
   early) end='ALICE_DONE\nStill running tests\n' ;;
+  notrun) end='- `ALICE_NOT_RUN: npx playwright test a.spec.ts`\nALICE_NOT_RUN: `ps -ax`\n1. **ALICE_NOT_RUN: flutter test**\nALICE_DONE\n' ;;
+  notrun-progress) end='ALICE_NOT_RUN: ps -ax\nStill working\n' ;;
   refused) refuse '{"CommandLine":"sed -n 1p a.txt"}' 'Looking\n'; exit 0 ;;
   continued) refuse '{"CommandLine":"sed -n 1p a.txt"}' 'Looking\nTrying cat\n' 1; exit 0 ;;
-  recovers) case " $* " in *" --conversation conv-agy-1 "*"sed -n 1p a.txt"*) ;; *) refuse '{"CommandLine":"sed -n 1p a.txt"}' 'Looking\n'; [ -z "${FAKE_HOLD:-}" ] || : > "$FAKE_HOLD"; exit 0 ;; esac ;;
+  recovers) case " $* " in *" --conversation conv-agy-1 "*"sed -n 1p a.txt"*) ;; *) refuse '{"CommandLine":"sed -n 1p a.txt"}' 'Looking\nALICE_NOT_RUN: ps -ax\n'; [ -z "${FAKE_HOLD:-}" ] || : > "$FAKE_HOLD"; exit 0 ;; esac ;;
   around) refuse '{"Path":"/outside/a b"}' 'Looking\nReport\nALICE_DONE\n'; exit 0 ;;
   deny|denyjson|denytext)
         [ "$FAKE_OUT" = denyjson ] || echo 'jetski: no output produced — a tool required the "read_file" permission that headless mode cannot prompt for, so it was auto-denied.' >&2
@@ -1453,124 +1461,38 @@ dpr() {
 lastlog() { ls -t "$sandbox/fakelog/$1".* 2>/dev/null | grep -v '\.prompt$' | head -1; }
 dpreset() { git -C "$sandbox/dp" reset -q --hard; git -C "$sandbox/dp" clean -fdq; }
 
-# Test executor and baseline command lists and Codex allow rules using stub commands.
+# Test executor and baseline command lists and agy allow rules.
 t_exec-tests() {
-  local et="$here/exec-tests.sh" b="$sandbox/et" tb fb nb f f2 real_codex c
-  real_codex=$(command -v codex 2>/dev/null || true)
-  rm -rf "$b"; mkdir -p "$b/tb" "$b/fb" "$b/x/app" "$b/y/app" "$b/home"
-  tb="$b/tb"; fb="$b/fb"
-  ln -s "$(command -v git)" "$tb/git"
-  printf '#!/bin/sh\nexit 0\n' > "$fb/codex"; chmod +x "$fb/codex"
-  nb="$tb:/usr/bin:/bin"            # No Codex
-  et_md() { # <directory> <executor tests> <baseline tests>: Omit settings with empty values.
-    { printf '# Stub project\n\n## autopilot\n- `check`: `fake-check all`\n'
-      [ -z "$2" ] || printf -- '- `executor tests`: `%s`\n' "$2"
-      [ -z "$3" ] || printf -- '- `baseline tests`: `%s`\n' "$3"; } > "$1/CLAUDE.md"
+  local et="$here/exec-tests.sh" b="$sandbox/et" asd="$sandbox/et/ast/rows" c
+  rm -rf "$b"; mkdir -p "$b/x/app/docs/plans" "$b/y/app"
+  et_md() { # <directory> <executor tests>: Omit the setting when empty.
+    { printf '# Stub project\n\n## autopilot\n- `plan files`: `docs/plans/plan_*.md`\n- `check`: `fake-check all`\n'
+      [ -z "$2" ] || printf -- '- `executor tests`: `%s`\n' "$2"; } > "$1/CLAUDE.md"
   }
-  ets() { local r="$1"; shift; env -u CODEX_HOME PATH="$fb:$nb" HOME="$b/home" "$et" --root "$r" "$@"; }
-  etc() { local r="$1" h="$2"; shift 2; env PATH="$fb:$nb" HOME="$b/home" CODEX_HOME="$h" "$et" --root "$r" "$@"; }
-  for f in x y; do git init -q "$b/$f/app" && git -C "$b/$f/app" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init; done
-  et_md "$b/x/app" "fake-unit run ;  ./tools/quick.sh --fast ; " "fake-unit run ./ratchet -only '^A\$|^B\$'; cd sub && fake-unit; fake-e2e > out.log; fake-lint | tee l; fake-int \$(pwd); other-tool lint"
+  ets() { local r="$1"; shift; "$et" --root "$r" "$@"; }
+  for c in x y; do git init -q "$b/$c/app" && git -C "$b/$c/app" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init; done
+  et_md "$b/x/app" "fake-unit run ;  ./tools/quick.sh --fast ; "
   # Split on semicolons, trim whitespace, and omit empty commands.
   expect "List commands one per line" 0 "fake-unit run
 ./tools/quick.sh --fast" ets "$b/x/app" list "executor tests"
-  et_md "$b/y/app" "" ""
+  et_md "$b/y/app" ""
   expect "Missing list key yields empty output" 0 "" ets "$b/y/app" list "executor tests"
-  expect "Codex rules default to off" 0 "" etc "$b/x/app" "$b/ch1" codex-rules
-  expect "Default settings create no rules directory" 0 "" test ! -e "$b/ch1/rules"
-  et_checks() {
-    printf '## autopilot\n- `codex rules`: `on`\n- `check`: `%s`\n' "$2" > "$1/CLAUDE.md"
-    [ -z "${3:-}" ] || printf -- '- `full check`: `%s`\n' "$3" >> "$1/CLAUDE.md"
-    [ -z "${4:-}" ] || printf -- '- `docs check`: `%s`\n' "$4" >> "$1/CLAUDE.md"
-  }
-  et_checks "$b/x/app" "fake-unit run" "./tools/quick.sh --fast" "fake-unit run ./ratchet -only '^A\$|^B\$'"
-  expect "Write Codex rules inside CODEX_HOME" 0 "$b/ch1/rules/alice-app-" etc "$b/x/app" "$b/ch1" codex-rules
-  f=$(ls "$b/ch1/rules/"alice-app-*.rules 2>/dev/null | head -1)
-  expect "Include the repository and eight hash digits in the rule filename" 0 "" sh -c 'basename "$1" | grep -qE "^alice-app-[0-9a-f]{8}\.rules$"' _ "$f"
-  expect "Codex rule header identifies the project" 0 "Source project: $(cd "$b/x/app" && pwd -P)" cat "$f"
-  expect "Codex rule header points to the source configuration" 0 "Edit the project settings instead" cat "$f"
-  expect "Write a prefix rule with argument tokens" 0 'prefix_rule(pattern=["fake-unit", "run"], decision="allow", justification="alice check: app")' cat "$f"
-  expect "Emit a rule for the full check" 0 'pattern=["./tools/quick.sh", "--fast"]' cat "$f"
-  expect "Keep single-quoted text in a docs check as one token" 0 'pattern=["fake-unit", "run", "./ratchet", "-only", "^A$|^B$"]' cat "$f"
-  expect "Leave no temporary rules file" 0 "1" sh -c 'ls -A "$1" | wc -l | tr -d " "' _ "$b/ch1/rules"
-  # Rewriting configuration removes old allow rules.
-  et_checks "$b/x/app" "fake-new go"
-  etc "$b/x/app" "$b/ch1" codex-rules >/dev/null 2>&1
-  expect "Overwrite with the new rules" 0 'pattern=["fake-new", "go"]' cat "$f"
-  expect "Remove obsolete rules" 1 "" grep -qF 'fake-unit' "$f"
-  # Repositories with the same name at different paths get separate rules files.
-  et_checks "$b/y/app" "fake-other check"
-  etc "$b/y/app" "$b/ch1" codex-rules >/dev/null 2>&1
-  expect "Keep separate rules for two projects" 0 "2" sh -c 'ls "$1"/alice-app-*.rules | wc -l | tr -d " "' _ "$b/ch1/rules"
-  expect "Preserve the other project's rules" 0 'pattern=["fake-new", "go"]' cat "$f"
-  # The row worktree resolves to the same rules file as the main repository.
-  git -C "$b/x/app" worktree add -q --detach "$b/x/wt" HEAD
-  expect "Use the main repository's rules from the row worktree" 0 "$f" etc "$b/x/wt" "$b/ch1" codex-rules
-  expect "Calls from the row worktree do not add a third file" 0 "2" sh -c 'ls "$1"/alice-app-*.rules | wc -l | tr -d " "' _ "$b/ch1/rules"
-  # --dry-run writes nothing.
-  et_checks "$b/x/app" "fake-dry x"
-  expect "Dry run shows rule contents" 0 'pattern=["fake-dry", "x"]' etc "$b/x/app" "$b/ch1" codex-rules --dry-run
-  expect "Dry run preserves rule files" 1 "" grep -qF 'fake-dry' "$f"
-  et_md "$b/x/app" "fake-unit run" ""
-  expect "Preview the off setting" 0 "" etc "$b/x/app" "$b/ch1" codex-rules --dry-run
-  expect "Preview leaves the old rules in place" 0 "" test -f "$f"
-  expect "Removing the setting removes the old rules" 0 "" etc "$b/x/app" "$b/ch1" codex-rules
-  expect "Remove only the main repository's rules" 0 "" test ! -e "$f"
-  expect "Keep the other project's rules" 0 "1" sh -c 'ls "$1"/alice-app-*.rules | wc -l | tr -d " "' _ "$b/ch1/rules"
-  # Default to ~/.codex when CODEX_HOME is unset.
-  et_checks "$b/x/app" "fake-unit run"
-  expect "Use ~/.codex/rules when CODEX_HOME is unset" 0 "$b/home/.codex/rules/alice-app-" ets "$b/x/app" codex-rules
-  # Skip writing rules when Codex is absent.
-  if PATH="$nb" command -v codex >/dev/null 2>&1; then
-    echo "Skip missing-Codex test because $nb contains Codex"
-  else
-    expect "Skip rule creation when Codex is missing" 0 "skipped (codex is missing from PATH)" env PATH="$nb" HOME="$b/home" CODEX_HOME="$b/ch2" "$et" --root "$b/x/app" codex-rules
-    [ ! -e "$b/ch2" ] && echo "ok   No files created without Codex" || { echo "FAIL Created $b/ch2 without Codex"; fails=$((fails+1)); }
-  fi
-  et_checks "$b/x/app" "fake-check all" "fake-full"
-  printf '%s\n' '- `plan files`: `docs/plans/plan_*.md`' '- `executor tests`: `fake-unit run`' '- `baseline tests`: `fake-base`' >> "$b/x/app/CLAUDE.md"
-  mkdir -p "$b/x/app/docs/plans"
   printf '%s\n' '## Rows' '- [ ] A1 Browser — accept: fake-e2e --browser — depends: none' '- [ ] A2 Check — accept: fake-check all --x — depends: none' \
-    '- [ ] A3 Metacharacters — accept: fake-a && fake-b — depends: none' '- [ ] A4 Done — accept: fake-done — depends: none' '- [ ] A5 Human — accept: human: Inspect it — depends: none' > "$b/x/app/docs/plans/plan_a.md"
-  local asd="$b/ast/rows"; rm -rf "$b/ast"
-  for c in A1 A2 A3 A5; do "$here/rowstate.sh" --state-dir "$asd" begin "$c" status=in-progress >/dev/null; done
-  "$here/rowstate.sh" --state-dir "$asd" begin A4 status="pr-pending" >/dev/null
-  expect "Allow only checks even with a row in progress" 0 "" etc "$b/x/app" "$b/ch1" --state-dir "$asd" codex-rules
-  expect "Allow the check command" 0 'pattern=["fake-check", "all"]' cat "$f"
-  expect "Exclude executor tests, baseline tests, and open row acceptance" 1 "" grep -qE 'fake-unit|fake-base|fake-e2e' "$f"
-  expect "Exclude acceptance that starts with the configured check" 1 "" grep -qF '"--x"' "$f"
-  expect "Warn when agy acceptance starts with the configured check" 0 "row A2 acceptance starts with \"check\"" etc "$b/x/app" "$b/ch1" --state-dir "$asd" accept-allow A2
-  expect "Exclude acceptance with shell metacharacters" 1 "" grep -qF 'fake-a' "$f"
-  expect "Exclude acceptance for rows outside in-progress" 1 "" grep -qF 'fake-done' "$f"
-  expect "Render the agy acceptance rule fragment" 0 ',"command(fake-e2e --browser*)"' etc "$b/x/app" "$b/ch1" --state-dir "$asd" accept-allow A1
-  expect "Human acceptance yields an empty rule fragment" 0 "" etc "$b/x/app" "$b/ch1" --state-dir "$asd" accept-allow A5
-  sed -i.bak 's/`on`/`off`/' "$b/x/app/CLAUDE.md"
-  expect "Turn off rules explicitly" 0 "" etc "$b/x/app" "$b/ch1" codex-rules --if-exists
-  expect "Off removes the rules file" 0 "" test ! -e "$f"
-  rm -rf "$b/ch4"
-  etc "$b/x/app" "$b/ch4" --state-dir "$asd" codex-rules --if-exists >/dev/null 2>&1
-  expect "--if-exists does not create a missing file" 0 "" test ! -e "$b/ch4/rules"
-  rm -rf "$b/x/app/docs" "$b/ast"
-  for c in 'cd sub && fake-unit' 'fake-e2e > out.log' 'fake-lint | tee l' 'fake-int $(pwd)' 'fake-a; fake-b' 'fake-unit "q"' "bash -c ''"; do
-    et_checks "$b/x/app" "$c" "" skip
-    expect "Warn when a command cannot be made into a rule: $c" 0 "warning" etc "$b/x/app" "$b/ch1" codex-rules
-    expect "Emit no rules for the excluded command or skipped docs check" 0 "" test ! -e "$f"
-  done
-  # An invalid quoted command exits 2.
-  et_md "$b/x/app" 'fake-unit "q"' ""
-  expect "Reject an allow rule setting containing quotes" 2 "JSON allow rule" etc "$b/x/app" "$b/ch1" list "executor tests"
-  # If Codex is installed, confirm allow behavior through execpolicy.
-  if [ -n "$real_codex" ] && "$real_codex" execpolicy check --help >/dev/null 2>&1; then
-    et_checks "$b/x/app" "fake-unit run" "fake-unit run ./ratchet -only '^A\$|^B\$'"
-    etc "$b/x/app" "$b/ch3" codex-rules >/dev/null 2>&1
-    f2=$(ls "$b/ch3/rules/"alice-app-*.rules | head -1)
-    expect "execpolicy permits extra arguments after an allowed prefix" 0 '"decision":"allow"' "$real_codex" execpolicy check --rules "$f2" fake-unit run ./pkg -v
-    expect "execpolicy allows the command with a quoted token" 0 '"decision":"allow"' "$real_codex" execpolicy check --rules "$f2" fake-unit run ./ratchet -only '^A$|^B$'
-    expect "execpolicy rejects a different command" 0 '"matchedRules":[]' "$real_codex" execpolicy check --rules "$f2" fake-unit
-  else
-    echo "Skip execpolicy check because Codex is missing from PATH"
-  fi
+    '- [ ] A5 Human — accept: human: Inspect it — depends: none' > "$b/x/app/docs/plans/plan_a.md"
+  for c in A1 A2 A5; do "$here/rowstate.sh" --state-dir "$asd" begin "$c" status=in-progress >/dev/null; done
+  expect "Warn when agy acceptance starts with the configured check" 0 "row A2 acceptance starts with \"check\"" ets "$b/x/app" --state-dir "$asd" accept-allow A2
+  expect "Render the agy acceptance rule fragment" 0 ',"command(fake-e2e --browser*)"' ets "$b/x/app" --state-dir "$asd" accept-allow A1
+  expect "Human acceptance yields an empty rule fragment" 0 "" ets "$b/x/app" --state-dir "$asd" accept-allow A5
+  # A row branch cannot change its own allow rules.
+  git -C "$b/x/app" worktree add -q --detach "$b/x/wt" HEAD; mkdir -p "$b/x/wt/docs/plans"
+  et_md "$b/x/app" "fake-unit run"; et_md "$b/x/wt" "fake-any"
+  sed 's/fake-e2e --browser/fake-any/' "$b/x/app/docs/plans/plan_a.md" > "$b/x/wt/docs/plans/plan_a.md"
+  expect "Read executor tests from the main worktree" 0 "fake-unit run" ets "$b/x/wt" list "executor tests"
+  expect "Read row acceptance from the main worktree" 0 ',"command(fake-e2e --browser*)"' ets "$b/x/wt" --state-dir "$asd" accept-allow A1
   git -C "$b/x/app" worktree remove --force "$b/x/wt"
+  # An invalid quoted command exits 2.
+  et_md "$b/x/app" 'fake-unit "q"'
+  expect "Reject an allow rule setting containing quotes" 2 "JSON allow rule" ets "$b/x/app" list "executor tests"
 }
 
 t_dispatch() {
@@ -1705,14 +1627,26 @@ Row worktree: $(cd "$d" && pwd -P)" dp --dry-run R5 --skip agy --skip grok --ski
   expect "State records grok after the handoff" 0 "grok" "$here/rowstate.sh" --state-dir "$st" get R5 executor
   expect "A handoff preserves the base commit" 0 "$base" "$here/rowstate.sh" --state-dir "$st" get R5 base
   dpreset
+  # Both Codex templates open the network and a cache directory that belongs to the row.
+  local cache v; cache="$(cd "$sandbox" && pwd -P)/runs/R5/cache"
+  codex_sandbox_args() {
+    expect "$1: sandbox network access" 0 "arg=sandbox_workspace_write.network_access=true" cat "$l"
+    expect "$1: writable row cache" 0 "arg=sandbox_workspace_write.writable_roots=[\"$cache\"]" cat "$l"
+    for v in GOCACHE=go-build GOPATH=go npm_config_cache=npm PIP_CACHE_DIR=pip UV_CACHE_DIR=uv CARGO_HOME=cargo BUILDX_CONFIG=buildx; do
+      expect "$1: ${v%%=*} in the row cache" 0 "arg=shell_environment_policy.set.${v%%=*}=$cache/${v#*=}" cat "$l"
+    done
+  }
+  rm -rf "$cache"
+  expect "Preview the Codex sandbox options" 0 "sandbox_workspace_write.network_access=true" dp --dry-run R5 --quota-json "$(quota codex)"
+  expect "Preview creates no cache" 1 "" test -e "$cache"
   expect "Extract the Codex session from the log" 0 "Session: 0199-fake-codex" dp R5 --skip agy --skip grok --quota-json "$(quota agy grok codex)"
-  expect "Codex dispatch creates no rules file by default" 0 "" test ! -e "$sandbox/home/.codex/rules"
-  sed -i.bak 's/^- `parallel`:.*/- `codex rules`: `on`/' "$d/CLAUDE.md"
+  l=$(lastlog codex); codex_sandbox_args "Start"
+  expect "Create the row cache" 0 "" test -d "$cache"
+  # A second launch within the same second would overwrite the first log.
+  rm -f "$sandbox/fakelog"/codex.*
   expect "Save the Codex result file" 0 "stub Codex final message" dp R5 --resume 0199-fake-codex --quota-json "$(quota codex)"
-  expect "Reject commits in the Codex environment" 0 "Executors cannot commit or push" cat "$(lastlog codex)"
-  expect "Resume a Codex session" 0 "arg=resume" cat "$(lastlog codex)"
-  expect "Create check rules when enabled at dispatch" 0 'pattern=["make", "verify"]' sh -c 'cat "$1"/.codex/rules/alice-dp-*.rules' _ "$sandbox/home"
-  expect "Codex preview displays rule contents only" 0 "Codex rules (preview)" dp --dry-run R5 --quota-json "$(quota codex)"
-  dp --dry-run R5 --quota-json "$(quota agy)" > "$sandbox/agy-dry.txt" 2>&1
-  expect "Agy preview omits Codex rules" 1 "" grep -qF "Codex rules" "$sandbox/agy-dry.txt"
+  l=$(lastlog codex); codex_sandbox_args "Resume"
+  expect "Reject commits in the Codex environment" 0 "Executors cannot commit or push" cat "$l"
+  expect "Resume a Codex session" 0 "arg=resume" cat "$l"
+  expect "Codex dispatch creates no global rules" 1 "" test -e "$sandbox/home/.codex/rules"
 }

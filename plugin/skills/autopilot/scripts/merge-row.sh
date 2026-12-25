@@ -631,7 +631,7 @@ merged=$(mg rev-parse --short HEAD)
 
 if [ "$status" != done ]; then rs set "$row" status=done || exit 2; fi
 rs unset "$row" pid pid_start >/dev/null 2>&1 || true
-"$here/exec-tests.sh" --root "$main_wt" ${state_dir:+--state-dir "$state_dir"} codex-rules --if-exists >/dev/null 2>&1 || true
+rs clear-cache "$row" || true
 
 if [ -n "$wt" ] && wt_c=$(canon "$wt") && [ "$wt_c" != "$main_wt" ] && mg worktree list --porcelain | grep -qxF "worktree $wt_c"; then
   if ! out=$(mg worktree remove "$wt_c" 2>&1); then

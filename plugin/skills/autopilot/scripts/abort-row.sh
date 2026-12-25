@@ -21,7 +21,7 @@
 #      Send TERM if it remains alive. Wait for row dispatch.sh to finish writing PID and session state,
 #      even if the recorded PID already exited. Find surviving descendants in procs.start and procs.end under runs/<row>/,
 #      excluding *-merge-* runs. Check their start times before TERM and KILL. Clear pid, pid_start and session
-#      so another executor does not resume with stale assumptions after the worktree is restored.
+#      so another executor does not resume with stale assumptions after the worktree is restored. Remove the row's tool cache.
 #   2. Save changes for --keep or --park. 3. Restore base (HEAD for --park) and clean untracked files.
 # Ignored files, such as local environment configuration and build output, stay in the worktree.
 # WIP records the worktree contents, without a separate copy of the staging index.
@@ -151,6 +151,7 @@ if [ -n "$left" ]; then
 fi
 commits_guard
 rs unset "$row" pid pid_start session agent_at interrupted || exit 2
+rs clear-cache "$row" || true
 
 # Both modes parent the saved tree at HEAD. --keep also preserves reachability of commits after base.
 head=$(git -C "$top" rev-parse HEAD) || die "Could not read HEAD"
