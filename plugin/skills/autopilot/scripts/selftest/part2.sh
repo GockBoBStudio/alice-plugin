@@ -7,7 +7,15 @@ t_dispatch-run() {
   base=$(git -C "$d" rev-parse HEAD)
   printf 'Review finding: fix the test name.\n' > "$fx"
 
-  # Executor failure and timeout.
+  # Only the timeout case needs a short limit. Later cases must survive a loaded machine.
+  dpreset
+  FAKE_SLEEP=14 expect "A ten-second timeout exits 1 and reports the reason" 1 "Stopped after exceeding the 10s time limit" dp R5 --skip codex --skip grok --quota-json "$(quota agy)"
+  expect "Clear PID after timeout" 1 "" "$here/rowstate.sh" --state-dir "$st" get R5 pid
+  dpreset
+  sed -i.bak -e 's/^- `time limit`: `10`/- `time limit`: `120`/' "$d/CLAUDE.md" && rm -f "$d/CLAUDE.md.bak"
+  git -C "$d" commit -qam "Raise the time limit"; base=$(git -C "$d" rev-parse HEAD)
+  "$here/rowstate.sh" --state-dir "$st" set R5 base="$base"
+  # Executor failure.
   dpreset
   FAKE_EXIT=7 expect "Executor failure exits 1" 1 "exit 7" dp R5 --skip codex --skip grok --quota-json "$(quota agy)"
   # Exit 0 with an empty permission-denied response must count as failure.
@@ -18,26 +26,54 @@ t_dispatch-run() {
   dpreset
   FAKE_OUT=denyjson expect "Report denied actions from an empty JSON response" 1 "denied_actions: read_file" dp R5 --skip codex --skip grok --quota-json "$(quota agy)"
   dpreset
+  FAKE_OUT=denytext expect "Report a denial that appears only on stderr" 1 "permission denied (jetski" dp R5 --skip codex --skip grok --quota-json "$(quota agy)"
+  dpreset
   FAKE_OUT=empty expect "Treat empty executor output as failure" 1 "is empty" dp R5 --skip codex --quota-json "$(quota grok)"
   dpreset
   FAKE_OUT=noisy expect "A successful result wins over incidental denial text" 0 "stub Codex final message" dp R5 --quota-json "$(quota codex)"
   dpreset
-  FAKE_SLEEP=14 expect "A ten-second timeout exits 1 and reports the reason" 1 "Stopped after exceeding the 10s time limit" dp R5 --skip codex --skip grok --quota-json "$(quota agy)"
-  expect "Clear PID after timeout" 1 "" "$here/rowstate.sh" --state-dir "$st" get R5 pid
+  FAKE_OUT=progress expect "Codex progress text without the marker last exits 1" 1 "does not end with ALICE_DONE" dp R5 --quota-json "$(quota codex)"
+  dpreset
+  FAKE_OUT=early expect "A marker followed by more text exits 1" 1 "does not end with ALICE_DONE" dp R5 --skip codex --quota-json "$(quota grok)"
+  # An agy run that a refused action ended resumes its session once.
+  local runs_of='ls "$1"/agy.* | grep -vc "\.prompt$"'
+  fresh() { dpreset; rm -f "$sandbox/fakelog"/agy.*; }
+  fresh
+  # The first run creates the hold file, so only the resumed run waits for the probe.
+  local hold="$sandbox/hold"; rm -f "$hold"
+  ( FAKE_OUT=recovers FAKE_HOLD="$hold" dp R5 --skip codex --skip grok --quota-json "$(quota agy)" > "$sandbox/recovers" 2>&1 ) & bg=$!
+  for l in $(seq 1 300); do [ "$(sh -c "$runs_of" _ "$sandbox/fakelog" 2>/dev/null)" != 2 ] || break; sleep 0.2; done
+  expect "A resumed run keeps its executor occupied" 0 "agy: busy with row R5" dp --dry-run R6 --grade mid --quota-json "$(quota agy)"
+  rm -f "$hold"; wait "$bg"; l=$?
+  expect "A refused run that finishes after one resume exits 0" 0 "" test "$l" = 0
+  expect "Resume the refused run in the same session" 0 "resume conv-agy-1" cat "$sandbox/recovers"
+  expect "The refused run launches twice" 0 "2" sh -c "$runs_of" _ "$sandbox/fakelog"
+  expect "Clear PID after a resumed run" 1 "" "$here/rowstate.sh" --state-dir "$st" get R5 pid
+  fresh
+  FAKE_OUT=refused expect "A second refusal exits 1 with the command" 1 "exited 0 unfinished: the final text does not end with ALICE_DONE, permission denied (denied_actions: sed -n 1p a.txt)" dp R5 --skip codex --skip grok --quota-json "$(quota agy)"
+  expect "Resume a refused run only once" 0 "2" sh -c "$runs_of" _ "$sandbox/fakelog"
+  fresh
+  FAKE_OUT=continued expect "Name the refused command, not a later successful one" 1 "(denied_actions: sed -n 1p a.txt)" dp R5 --skip codex --skip grok --quota-json "$(quota agy)"
+  fresh
+  FAKE_OUT=around expect "A finished report counts despite a refused action" 0 "Report" dp R5 --skip codex --skip grok --quota-json "$(quota agy)"
+  expect "Do not resume a finished run" 0 "1" sh -c "$runs_of" _ "$sandbox/fakelog"
+  fresh
+  FAKE_OUT=progress expect "Agy progress text only exits 1" 1 "does not end with ALICE_DONE" dp R5 --skip codex --skip grok --quota-json "$(quota agy)"
+  expect "Do not resume without a refused action" 0 "1" sh -c "$runs_of" _ "$sandbox/fakelog"
   # Occupied executors and duplicate dispatches.
   dpreset
-  # The dummy executor runs within the 10-second limit. Probe occupancy as soon as the PID appears.
-  # It runs for eight seconds to leave time for probes under load.
-  ( FAKE_SLEEP=8 dp R5 --skip codex --quota-json "$(quota grok)" >/dev/null 2>&1 ) & bg=$!
-  for l in 1 2 3 4 5 6 7 8 9 10; do "$here/rowstate.sh" --state-dir "$st" get R5 pid >/dev/null 2>&1 && break; sleep 0.2; done
+  # The dummy executor runs until its hold file is removed. Probe occupancy as soon as the PID appears.
+  occupied() { for l in $(seq 1 300); do "$here/rowstate.sh" --state-dir "$st" get R5 pid >/dev/null 2>&1 && break; sleep 0.2; done; }
+  : > "$hold"; ( FAKE_HOLD="$hold" dp R5 --skip codex --quota-json "$(quota grok)" >/dev/null 2>&1 ) & bg=$!
+  occupied
   expect "If all eligible executors are occupied, exit 31" 31 "busy" dp R6 --grade mid --quota-json "$(quota grok)"
   expect "Do not launch the same row twice" 2 "already running" dp R5 --fix "$fx" --quota-json "$(quota grok)"
-  wait "$bg"
+  rm -f "$hold"; wait "$bg"
   dpreset
-  ( FAKE_SLEEP=8 dp R5 --skip codex --quota-json "$(quota grok)" >/dev/null 2>&1 ) & bg=$!
-  for l in 1 2 3 4 5 6 7 8 9 10; do "$here/rowstate.sh" --state-dir "$st" get R5 pid >/dev/null 2>&1 && break; sleep 0.2; done
+  : > "$hold"; ( FAKE_HOLD="$hold" dp R5 --skip codex --quota-json "$(quota grok)" >/dev/null 2>&1 ) & bg=$!
+  occupied
   expect "Another row skips the occupied executor" 0 "grok: busy with row R5" dp --dry-run R6 --grade mid --quota-json "$(quota grok claude)"
-  wait "$bg"
+  rm -f "$hold"; wait "$bg"
   expect "An inactive in-progress row releases its executor" 0 "Executor: grok" dp --dry-run R6 --grade mid --quota-json "$(quota grok claude)"
   expect "No eligible executor exits 30 with recheck_at" 30 "claude.recheck_at 1796725200" dp R6 --grade mid --quota-json "$(quota)"
   # A signal stops ap-run and the executor and clears the PID and lock.
@@ -120,7 +156,7 @@ t_dispatch-run() {
   expect "Constrain Claude to the row worktree" 0 "Work only in this directory" cat "$(ls -d "$sandbox/runs/R6"/*-claude | tail -1)/prompt.md"
   expect "Claude selection does not record a PID" 1 "" "$here/rowstate.sh" --state-dir "$st" get R6 pid
   [ ! -f "$sandbox/runs/R6/sent.md" ] && echo "ok   No sent.md before recording dispatch" || { echo "FAIL Claude selection wrote sent.md early"; fails=$((fails+1)); }
-  "$here/rowstate.sh" --state-dir "$st" set R6 started_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"   # The sandbox time limit is 10 seconds
+  "$here/rowstate.sh" --state-dir "$st" set R6 started_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"   # The sandbox time limit is 120 seconds
   expect "A pending Claude send occupies the executor" 0 "claude: busy with row R6" dp --dry-run R5 --quota-json "$(quota claude)"
   expect "Require a row run directory for --sent" 2 "run directory" dp R6 --sent "$sandbox" --session agent-1
   expect "--sent records Claude dispatch and session" 0 "Recorded send" dp R6 --sent "$(ls -d "$sandbox/runs/R6"/*-claude | tail -1)" --session agent-1

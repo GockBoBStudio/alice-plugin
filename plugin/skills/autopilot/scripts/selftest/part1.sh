@@ -444,6 +444,7 @@ t_brief() {
   expect "Include working rules" 0 "" grep -qxF "## Working rules" "$out"
   expect "Include instructions for failed intent checks" 0 "" grep -qF "Never change checks or exception markers" "$out"
   expect "Include reporting requirements" 0 "" grep -qF "Report: changed files" "$out"
+  expect "Ask for the completion marker" 0 "" grep -qF 'End the final report with `ALICE_DONE` alone on the last line' "$out"
   expect "Keep limitations and follow-ups in the report" 0 "" grep -qF "Keep limitations and follow-ups in the report and out of comments" "$out"
   expect "Omit the global CLAUDE.md" 1 "" grep -qF "Prefer a clear structure." "$out"
   expect "Omit unrelated global sections" 1 "" grep -qF "Unrelated line" "$out"
@@ -1351,25 +1352,43 @@ log="$FAKE_LOG/$name.$(date +%s).$$"
   rm -rf "$t"
 } > "$log" 2>&1
 [ -z "${FAKE_SLEEP:-}" ] || sleep "$FAKE_SLEEP"
+while [ -n "${FAKE_HOLD:-}" ] && [ -e "$FAKE_HOLD" ]; do sleep 0.2; done
+init='{"event":"init","conversation_id":"conv-agy-1","init":{"cwd":"/w"}}'
+tool() { # <state> <tool parameters JSON> <error JSON>
+  printf '{"event":"step_update","step_update":{"conversation_id":"conv-agy-1","step_index":2,"state":"%s","step_type":"tool","tool_info":{"parameters":%s,"error":%s}}}\n' "$@"
+}
+refuse() { # <tool parameters JSON> <response>: end the turn at a refused tool call that follows an ordinary failure
+  echo "$init"
+  echo '{"event":"step_update","step_update":{"conversation_id":"conv-agy-1","step_index":1,"state":"DONE","step_type":"agent_response","text_delta":"Looking"}}'
+  tool ERROR '{"Path":"missing.txt"}' '{"message":"file not found"}'
+  tool ERROR "$1" '{"message":"permission check failed for this call"}'
+  [ -z "${3:-}" ] || { echo '{"event":"step_update","step_update":{"state":"DONE","step_type":"agent_response","text_delta":"Trying cat"}}'; tool DONE '{"CommandLine":"cat a.txt"}' null; }
+  printf '{"event":"result","result":{"conversation_id":"conv-agy-1","status":"SUCCESS","response":"%s","denied_actions":[{"action":"command","display_name":"Bash"}]}}\n' "$2"
+}
+end='ALICE_DONE\n'
 case "${FAKE_OUT:-}" in
-  deny) echo 'jetski: no output produced — a tool required the "read_file" permission that headless mode cannot prompt for, so it was auto-denied.' >&2
-        printf '{"status":"SUCCESS","response":"","denied_actions":[{"action":"read_file","display_name":"ReadFile"}],"conversation_id":"conv-agy-1"}\n'; exit 0 ;;
-  denyjson) printf '{"status":"SUCCESS","response":"","denied_actions":[{"action":"read_file","display_name":"ReadFile"}],"conversation_id":"conv-agy-1"}\n'; exit 0 ;;
+  progress) end='ALICE_DONE comes after the tests\n' ;;
+  early) end='ALICE_DONE\nStill running tests\n' ;;
+  refused) refuse '{"CommandLine":"sed -n 1p a.txt"}' 'Looking\n'; exit 0 ;;
+  continued) refuse '{"CommandLine":"sed -n 1p a.txt"}' 'Looking\nTrying cat\n' 1; exit 0 ;;
+  recovers) case " $* " in *" --conversation conv-agy-1 "*"sed -n 1p a.txt"*) ;; *) refuse '{"CommandLine":"sed -n 1p a.txt"}' 'Looking\n'; [ -z "${FAKE_HOLD:-}" ] || : > "$FAKE_HOLD"; exit 0 ;; esac ;;
+  around) refuse '{"Path":"/outside/a b"}' 'Looking\nReport\nALICE_DONE\n'; exit 0 ;;
+  deny|denyjson|denytext)
+        [ "$FAKE_OUT" = denyjson ] || echo 'jetski: no output produced — a tool required the "read_file" permission that headless mode cannot prompt for, so it was auto-denied.' >&2
+        [ "$FAKE_OUT" = denytext ] || { echo "$init"; echo '{"event":"result","result":{"conversation_id":"conv-agy-1","status":"SUCCESS","response":"","denied_actions":[{"action":"read_file","display_name":"ReadFile"}]}}'; }
+        exit 0 ;;
   empty) exit 0 ;;
   noisy) echo "Test log: no output produced — headless mode cannot prompt (quoted source)" >&2 ;;
 esac
 case "$name" in
   agy)
-    if [[ " $* " == *" --output-format stream-json "* ]]; then
-      echo '{"event":"result","result":{"status":"SUCCESS","response":"stub agy response"}}'
-      exit 0
-    fi
-    printf '{"status":"done","response":"stub agy response","denied_actions":[],"conversation_id":"conv-agy-1"}\n' ;;
-  cursor-agent) printf '{"is_error":false,"result":"stub grok response","session_id":"sess-grok-1"}\n' ;;
+    echo "$init"
+    printf '{"event":"result","result":{"conversation_id":"conv-agy-1","status":"SUCCESS","response":"stub agy response\\n%s"}}\n' "$end" ;;
+  cursor-agent) printf '{"is_error":false,"result":"stub grok response\\n%s","session_id":"sess-grok-1"}\n' "$end" ;;
   codex)
     echo "session id: 0199-fake-codex" >&2
     o=""; prev=""; for a in "$@"; do [ "$prev" = "-o" ] && o="$a"; prev="$a"; done
-    [ -z "$o" ] || echo "stub Codex final message" > "$o" ;;
+    [ -z "$o" ] || printf 'stub Codex final message\n%b' "$end" > "$o" ;;
 esac
 exit "${FAKE_EXIT:-0}"
 SH
@@ -1403,7 +1422,7 @@ dp() {
 # dpr <root> <args...>: Dispatch in the chosen worktree.
 dpr() {
   local root="$1"; shift
-  env PATH="$sandbox/fakebin:$sandbox/toolbin:/usr/bin:/bin" HOME="$sandbox/home" FAKE_LOG="$sandbox/fakelog" FAKE_EXIT="${FAKE_EXIT:-0}" FAKE_SLEEP="${FAKE_SLEEP:-}" FAKE_OUT="${FAKE_OUT:-}" \
+  env PATH="$sandbox/fakebin:$sandbox/toolbin:/usr/bin:/bin" HOME="$sandbox/home" FAKE_LOG="$sandbox/fakelog" FAKE_EXIT="${FAKE_EXIT:-0}" FAKE_SLEEP="${FAKE_SLEEP:-}" FAKE_OUT="${FAKE_OUT:-}" FAKE_HOLD="${FAKE_HOLD:-}" \
     FAKE_REMOTE="$sandbox/dp-remote.git" "$here/dispatch.sh" --root "$root" --state-dir "$sandbox/dpst" "$@"
 }
 lastlog() { ls -t "$sandbox/fakelog/$1".* 2>/dev/null | grep -v '\.prompt$' | head -1; }
