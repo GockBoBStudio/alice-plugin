@@ -3,7 +3,8 @@
 # The docs-only gate calls it when plans change. It runs independently of the project's check command.
 # Read the plan files glob from --root and the plans from --dir (default --root).
 # Like ap-status.sh, read unchecked checklist rows outside fenced code and inside ## Rows when present.
-# Require area paths. Reject trivial acceptance on code or tests and warn when acceptance duplicates the project check.
+# Require area paths and full repository-relative paths on indented "outside area:" lines.
+# Reject trivial acceptance on code or tests and warn when acceptance duplicates the project check.
 # Validate hold prefixes and row IDs using the same requirements as init.sh.
 # Detect duplicate IDs across plan files and missing accept or depends fields.
 # Check dependency IDs, caps vocabulary and optional grade (high, mid or low). dispatch.sh can supply an omitted grade.
@@ -23,6 +24,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ -n "$root" ] || root=$(git rev-parse --show-toplevel 2>/dev/null) || die "Outside a Git repository. Specify --root <dir>."
+root=$(cd "$root" 2>/dev/null && pwd -P) || die "Could not enter $root"
 [ -n "$dir" ] || dir="$root"
 cd "$dir" 2>/dev/null || die "Could not enter $dir"
 glob=$("$here/ap-config.sh" --root "$root" "plan files") || exit 2
@@ -69,13 +71,53 @@ suspects=$(CHECK="$check" PRMODE="$prmode" awk -v vocab="$("$here/caps.sh" vocab
     return 1
   }
   function idok(x) { return x != "" && x != "none" && x !~ /^[.\/-]/ && x !~ /[ \/*]/ && x !~ /[:.]$/ }
-  FNR == 1 { sect = 0; fence = 0; while ((getline l < FILENAME) > 0) if (l ~ /^## Rows( |$)/) { sect = 1; break }; close(FILENAME); insect = !sect }
-  /^```/ { fence = !fence; next }
+  function relpath_ok(p) {
+    return p != "" && p !~ /^[ \t\/]|[ \t\/]$/ && p !~ /^~(\/|$)|\/\/|[*?{}]/ &&
+      p !~ /(^|\/)\.\.?(\/|$)/ && !index(p, "\t") && !index(p, "\\") && !index(p, "[") && !index(p, "]")
+  }
+  function add_outside(p) {
+    npaths++
+    if (!relpath_ok(p)) bad("Invalid outside area path \"" p "\" (require a full repository-relative path)")
+    else print "OUTSIDE\t" FILENAME ":" FNR "\t" p
+  }
+  function check_outside(l,   nb, spans, bi, nw, words, wj) {
+    gsub(/^[ \t]+|[ \t]+$/, "", l)
+    if (l == "") { bad("Row " raw " has an empty outside area line"); return }
+    nb = split(l, spans, /`/)
+    if (nb % 2 == 0) { bad("Row " raw " has an unclosed backtick in outside area"); return }
+    npaths = 0
+    for (bi = 1; bi <= nb; bi++) {
+      if (bi % 2 == 0) add_outside(spans[bi])
+      else if ((bi == 1 && spans[bi] ~ /^[ \t]*,/) || (bi == nb && spans[bi] ~ /,[ \t]*$/) || spans[bi] ~ /,[ \t]*,/) {
+        bad("Empty entry in outside area for row " raw); return
+      } else {
+        nw = split(spans[bi], words, /[ \t,]+/)
+        for (wj = 1; wj <= nw; wj++) if (words[wj] != "") add_outside(words[wj])
+      }
+    }
+    if (!npaths) bad("Row " raw " has an empty outside area line")
+  }
+  FNR == 1 { inrow = 0; inchecked = 0; raw = ""; sect = 0; fence = 0; while ((getline l < FILENAME) > 0) if (l ~ /^## Rows( |$)/) { sect = 1; break }; close(FILENAME); insect = !sect }
+  { sub(/\r$/, "") }
+  /^```/ { inrow = 0; inchecked = 0; fence = !fence; next }
   fence { next }
-  /^## 행( |$)/ { bad("## Rows"); next }
-  /^## / { if (sect) insect = ($0 ~ /^## Rows( |$)/); next }
+  /^## 행( |$)/ { inrow = 0; inchecked = 0; bad("## Rows"); next }
+  /^## / { inrow = 0; inchecked = 0; if (sect) insect = ($0 ~ /^## Rows( |$)/); next }
   !insect { next }
+  /^[ \t]+[^ \t]/ {
+    l = $0
+    if (sub(/^[ \t]+outside area:/, "", l)) {
+      if (inrow) check_outside(l)
+      else if (!inchecked) bad("outside area: line must appear directly below an open row")
+    } else if (inrow && l ~ /^[ \t]+-[ \t]+outside area:/) {
+      bad("Start the indented line with \"outside area:\" without a leading bullet")
+    }
+    next
+  }
+  { inrow = 0; inchecked = 0 }
+  /^- \[x\] / { inchecked = 1; next }
   /^- \[ \] / {
+    inrow = 1; raw = "?"
     s = substr($0, 7)
     if (s ~ /^보류-/) { bad("hold-decision / hold-blocked"); next }
     if (s ~ /^hold-($| |decision|blocked)/) {
@@ -121,7 +163,7 @@ suspects=$(CHECK="$check" PRMODE="$prmode" awk -v vocab="$("$here/caps.sh" vocab
         if (ch == "}") depth--
         if (ch == "" || (ch == "," && !depth)) {
           gsub(/^[[:space:]]+|[[:space:]]+$/, "", path)
-          if (path != "") print FILENAME ":" FNR ": row " raw "\t" path
+          if (path != "") print "NOOP\t" FILENAME ":" FNR ": row " raw "\t" path
           path = ""
         } else path = path ch
       }
@@ -132,18 +174,36 @@ suspects=$(CHECK="$check" PRMODE="$prmode" awk -v vocab="$("$here/caps.sh" vocab
   END { exit errs ? 1 : 0 }' "${local_files[@]}") || { echo "plan-lint: Invalid plan row format" >&2; exit 1; }
 if [ -n "$suspects" ]; then
   . "$here/glob-lib.bash"
-  tracked=$(git -c core.quotepath=off ls-files 2>/dev/null || git -C "$root" -c core.quotepath=off ls-files 2>/dev/null) || tracked=""
-  while IFS=$'\t' read -r label path; do
-    paths="$path"
-    case "$path" in
-      *[\*\?\[\{]*) paths="$path"$'\n'"$(gfilter match "$path" <<< "$tracked")" || exit 2 ;;
+  repo_wt="$root"; [ ! -e .git ] || repo_wt=$(pwd -P)
+  tracked=$(git -C "$repo_wt" -c core.quotepath=off ls-files 2>/dev/null || git -C "$root" -c core.quotepath=off ls-files 2>/dev/null) || tracked=""
+  bad_out=0
+  while IFS=$'\t' read -r tag label path; do
+    case "$tag" in
+      NOOP)
+        paths="$path"
+        case "$path" in
+          *[\*\?\[\{]*) paths="$path"$'\n'"$(gfilter match "$path" <<< "$tracked")" || exit 2 ;;
+        esac
+        kinds=$("$here/change-kind.sh" --root "$root" <<< "$paths") || exit 2
+        if grep -qE '^(code|test)' <<< "$kinds"; then
+          echo "$label acceptance does not verify behavior ($path)" >&2
+          exit 1
+        fi ;;
+      OUTSIDE)
+        if { [ -d "$repo_wt/$path" ] && [ ! -L "$repo_wt/$path" ] && [ ! -e "$repo_wt/$path/.git" ]; } ||
+           { [ -d "$root/$path" ] && [ ! -L "$root/$path" ] && [ ! -e "$root/$path/.git" ]; }; then
+          echo "$label: Invalid outside area path \"$path\" (directory; require a full repository-relative path)" >&2
+          bad_out=1
+        elif [ ! -e "$repo_wt/$path" ] && [ ! -L "$repo_wt/$path" ] &&
+             [ ! -e "$root/$path" ] && [ ! -L "$root/$path" ] &&
+             ! grep -Fxq -- "$path" <<< "$tracked" &&
+             match=$(awk -v s="/$path" 'length($0) > length(s) && substr($0, length($0) - length(s) + 1) == s { print; exit }' <<< "$tracked") &&
+             [ -n "$match" ]; then
+          echo "$label: Warning: outside area path \"$path\" matches tracked \"$match\"; use the full repository-relative path unless creating \"$path\"" >&2
+        fi ;;
     esac
-    kinds=$("$here/change-kind.sh" --root "$root" <<< "$paths") || exit 2
-    if grep -qE '^(code|test)' <<< "$kinds"; then
-      echo "$label acceptance does not verify behavior ($path)" >&2
-      exit 1
-    fi
   done <<< "$suspects"
+  [ "$bad_out" -eq 0 ] || { echo "plan-lint: Invalid plan row format" >&2; exit 1; }
 fi
 echo "plan-lint: Plan files passed: ${#local_files[@]}"
 }
