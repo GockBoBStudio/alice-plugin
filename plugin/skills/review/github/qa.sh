@@ -219,11 +219,11 @@ if [ "$platform" = linux ] && [ -n "$url" ] && [ -z "$ccmd" ]; then
   exe=$(find "$loc" -maxdepth 2 -type f -name chrome -perm -u+x 2>/dev/null | head -1)
   [ -n "$exe" ] || fail "Could not find the installed Chromium executable ($loc)"
   jq -n --arg v "$ver" --arg exe "$exe" --arg out "$qd/shots" \
-    '{mcpServers: {playwright: {command: "npx", args: ["-y", "@playwright/mcp@\($v)", "--executable-path", $exe, "--output-dir", $out, "--viewport-size", "1440x900", "--isolated"]}}}' \
+    '{mcpServers: {playwright: {command: "npx", args: ["-y", "@playwright/mcp@\($v)", "--executable-path", $exe, "--output-dir", $out, "--viewport-size", "1440x900", "--isolated", "--caps", "vision"]}}}' \
     > "$qd/mcp.json"
   mcp_args=(--mcp-config "$qd/mcp.json")
   for t in navigate navigate_back navigate_forward reload snapshot click hover type fill_form press_key press_sequentially select_option check uncheck \
-           drag mouse_click_xy mouse_move_xy mouse_wheel resize wait_for take_screenshot tabs console_messages handle_dialog find \
+           drag mouse_click_xy mouse_move_xy mouse_down mouse_up mouse_wheel resize wait_for take_screenshot tabs console_messages handle_dialog find \
            verify_element_visible verify_text_visible verify_list_visible verify_value; do
     allow+=("mcp__playwright__browser_$t")
   done
@@ -234,7 +234,8 @@ fi
 
 schema='{"type":"object","properties":{"result":{"type":"string","enum":["ok","defect","blocked"]},"summary":{"type":"string"},"findings":{"type":"array","items":{"type":"object","properties":{"claim":{"type":"string"},"screenshot":{"type":"string"}},"required":["claim"]}},"shots":{"type":"array","items":{"type":"object","properties":{"file":{"type":"string"},"caption":{"type":"string"}},"required":["file","caption"]}}},"required":["result","summary","findings","shots"]}'
 {
-  printf 'Test the PR app through its UI. Do not inspect code. Verify the scenario below using only the screen.\n\n'
+  printf 'Test the PR app through its UI. Do not inspect code. Verify the scenario below using only the screen.\n'
+  printf 'You have %s seconds. Reaching the state the scenario describes is part of the work.\n\n' "$((10#$limit * 9 / 10))"
   printf '## Scenario (human-authored target plan row)\n%s\n\n## App\n' "$scenario"
   if [ "$platform" = macos ]; then
     printf -- '- Setup installed and launched the iOS app in the iPhone simulator. Use only the screen tool.\n'
@@ -253,7 +254,7 @@ schema='{"type":"object","properties":{"result":{"type":"string","enum":["ok","d
   fi
   if [ "$platform" = linux ]; then
     printf -- '- The only permitted Bash command is the screen tool %s <subcommand>\n' "$screen"
-    printf -- '  shot <name> (full-screen screenshot, returns path) · click <x> <y> · double <x> <y> · type "<text>" · key <key, e.g. Return or ctrl+s> · scroll <up|down> [n] · windows (list windows) · focus <window-id>\n'
+    printf -- '  shot <name> (full-screen screenshot, returns path) · click <x> <y> · double <x> <y> · move <x> <y> · press [1|2|3] · release [1|2|3] (mouse button at the pointer, left by default) · type "<text>" · key <key, e.g. Return or ctrl+s> · scroll <up|down> [n] · windows (list windows) · focus <window-id>\n'
     printf -- '- Open screenshots with Read under %s/shots/.\n\n' "$qd"
   fi
   cat <<'EOF'
@@ -264,7 +265,7 @@ schema='{"type":"object","properties":{"result":{"type":"string","enum":["ok","d
 - Results
   - ok: The UI matched the scenario.
   - defect: The UI differed. Include reproduction steps and observations in findings. Include the screenshot filename if there is one.
-  - blocked: Verification was impossible (app invisible, tool failure or ambiguous scenario) or an app defect is uncertain.
+  - blocked: Verification was impossible.
 - Keep summary, findings and caption brief. Use the user's language or, if unknown, the language of the plan rows. Set file in shots to the screenshot filename.
 EOF
 } > "$qd/prompt.md"

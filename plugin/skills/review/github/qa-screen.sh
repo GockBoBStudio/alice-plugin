@@ -4,6 +4,9 @@
 #                                     Save the window list beside it as <name>.txt. qa.sh withholds the capture when that text holds a secret.
 #   qa-screen.sh click <x> <y> [1|2|3] Click the coordinates (left button by default).
 #   qa-screen.sh double <x> <y>       Double-click.
+#   qa-screen.sh move <x> <y>         Move the pointer.
+#   qa-screen.sh press [1|2|3]        Press and hold a mouse button at the pointer (left button by default).
+#   qa-screen.sh release [1|2|3]      Release a mouse button.
 #   qa-screen.sh type <text>          Type text.
 #   qa-screen.sh key <key>            Press an xdotool key such as Return, ctrl+s or Tab.
 #   qa-screen.sh scroll <up|down> [n] Scroll the mouse wheel n times (default 3).
@@ -21,6 +24,7 @@ windows() {
   done
 }
 num() { case "$1" in ''|*[!0-9]*) die "Expected an integer: $1" ;; esac; }
+button() { case "$1" in 1|2|3) ;; *) die "Button must be 1, 2 or 3" ;; esac; }
 cmd="${1:-}"; [ $# -gt 0 ] && shift
 case "$cmd" in
   shot)
@@ -34,9 +38,17 @@ case "$cmd" in
     echo "$f" ;;
   click|double)
     [ $# -ge 2 ] && [ $# -le 3 ] || die "$cmd <x> <y>"
-    num "$1"; num "$2"; b="${3:-1}"; case "$b" in 1|2|3) ;; *) die "Button must be 1, 2 or 3" ;; esac
+    num "$1"; num "$2"; b="${3:-1}"; button "$b"
     [ "$cmd" = click ] || { xdotool mousemove --sync "$1" "$2" click --repeat 2 --delay 120 1; exit; }
     xdotool mousemove --sync "$1" "$2" click "$b" ;;
+  move)
+    [ $# -eq 2 ] || die "move <x> <y>"
+    num "$1"; num "$2"
+    xdotool mousemove --sync "$1" "$2" ;;
+  press|release)
+    [ $# -le 1 ] || die "$cmd [1|2|3]"
+    b="${1:-1}"; button "$b"
+    if [ "$cmd" = press ]; then xdotool mousedown "$b"; else xdotool mouseup "$b"; fi ;;
   type)
     [ $# -eq 1 ] || die "type <text> (quote as one argument)"
     xdotool type --delay 30 -- "$1" ;;
@@ -53,7 +65,7 @@ case "$cmd" in
   focus)
     [ $# -eq 1 ] || die "focus <window ID>"; num "$1"
     xdotool windowactivate --sync "$1" 2>/dev/null || xdotool windowraise "$1" ;;
-  *) die "Subcommands: shot click double type key scroll windows focus" ;;
+  *) die "Subcommands: shot click double move press release type key scroll windows focus" ;;
 esac
 }
 main "$@"; exit
