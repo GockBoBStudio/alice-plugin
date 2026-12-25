@@ -1359,7 +1359,12 @@ case "${FAKE_OUT:-}" in
   noisy) echo "Test log: no output produced — headless mode cannot prompt (quoted source)" >&2 ;;
 esac
 case "$name" in
-  agy) printf '{"status":"done","response":"stub agy response","denied_actions":[],"conversation_id":"conv-agy-1"}\n' ;;
+  agy)
+    if [[ " $* " == *" --output-format stream-json "* ]]; then
+      echo '{"event":"result","result":{"status":"SUCCESS","response":"stub agy response"}}'
+      exit 0
+    fi
+    printf '{"status":"done","response":"stub agy response","denied_actions":[],"conversation_id":"conv-agy-1"}\n' ;;
   cursor-agent) printf '{"is_error":false,"result":"stub grok response","session_id":"sess-grok-1"}\n' ;;
   codex)
     echo "session id: 0199-fake-codex" >&2

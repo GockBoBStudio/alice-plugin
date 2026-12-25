@@ -38,6 +38,60 @@ CLI
   expect "--model with an empty effort is rejected" 2 "lacks @effort" askm --model new-model@ codex
   expect "An empty effort never reaches the CLI" 1 "" test -e "$d/log"
   expect "--model without a model name is rejected" 2 "requires model[@effort]" askm --model @high codex
+
+  cat > "$d/bin/agy" <<'CLI'
+#!/bin/bash
+[[ " $* " == *" --output-format stream-json "* && " $* " != *" --conversation "* ]] || exit 2
+printf '%s\n' "${!#}" >> "$ASK_LOG"
+case "$SCENARIO" in
+  read)
+    echo '{"event":"step_update","step_update":{"step_index":1,"state":"DONE","step_type":"agent_response"}}'
+    for state in ACTIVE DONE; do
+      printf '{"event":"step_update","step_update":{"step_index":2,"state":"%s","step_type":"tool","tool_name":"read_file","tool_info":{"name":"read_file","parameters":{"Path":"/outside/outside.md"}}}}\n' "$state"
+    done
+    echo '{"event":"result","result":{"status":"SUCCESS","response":"","denied_actions":[{"action":"read_file","display_name":"ReadFile"}]}}' ;;
+  retry)
+    if [[ "${!#}" == *Question*"find . -type f"* ]]; then
+      echo '{"event":"result","result":{"response":"Recovered"}}'
+      exit 0
+    fi
+    echo '{"event":"step_update","step_update":{"step_type":"tool","state":"ERROR","tool_info":{"parameters":{"CommandLine":"find . -type f"}}}}'
+    echo '{"event":"result","result":{"response":"","denied_actions":[{"action":"command"}]}}' ;;
+  *)
+    echo '{"event":"step_update","step_update":{"step_type":"agent_response","state":"DONE","text_delta":"Checking"}}'
+    echo '{"event":"step_update","step_update":{"step_type":"tool","state":"ERROR","tool_info":{"parameters":{"Path":"/outside/a b"}}}}'
+    echo '{"event":"step_update","step_update":{"step_type":"agent_response","state":"DONE"}}'
+    if [ "$SCENARIO" = complete ]; then
+      echo '{"event":"step_update","step_update":{"step_type":"agent_response","state":"DONE","text_delta":"Answer"}}'
+      echo '{"event":"result","result":{"response":"Answer","denied_actions":[{"action":"read_file"}]}}'
+    else
+      echo '{"event":"result","result":{"response":"Checking","denied_actions":[{"action":"read_file"}]}}'
+    fi ;;
+esac
+CLI
+  chmod +x "$d/bin/agy"
+  printf 'agy\ta\ta\ta\n' >> "$table"
+  vote() { SCENARIO="$1" askm agy > "$d/answer"; }
+  attempts() { [ "$(grep -c Question "$d/log")" = "$1" ]; }
+  expect "An empty denied vote reports the command and retries with it" 0 "find . -type f" vote retry
+  expect "Only the fresh answer reaches stdout" 0 "" test "$(cat "$d/answer")" = Recovered
+  expect "Both attempts include the command list once" 0 "" test "$(grep -cF 'Available shell commands:' "$d/log")" = 2
+  expect "A DONE tool step reports the refused path" 1 "/outside/outside.md" vote read
+  expect "The fresh request names the refused path" 0 "/outside/outside.md" cat "$d/log"
+  expect "Both attempts explain outside reads once" 0 "" test "$(grep -cF 'with cat, not with the file reading tool' "$d/log")" = 2
+  expect "A second denial after progress reports the path and fails" 1 "/outside/a b" vote progress
+  expect "Progress is never a vote" 1 "" test -s "$d/answer"
+  expect "Retry only once" 0 "" attempts 2
+  expect "A final answer after a denial counts" 0 "" vote complete
+  expect "Print the completed vote" 0 "" test "$(cat "$d/answer")" = Answer
+  expect "No retry after an answer" 0 "" attempts 1
+  expect "The first agy request explains outside reads" 0 "Files outside the working directory can be read with cat, not with the file reading tool." cat "$d/log"
+  grep -F 'Available shell commands:' "$d/log" > "$d/commands"
+  local cmd
+  for cmd in cat rg "git status" "git blame"; do
+    expect "The first agy request lists $cmd" 0 "" grep -Fw "$cmd" "$d/commands"
+  done
+  expect "The first agy request excludes denied commands" 1 "" grep -w sed "$d/log"
 }
 
 t_models-start() {
