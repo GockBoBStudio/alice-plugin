@@ -21,4 +21,4 @@
 - [x] Release 0.9.6 with the review pipeline foundation (measurement, AI review split from the verdict) — plan: plan_pipeline-096.md
 - [x] Release 0.9.7 with comment audits before submission, measured audit accuracy and corrected branch protection advice — plan: plan_quality-097.md
 - [ ] Release 0.9.8 with lighter hands-on QA instructions, automatic free ports and no compatibility code — plan: plan_quality-098.md
-- [ ] Release 0.9.9 with fewer permission failures in agy and Codex and hands-on QA that can finish — plan: plan_executors-099.md
+- [x] Release 0.9.9 with fewer permission failures in agy and Codex and hands-on QA that can finish — plan: plan_executors-099.md
