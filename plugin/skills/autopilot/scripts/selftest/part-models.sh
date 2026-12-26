@@ -31,6 +31,7 @@ CLI
   expect "The next call succeeds without --model" 0 "stub codex answer" askm codex
   expect "The next call uses the table model again" 0 "" grep -qx table-model "$d/log"
   expect "Codex advisory requests disable approval" 0 "" grep -Fxq 'approval_policy="never"' "$d/log"
+  expect "Codex advisory requests ignore rules" 0 "" grep -Fxq -- '--ignore-rules' "$d/log"
   expect "--model tries a candidate for a tool with no advisory model" 0 "stub grok answer" askm --model new-grok grok
   expect "A template without {effort} takes a bare candidate" 0 "" grep -qx new-grok "$d/log"
   expect "--model is rejected for an Agent tool" 2 "has none" askm --model sonnet@high claude
