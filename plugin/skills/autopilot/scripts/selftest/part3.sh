@@ -2024,6 +2024,10 @@ runs-on: ubuntu-latest'
     "${repo_git[@]}" grep -qF -e 'route|gate|review|judge)' "$ref" -- plugin/skills/review/github/gh-review.sh
   expect "The hosted pin has the single review flow" 0 "" \
     "${repo_git[@]}" grep -qF -e 'judge requires --review and --review-sha256' "$ref" -- plugin/skills/review/github/gh-review.sh
+  expect "The hosted pin reads indented outside-area lines" 0 "" \
+    "${repo_git[@]}" grep -qF -e 'outside area:' "$ref" -- plugin/skills/autopilot/scripts/changeset.sh
+  expect "The hosted pin reviews blocked QA" 0 "" \
+    "${repo_git[@]}" grep -qF -e 'The judge records the blocked QA as ERROR separately from this review.' "$ref" -- plugin/skills/review/github/gh-review.sh
   expect "The default hosted plugin ref provides redact-upload" 0 "" \
     "${repo_git[@]}" grep -qF -e ' = redact-upload ]; then' "$ref" -- plugin/skills/review/github/gh-review.sh
 }
