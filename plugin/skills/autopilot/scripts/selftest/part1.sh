@@ -1625,9 +1625,9 @@ Row worktree: $(cd "$d" && pwd -P)" dp --dry-run R5 --skip agy --skip grok --ski
   expect "State records grok after the handoff" 0 "grok" "$here/rowstate.sh" --state-dir "$st" get R5 executor
   expect "A handoff preserves the base commit" 0 "$base" "$here/rowstate.sh" --state-dir "$st" get R5 base
   dpreset
-  # Both Codex templates open the network and a cache directory that belongs to the row.
   local cache v; cache="$(cd "$sandbox" && pwd -P)/runs/R5/cache"
   codex_sandbox_args() {
+    expect "$1 uses the configured approval policy" 1 "" grep -q '^arg=approval_policy=' "$l"
     expect "$1: sandbox network access" 0 "arg=sandbox_workspace_write.network_access=true" cat "$l"
     expect "$1: writable row cache" 0 "arg=sandbox_workspace_write.writable_roots=[\"$cache\"]" cat "$l"
     for v in GOCACHE=go-build GOPATH=go npm_config_cache=npm PIP_CACHE_DIR=pip UV_CACHE_DIR=uv CARGO_HOME=cargo BUILDX_CONFIG=buildx; do
