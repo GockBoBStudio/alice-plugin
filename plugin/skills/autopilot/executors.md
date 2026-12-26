@@ -14,7 +14,7 @@
 - Use only executor and advisory tools and models from `scripts/models.sh table`. Change the model table only through [model replacement](#model-replacement).
 - Run each new executor CLI to verify it propagates dispatch's commit protection environment to its shell.
 - Limit writes to the row worktree and tests to the brief's test section and row acceptance. Deny irreversible commands, external effects and secret reads. `executors.tsv` defines per-tool permission lists.
-- Dispatch lists the commands an executor could not run (`ALICE_NOT_RUN` lines in its final text). Review each one and run it in the row worktree, unless the PR checks cover it. For Claude, read these lines in the agent's report. The header of `executors.tsv` records what the Codex sandbox itself blocks. For Codex executors, reviewer approval can let a blocked command run outside the sandbox. The Codex advisory template uses the read-only sandbox with `approval_policy` set to `never`. Only the main agent runs full checks.
+- Dispatch lists the commands an executor could not run (`ALICE_NOT_RUN` lines in its final text). Review each one and run it in the row worktree, unless the PR checks cover it. For Claude, read these lines in the agent's report. The header of `executors.tsv` records what the Codex sandbox itself blocks. For Codex executors, reviewer approval can let a blocked command run outside the sandbox. The Codex advisory template uses the read-only sandbox with `approval_policy` set to `never` and `--ignore-rules`. Only the main agent runs full checks.
 
 ## Model replacement
 
