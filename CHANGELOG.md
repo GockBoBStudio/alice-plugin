@@ -4,6 +4,17 @@ All notable changes to this plugin are documented in this file. The format follo
 
 ## [Unreleased]
 
+## [0.9.10] - 2026-12-26
+
+### Action required
+
+- **Custom Codex rows.** A `codex` row in `~/.config/alice/executors.tsv` replaces the whole default row. Add both `-c 'approval_policy="never"'` and `--ignore-rules` to its advisory template, and leave its start and resume templates as they are.
+
+### Changed
+
+- Codex advisory requests set `approval_policy` to `never`, so Codex's reviewer cannot approve a blocked command to run outside the read-only sandbox. They also pass `--ignore-rules`, so allow rules in Codex `.rules` files no longer let an advisory command run outside that sandbox, though executors still follow those rules. Codex executors are unchanged, and a command that Codex's reviewer approves still runs outside their sandbox.
+- The hosted review template now defaults to the 0.9.9 plugin commit, so hosted reviews get the 0.9.9 review scripts. An existing hosted workflow keeps its old commit until you change `ALICE_PLUGIN_REF`, in the workflow or in the repository variable that overrides it. Check the 0.9.9 notes before you do, and replace a workflow made before 0.9.8 with the current template at the same time.
+
 ## [0.9.9] - 2026-12-26
 
 ### Action required
