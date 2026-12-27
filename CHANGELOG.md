@@ -4,6 +4,19 @@ All notable changes to this plugin are documented in this file. The format follo
 
 ## [Unreleased]
 
+## [0.9.11] - 2026-12-27
+
+### Added
+
+- Plan rows can request a Windows gate with `caps: windows`. `caps.sh` and `plan-lint.sh` accept `windows` and reject combining it with `gui-macos` or `ios`, because acceptance runs on one platform.
+- `gh-review.sh route` outputs `windows=true` or `false`, and `gh-review.sh gate` accepts `--platform windows`. For a `windows` row, the Linux gate keeps checks (unless `check runs` is set) and leaves acceptance to the Windows gate, and `judge` returns ERROR if the Windows gate results are missing. Hands-on QA is unavailable on Windows, so a `windows` row with a `verify` field ends in ERROR rather than passing with QA skipped.
+- `alice-review-split.yml` (`[self-hosted, alice-review-windows-gate]`) and `alice-review-hosted.yml` (`windows-latest`) include a conditional `gate-windows` job and pass its artifact to `judge`. `/alice:init` recognizes `windows-*` runners in the hosted template, documents the Windows runner setup, and suggests `caps: windows` only for rows that need Windows.
+
+### Changed
+
+- The gate scripts and the configuration, plan status, timeout and redaction scripts they call now run in Git Bash on Windows, handling CRLF line endings in project files and `jq` output, Windows paths, and stopping child processes on timeout. `.gitattributes` keeps LF line endings in plugin checkouts.
+- Existing review workflows keep working for rows without `caps: windows`. To use `caps: windows`, update the project's review workflow through `/alice:init`: for `alice-review-split.yml`, update the plugin on every runner first and register an `alice-review-windows-gate` runner under an account separate from CI with Git for Windows, `jq` and `python3`; for `alice-review-hosted.yml`, also set `ALICE_PLUGIN_REF` to a commit or tag with the 0.9.11 review scripts, because the template still defaults to the 0.9.9 plugin commit.
+
 ## [0.9.10] - 2026-12-26
 
 ### Action required
