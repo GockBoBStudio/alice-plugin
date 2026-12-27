@@ -77,6 +77,15 @@ sub nap { select(undef, undef, undef, $_[0]) }
 # Process table: pid => [ppid, pgid, lstart, command].
 sub ps_table {
   my %t;
+  if ($^O =~ /^(?:msys|cygwin)$/) {   # Git Bash has no ps -axo. Use the start ticks from its /proc instead of lstart.
+    for my $d (glob "/proc/[0-9]*") {
+      open my $st, "<", "$d/stat" or next; my $s = <$st> // ""; close $st;
+      my ($p, @v) = $s =~ /^(\d+) \(.*\) \S+ (\d+) (\d+) (?:\S+ ){16}(\d+)/ or next;
+      my $c = ""; if (open my $cl, "<", "$d/cmdline") { local $/; $c = <$cl> // ""; close $cl }
+      $c =~ tr/\0\n/  /; $t{$p} = [@v, $c];
+    }
+    return %t;
+  }
   local $ENV{LC_ALL} = "C";   # Use a stable lstart format.
   open my $ps, "-|", "ps", "-axo", "pid=,ppid=,pgid=,lstart=,command=" or return %t;
   while (my $l = <$ps>) {

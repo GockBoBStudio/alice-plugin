@@ -33,6 +33,7 @@ set -u
 here=$(cd "$(dirname "$0")" && pwd)
 die() { echo "ap-status: $*" >&2; exit 2; }
 command -v jq >/dev/null || die "jq is required"
+. "$here/jq.bash"
 
 root=""; state_dir=""; target=""; mode=table; ask=""
 while [ $# -gt 0 ]; do
@@ -70,7 +71,8 @@ plan_rows() {
   printf '%s\n' "$plans" | while IFS= read -r f; do
     [ -n "$f" ] || continue
     awk -v file="$f" -v mode="$mode" '
-    FNR == 1 { sect = 0; fence = 0; while ((getline l < FILENAME) > 0) if (l ~ /^## Rows( |$)/) { sect = 1; break }; close(FILENAME); insect = !sect }
+    { sub(/\r$/, "") }
+    FNR == 1 { sect = 0; fence = 0; while ((getline l < FILENAME) > 0) if (l ~ /^## Rows( |\r?$)/) { sect = 1; break }; close(FILENAME); insect = !sect }
     /^```/ { fence = !fence; next }
     fence { next }
     /^## / { if (sect) insect = ($0 ~ /^## Rows( |$)/); next }
@@ -155,8 +157,11 @@ if [ "$mode" = json ]; then
       printf '%s\t%s\n' "$id" "$status"
     done <<< "$state_rows"
   }
-  jq -Rn --rawfile plans <(printf '%s\n' "$plans") \
-    --rawfile items <(printf '%s\n' "$items") --rawfile records <(records) '
+  # Use files, because a Windows jq cannot open process substitutions.
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/ap-status.XXXXXX") || die "Could not create a temporary directory"
+  trap 'rm -rf "$tmp"' EXIT
+  printf '%s\n' "$plans" > "$tmp/plans"; printf '%s\n' "$items" > "$tmp/items"; records > "$tmp/records"
+  jq -Rn --rawfile plans "$tmp/plans" --rawfile items "$tmp/items" --rawfile records "$tmp/records" '
     def lines: split("\n") | map(select(length > 0));
     def counts($rows): {done: ($rows | map(select(.state == "done")) | length), total: ($rows | length)};
     ($records | lines | map(split("\t") | {key: .[0], value: .[1]}) | from_entries) as $status
@@ -228,7 +233,8 @@ if [ "$mode" = next ]; then
 fi
 
 pattern=$("$here/ap-config.sh" --root "$root" "branch") || exit 2
-wt_list=$(git worktree list --porcelain | awk '/^worktree /{print substr($0,10)}')
+# Compare physical shell paths, because Git for Windows prints C:/ paths.
+wt_list=$(git worktree list --porcelain | awk '/^worktree /{print substr($0,10)}' | while IFS= read -r wt; do (cd "$wt" 2>/dev/null && pwd -P); done)
 
 branch_of() {
   local b
@@ -246,8 +252,8 @@ branch_rows() {
 ids=$( { printf '%s\n' "$state_rows"; branch_rows; } | sort -u | grep -v '^$' )
 
 rows_out=""; problems=""; nprob=0; probs=""
-# alive <pid> checks for a live dispatch.sh or ap-run.sh, excluding recycled PIDs.
-alive() { [ -n "$1" ] && kill -0 "$1" 2>/dev/null && ps -o command= -p "$1" 2>/dev/null | grep -qE '(ap-run|dispatch)\.sh'; }
+# alive <pid> checks for a live dispatch.sh or ap-run.sh, excluding recycled PIDs. Git Bash has no ps -o but has /proc.
+alive() { [ -n "$1" ] && kill -0 "$1" 2>/dev/null && { ps -o command= -p "$1" 2>/dev/null || tr '\0' ' ' < "/proc/$1/cmdline"; } 2>/dev/null | grep -qE '(ap-run|dispatch)\.sh'; }
 add() { if [ -n "$probs" ]; then probs="$probs; $1"; else probs="$1"; fi; }
 while IFS= read -r id; do
   [ -n "$id" ] || continue

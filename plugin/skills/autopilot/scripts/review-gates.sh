@@ -26,6 +26,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 die() { echo "review-gates: $*" >&2; exit 2; }
 say() { echo "review-gates: $*"; }
 command -v jq >/dev/null || die "jq is required"
+. "$here/jq.bash"
 
 p=""; cfg_root=""; tip=""; target_sha=""; vf=""; runs=""; row=""; target=""; merge=clean; state_dir=""; no_prep=0; no_check=0; no_accept=0; results=""
 while [ $# -gt 0 ]; do

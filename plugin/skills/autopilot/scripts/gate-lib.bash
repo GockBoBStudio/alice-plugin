@@ -1,4 +1,5 @@
 # Gate helpers sourced by row-check.sh, review-gates.sh and merge-row.sh. here is the script directory.
+. "$here/jq.bash"
 # gate_environment <config root> <working directory> <log path prefix>
 # Write run records to prep and doctor, and the first failure to error. Return 2 for configuration errors.
 gate_environment() {
@@ -33,13 +34,16 @@ gate_port_error() {
 
 # run_gate <config root> <working directory> <log path> <command> calls ap-run and returns {cmd, exit, out}. If the run does not start, exit is null.
 run_gate() {
-  local cfg_root="$1" p="$2" out_dir="$3" cmd="$4" rc
+  local cfg_root="$1" p="$2" out_dir="$3" cmd="$4" rc argv
   echo "gate: ${out_dir##*/}: $cmd" >&2
-  (cd "$p" && exec "$here/ap-run.sh" --root "$cfg_root" --out "$out_dir" "time limit" -- python3 "$here/with-ports.py" bash -c "$cmd") >&2
+  argv=(bash -c "$cmd")
+  # Git Bash rewrites arguments of native programs that look like paths, and python3 is one. Pass the command encoded.
+  case "${OSTYPE:-}" in msys*|cygwin*) argv=(bash -c 'eval "$(printf %s "$1" | base64 -d)"' bash "$(printf %s "$cmd" | base64 -w0)") ;; esac
+  (cd "$p" && exec "$here/ap-run.sh" --root "$cfg_root" --out "$out_dir" "time limit" -- python3 "$here/with-ports.py" "${argv[@]}") >&2
   rc=$?
   gate_port_error "$rc" "$out_dir" && rc=null
   [ -f "$out_dir/exit" ] || rc=null
-  jq -n --arg cmd "$cmd" --argjson rc "$rc" --arg out "$out_dir" '{cmd: $cmd, exit: $rc, out: $out}'
+  printf '%s' "$cmd" | jq -Rs --argjson rc "$rc" --arg out "$out_dir" '{cmd: ., exit: $rc, out: $out}'
 }
 
 # gate_pick <config root> <newline-separated changed paths> selects a check for docs-only changes. Sets pick and pick_cmd.

@@ -1,0 +1,2 @@
+# Bash cannot run scripts with CRLF line endings, which Git for Windows writes by default.
+* text=auto eol=lf

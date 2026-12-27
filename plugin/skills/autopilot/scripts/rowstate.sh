@@ -21,6 +21,7 @@ main() {
 set -u
 die() { echo "rowstate: $*" >&2; exit 2; }
 command -v jq >/dev/null || die "jq is required"
+. "$(dirname "$0")/jq.bash"
 
 # spec prints field<TAB>type<TAB>writer<TAB>meaning. Types include str, sha, int, time, path, status, grade and list.
 spec() {

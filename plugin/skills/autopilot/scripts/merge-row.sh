@@ -66,6 +66,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 die() { echo "merge-row: $*" >&2; exit 2; }
 say() { echo "merge-row: $*"; }
 command -v jq >/dev/null || die "jq is required"
+. "$here/jq.bash"
 
 root="."; state_dir=""; row=""; t1_ok=0
 while [ $# -gt 0 ]; do

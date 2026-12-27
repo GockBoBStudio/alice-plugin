@@ -28,6 +28,7 @@ red="$here/../../autopilot/scripts/redact.sh"
 die() { echo "qa: $*" | { "$red" 2>/dev/null || cat; } >&2; exit 2; }
 say() { echo "qa: $*" | { "$red" 2>/dev/null || cat; } >&2; }
 command -v jq >/dev/null || die "jq is required"
+. "$here/../../autopilot/scripts/jq.bash"
 [ -x "$red" ] || die "redact.sh is missing"
 allocated=0
 if [ "${1:-}" = --allocated ]; then allocated=1; shift; fi

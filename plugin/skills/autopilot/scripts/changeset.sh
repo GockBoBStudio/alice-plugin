@@ -29,6 +29,7 @@ set -u
 here=$(cd "$(dirname "$0")" && pwd)
 die() { echo "changeset: $*" >&2; exit 2; }
 command -v jq >/dev/null || die "jq is required"
+. "$here/jq.bash"
 
 row=""; base=""; head_arg=""; root=""; state_dir=""; t1_override=""; t1_set=0; fold=1; staged_new=0
 while [ $# -gt 0 ]; do

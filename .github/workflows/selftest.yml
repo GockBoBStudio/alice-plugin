@@ -2,6 +2,7 @@
 # 맥미니 self-hosted runner(라벨 alice-plugin)에서 호환 Claude CLI가 있으면 훅 시험과 플러그인 설치를 확인한다. 비밀값은 쓰지 않는다(검수자는 가짜).
 # selftest-linux: Linux CI runner(라벨 alice-linux)에서 같은 시험을 돌려 macOS 전용 명령이 끼어드는 회귀를 잡는다. docker가 있으면 debian 컨테이너(--rm)에
 #   도구를 설치해 돌리고(저장소는 마운트하지 않고 tar로 넣는다), 없거나 쓸 수 없으면 그 기계의 도구로 돈다. 배포 runner(라벨 Linux)에는 job을 보내지 않는다.
+# selftest-windows: Windows CI runner(라벨 alice-windows)의 Git Bash에서 Windows gate가 쓰는 코드의 묶음만 돌린다. jq와 Python은 고정한 버전을 내려받아 쓴다.
 # main push에서는 직접, PR에서는 alice-review.yml의 ci job이 호출해(draft가 아닌 같은 저장소 PR만) job을 실행한다. docs/만 바뀌면 시험 단계를 건너뛰어도 필수 check가 완료된다.
 # 이 저장소에서는 plugin/skills/ 아래 .md가 코드라 docs/만 본다.
 name: selftest
@@ -95,3 +96,56 @@ jobs:
             export LANG=C.UTF-8 LC_ALL=C.UTF-8 HOME="$RUNNER_TEMP/home"; mkdir -p "$HOME"
             bash -c "$cmd"
           fi
+
+  selftest-windows:
+    if: github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: [self-hosted, alice-windows]
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: 바뀐 범위
+        id: scope
+        shell: bash
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+        run: |
+          run=true
+          if [ -n "$BASE" ] && ! printf '%s' "$BASE" | grep -qx '0*' &&
+             files=$(git diff --name-only "$BASE...$HEAD") && [ -n "$files" ] &&
+             ! printf '%s\n' "$files" | grep -qv '^docs/'; then
+            run=false
+            echo "docs/만 바뀌었다: selftest를 건너뛴다"
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+      # 관리자 권한 없이 이 job의 임시 폴더에만 푼다. 기계에 설치된 것에 기대지 않는다.
+      - name: jq·Python 설치
+        if: steps.scope.outputs.run == 'true'
+        shell: bash
+        env:
+          JQ_URL: https://github.com/jqlang/jq/releases/download/jq-1.8.2/jq-windows-amd64.exe
+          JQ_SHA256: a6fc67fedaf9128a3309a1e2ebb8b986aeccf70122ee46d2cb4849e423f0c627
+          PYTHON_URL: https://www.python.org/ftp/python/3.14.11/python-3.14.11-amd64.zip
+          PYTHON_SHA256: 3cc72b5a42e613a1927f9fcf8c595760164fb488ec86db37bda4d6c6f0e75d6e
+        run: |
+          tools=$(cygpath -u "$RUNNER_TEMP")/selftest-tools
+          rm -rf "$tools"; mkdir -p "$tools/python"; cd "$tools"
+          curl -fsSL --retry 3 -o jq.exe "$JQ_URL"
+          curl -fsSL --retry 3 -o python.zip "$PYTHON_URL"
+          printf '%s  %s\n' "$JQ_SHA256" jq.exe "$PYTHON_SHA256" python.zip | sha256sum -c -
+          # Git Bash의 tar는 zip을 못 푼다. Windows의 tar.exe는 푼다.
+          "$(cygpath -u "$SYSTEMROOT")/System32/tar.exe" -xf python.zip -C python
+          cp python/python.exe python/python3.exe
+          cygpath -w "$tools" "$tools/python" >> "$GITHUB_PATH"
+      - name: autopilot selftest (Windows)
+        if: steps.scope.outputs.run == 'true'
+        shell: bash
+        run: |
+          tools=$(cygpath -u "$RUNNER_TEMP")/selftest-tools
+          for t in jq:jq python3:python/python3; do
+            [ "$(command -v "${t%%:*}")" -ef "$tools/${t#*:}.exe" ] || { echo "::error::${t%%:*}이 이 job이 설치한 것이 아니다"; exit 1; }
+          done
+          bash plugin/skills/autopilot/scripts/selftest.sh ports environment ap-config status status-json plan-row changeset ap-run review artifact-retention redact gh-split

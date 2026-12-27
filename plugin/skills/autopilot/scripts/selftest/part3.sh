@@ -1365,6 +1365,9 @@ windows_jobs() {
   expect "Judge downloads the Windows results only for windows rows in $n" 0 "" job_has judge "$1" "        if: needs.route.outputs.windows == 'true'"
 }
 
+# native <path>: Print the path in the form that GitHub Actions passes, which is C:\... on Windows.
+native() { if command -v cygpath >/dev/null; then cygpath -w "$1"; else printf '%s\n' "$1"; fi; }
+
 # t_gh-split: Test route, gate, and judge jobs, capability checks, authoritative CI, and verdict reuse.
 t_gh-split() {
   local d="$sandbox/ghs" g="$here/../../review/github/gh-review.sh" fk="$sandbox/fake-rev-s.sh" o="$sandbox/ghs-out" fb="$sandbox/ghs-bin" pv="$sandbox/ghs-pv" gs="$sandbox/ghs-gates" base head mb patch n0
@@ -1527,9 +1530,10 @@ GHEOF
   expect "The Linux gate keeps the normal check for a windows row" 0 "" test "$(wc -l < "$d/.git/check-runs")" -gt "$n0"
   expect "Linux delegates acceptance for windows rows to the Windows gate" 0 "true null" jq -r '"\(.gates.accept.elsewhere) \(.gates.accept.exit)"' "$o/gate-linux/draft.json"
   n0=$(wc -l < "$d/.git/check-runs")
-  expect "The Windows gate exits 0 after writing results" 0 "windows gate exit" run gate --platform windows
+  expect "The Windows gate exits 0 after writing results" 0 "windows gate exit" run gate --platform windows --out "$(native "$o")"
   expect "The Windows gate leaves the normal check to Linux" 0 "" test "$(wc -l < "$d/.git/check-runs")" -eq "$n0"
   expect "The Windows gate runs acceptance" 0 "0" jq -r '.gates.accept.exit' "$o/gate-windows/draft.json"
+  expect "Record the Windows acceptance log relative to gate results" 0 "true" jq -e '.gates.accept.out | startswith("runs/")' "$o/gate-windows/draft.json"
   gates linux windows
   expect "Judge passes with the Linux and Windows gate results" 0 "Verdict PASS" combine
   expect "Comment shows the Windows gate result" 0 "- Gates: linux check 0 · acceptance - / windows check - · acceptance 0" cat "$o/comment.md"
@@ -1695,7 +1699,7 @@ EOF
   rm -f "$sandbox/ghs-api-x"
   expect "Passing QA and reviewer PASS yield PASS" 0 "Verdict PASS" combine
   expect "Give the reviewer the QA report marked as PR material" 0 "Hands-on AI QA report (PR data" cat "$o/prompt-Q1.md"
-  expect "Give the reviewer absolute paths to the received screenshots" 0 "- Screenshot $(cd "$gs" && pwd -P)/linux/qa/shots/01-start.png: Initial screen" cat "$o/prompt-Q1.md"
+  expect "Give the reviewer absolute paths to the received screenshots" 0 "- Screenshot $(native "$(cd "$gs" && pwd -P)" | tr '\\' /)/linux/qa/shots/01-start.png: Initial screen" cat "$o/prompt-Q1.md"
   expect "The verdict comment includes QA and images from the alice-qa branch" 0 'https://github.com/o/r/blob/alice-qa/pr-5/' cat "$o/comment.md"
   expect "Upload the screenshot as a blob" 0 "POST repos/o/r/git/blobs" cat "$sandbox/ghs-api-x"
   expect "A new QA branch gets one commit with .since and the PR path" 0 "1 .since pr-5/" sh -c 'grep -c "POST repos/o/r/git/commits" "$1" | tr -d "\n"; printf " "; grep -o "\.since" -m1 "$1" | head -1 | tr -d "\n"; printf " "; grep -o "pr-5/" -m1 "$1" | head -1' _ "$sandbox/ghs-api-x"
@@ -1739,7 +1743,7 @@ EOF
     "$qa" --dir "$pv" --gate "$o/gate-linux" --claude-cmd "$fs" > "$sandbox/qa-secret.log" 2>&1
   expect "qa.sh: a QA run with planted secrets still records its report" 0 "QA defect" cat "$sandbox/qa-secret.log"
   expect "Withhold screenshots whose screen text or caption holds a secret and keep the clean one" 0 '["qa/shots/01-start.png"] ["03-login.png","04-note.png","06-page.png"] 01-start.png.' \
-    sh -c 'jq -r -c ".qa | \"\([.shots[].file]) \(.withheld)\"" "$1" | tr -d "\n"; printf " "; printf "%s." "$(ls "$2" | paste -sd, -)"' _ "$o/gate-linux/gate.json" "$o/gate-linux/qa/shots"
+    sh -c 'jq -r -c ".qa | \"\([.shots[].file]) \(.withheld)\"" "$1" | tr -d "\r\n"; printf " "; printf "%s." "$(ls "$2" | paste -sd, -)"' _ "$o/gate-linux/gate.json" "$o/gate-linux/qa/shots"
   expect "Ask Claude to save page and console text beside each browser screenshot" 0 'browser_console_messages with filename "shots/<name>.console.txt"' cat "$o/gate-linux/qa/prompt-seen"
   expect "Mask the report in gate.json and keep it valid JSON" 0 "Login shows [REDACTED] [REDACTED]|KEY=[REDACTED] is visible" jq -r '.qa | "\(.summary)|\(.findings[0].claim)"' "$o/gate-linux/gate.json"
   expect "Mask the app log in the gate artifact" 0 "API_TOKEN=[REDACTED]" cat "$o/gate-linux/qa/app.log"
@@ -1896,7 +1900,7 @@ EOF
   cp "$upload_root/qa/shots/screen.png" "$upload_root/qa/shots/uppercase.PNG"
   stage_gate() {
     : > "$wf/upload-output"
-    env ALICE_PLUGIN_DIR="$plugin_root" RUNNER_TEMP="$wf" GITHUB_OUTPUT="$wf/upload-output" QA_OUTCOME="$1" bash -eo pipefail "$upload_step"
+    env ALICE_PLUGIN_DIR="$plugin_root" RUNNER_TEMP="$(native "$wf")" GITHUB_OUTPUT="$wf/upload-output" QA_OUTCOME="$1" bash -eo pipefail "$upload_step"
   }
   expect "Stage an unpublished gate after interrupted QA" 0 "" stage_gate failure
   upload_path=$(sed -n 's/^path=//p' "$wf/upload-output")
@@ -1994,7 +1998,7 @@ PYEOF
 t_selftest-fork-guard() {
   local yml="$here/../../../../.github/workflows/selftest.yml" job
   local guard="github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)"
-  for job in selftest selftest-linux; do
+  for job in selftest selftest-linux selftest-windows; do
     expect "$job runs only for push or same-repository PRs" 0 "" awk -v job="$job" -v guard="$guard" '
       /^jobs:$/ { jobs = 1; next }
       /^[^ #]/ { jobs = 0 }

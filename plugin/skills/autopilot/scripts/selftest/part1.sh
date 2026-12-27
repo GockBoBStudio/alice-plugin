@@ -19,6 +19,10 @@ t_environment() {
   expect "Run in the row worktree" 0 "" test -f "$w/ready"
   rm -f "$w/ready" "$w/prepared"
   expect "Run setup, diagnosis, and check in the preview" 0 "gates_ok=true" env_review
+  # Git Bash rewrites path-like arguments of native programs, and python3 starts the gate command.
+  gate_text() { (. "$here/gate-lib.bash" && run_gate "$d" "$d" "$sandbox/gate-text" "$1" 2>/dev/null | jq -r .cmd; cat "$sandbox/gate-text/output"); }
+  expect "Run the gate command text unchanged" 0 $'a "b"  c|$HOME|*|\\x|/tmp/y|한글' gate_text '/usr/bin/printf "%s|" "a \"b\"  c" '"'\$HOME' '*'"' "\\x" /tmp/y 한글'
+  expect "Record the gate command text unchanged" 0 "/usr/bin/printf '%s' /tmp/y" gate_text "/usr/bin/printf '%s' /tmp/y"
   env_cfg 'echo mention alice: missing prerequisite: GUI; exit 77'
   expect "An inline marker and exit 77 yield FAIL" 1 "check failed" env_row
   expect "Review also treats exit 77 without a marker as FAIL" 1 "check=77" env_review
@@ -883,6 +887,11 @@ t_status() {
   printf '%s\n' '- [x] Finished Old task' '- [ ] Ready Next task — depends: Finished' > "$d/docs/plans/plan_checked.md"
   expect "Checked dependencies allow the next row" 0 "Ready" "$as" --root "$d" --state-dir "$sd" --next
   expect "Checked rows cannot start" 1 "" "$as" --root "$d" --state-dir "$sd" --can-start Finished
+  # Git for Windows checks plans out with CRLF by default.
+  printf '%s\r\n' '## Rows' '- [ ] Crlf1 Task — accept: true — depends: none — caps: windows' '- [ ] Crlf2 Task — depends: none — accept: test -f x' '## Notes' '- [ ] Crlf3 Note' > "$d/docs/plans/plan_checked.md"
+  expect "Read the last field of a CRLF row" 0 "" test "$("$as" --root "$d" --caps Crlf1; echo .)" = $'windows\n.'
+  expect "Read the acceptance command of a CRLF row" 0 "" test "$("$as" --root "$d" --accept-cmd Crlf2; echo .)" = $'test -f x\n.'
+  expect "Find the rows section of a CRLF plan" 1 "" "$as" --root "$d" --caps Crlf3
   rm "$d/docs/plans/plan_checked.md"
 
   # A merge-pending row is missing its branch.
@@ -1241,18 +1250,31 @@ SH
     '`Release review` blocks its own merge' protection_with renamed
 }
 
+# live <pattern>: Print the PIDs whose command line matches. Git Bash has no pgrep but has /proc.
+live() {
+  local p c
+  if command -v pgrep >/dev/null; then pgrep -f "$1"; return; fi
+  for p in /proc/[0-9]*; do
+    c=$(tr '\0' ' ' < "$p/cmdline") 2>/dev/null
+    [[ ! "$c" =~ $1 ]] || echo "${p#/proc/}"
+  done | grep .
+}
+
 t_ap-run() {
   local ar="$here/ap-run.sh" o="$sandbox/apr" p cp i
   rm -rf "$o"
+  sleep 49 & p=$!
+  expect "Find a live process, so that the survivor checks below can fail" 0 "$p" live 'sleep 49'
+  kill "$p"; wait "$p" 2>/dev/null
   expect "Timeout exits 142" 142 "Stopped after exceeding the 2s time limit" "$ar" --out "$o" 2 -- sleep 5
   expect "Exit file describes the time limit" 0 "time limit" cat "$o/exit"
   [ "$(head -1 "$o/exit")" = 142 ] && echo "ok   The first exit file line is 142" || { echo "FAIL Exit file: $(cat "$o/exit")"; fails=$((fails+1)); }
   expect "Timeout stops grandchildren" 142 "" "$ar" --out "$o" 2 -- sh -c 'sleep 41 & sleep 42'
   sleep 0.3
-  if pgrep -f 'sleep 4[12]' >/dev/null; then echo "FAIL A grandchild survived the timeout"; fails=$((fails+1)); pkill -f 'sleep 4[12]'; else echo "ok   No descendant survived the timeout"; fi
+  if live 'sleep 4[12]' >/dev/null; then echo "FAIL A grandchild survived the timeout"; fails=$((fails+1)); kill $(live 'sleep 4[12]'); else echo "ok   No descendant survived the timeout"; fi
   expect "Completion cleans up background processes" 0 "passed" "$ar" --out "$o" 10 -- sh -c 'sleep 43 & exit 0'
   sleep 0.3
-  if pgrep -f 'sleep 43' >/dev/null; then echo "FAIL A background process survived completion"; fails=$((fails+1)); pkill -f 'sleep 43'; else echo "ok   No background process survived completion"; fi
+  if live 'sleep 43' >/dev/null; then echo "FAIL A background process survived completion"; fails=$((fails+1)); kill $(live 'sleep 43'); else echo "ok   No background process survived completion"; fi
   expect "Propagate command exit code" 3 "failed" "$ar" --out "$o" 10 -- sh -c 'echo stdout-line; echo stderr-line >&2; exit 3'
   expect "Show the output tail on failure" 3  "stderr-line" "$ar" --out "$o" 10 -- sh -c 'echo stderr-line >&2; exit 3'
   "$ar" --out "$o" --split 10 -- sh -c 'echo stdout-line; echo stderr-line >&2' >/dev/null
@@ -1273,14 +1295,24 @@ t_ap-run() {
   if [ -n "$cp" ] && kill -0 "$cp" 2>/dev/null; then echo "FAIL caffeinate survived command completion"; fails=$((fails+1)); else echo "ok   Command completion releases the wake lock"; fi
   else expect "Run without caffeinate" 0 "passed" "$ar" --out "$o" 10 -- true
   fi
+  # The gates put Python between ap-run and the command. On Windows it is a native program outside the process group.
+  expect "Timeout stops descendants of a command run through with-ports.py" 142 "time limit" "$ar" --out "$o" 6 -- python3 "$here/with-ports.py" bash -c \
+    'sleep 50 & python3 -uc "import time
+while True: print('"'beat'"'); time.sleep(0.1)" & wait'
+  sleep 0.3
+  if live 'sleep 50' >/dev/null; then echo "FAIL A descendant survived with-ports.py"; fails=$((fails+1)); kill $(live 'sleep 50'); else echo "ok   No shell descendant survived with-ports.py"; fi
+  i=$(wc -c < "$o/output"); sleep 0.5
+  expect "The Python descendant ran" 0 "beat" grep -m1 '^beat' "$o/output"
+  expect "The Python descendant has stopped" 0 "" test "$(wc -c < "$o/output")" -eq "$i"
+  expect "Propagate the exit code through with-ports.py" 7 "failed" "$ar" --out "$o" 10 -- python3 "$here/with-ports.py" bash -c 'exit 7'
   # Kill TERM-resistant grandchildren after the grace period even if the group leader exits.
   expect "Timeout stops grandchildren that ignore TERM" 142 "time limit" "$ar" --out "$o" 2 -- sh -c 'perl -e "\$SIG{TERM}=q(IGNORE); sleep 44" & sleep 45'
   sleep 0.3
-  if pgrep -f 'sleep 4[45]' >/dev/null; then echo "FAIL A TERM-resistant grandchild survived"; fails=$((fails+1)); pkill -9 -f 'sleep 4[45]'; else echo "ok   Killed the TERM-resistant grandchild"; fi
+  if live 'sleep 4[45]' >/dev/null; then echo "FAIL A TERM-resistant grandchild survived"; fails=$((fails+1)); kill -9 $(live 'sleep 4[45]'); else echo "ok   Killed the TERM-resistant grandchild"; fi
   # Stop observed descendants that leave the group with setsid.
   expect "Timeout stops descendants that left the process group" 142 "time limit" "$ar" --out "$o" 3 -- perl -e 'use POSIX (); if (fork == 0) { POSIX::setsid(); exec "sleep", "46" } sleep 47'
   sleep 0.3
-  if pgrep -f 'sleep 4[67]' >/dev/null; then echo "FAIL A setsid descendant survived"; fails=$((fails+1)); pkill -9 -f 'sleep 4[67]'; else echo "ok   Stopped the setsid descendant"; fi
+  if live 'sleep 4[67]' >/dev/null; then echo "FAIL A setsid descendant survived"; fails=$((fails+1)); kill -9 $(live 'sleep 4[67]'); else echo "ok   Stopped the setsid descendant"; fi
   expect "Snapshot descendants at start" 0 "sleep 46" cat "$o/procs.start"
   expect "Snapshot descendants at exit" 0 "sleep 46" cat "$o/procs.end"
   # Complete cleanup and write the exit file even after a second TERM.
@@ -1288,7 +1320,7 @@ t_ap-run() {
   sleep 1; kill -TERM "$p"; sleep 0.5; kill -TERM "$p"; wait "$p"; i=$?
   [ "$i" = 143 ] && [ "$(head -1 "$o/exit")" = 143 ] && echo "ok   A second TERM still writes an exit file with 143" || { echo "FAIL Second TERM: exit $i, result $(cat "$o/exit" 2>/dev/null)"; fails=$((fails+1)); }
   sleep 0.3
-  if pgrep -f 'sleep 48' >/dev/null; then echo "FAIL A descendant survived the second TERM"; fails=$((fails+1)); pkill -9 -f 'sleep 48'; else echo "ok   Cleanup removed descendants after the second TERM"; fi
+  if live 'sleep 48' >/dev/null; then echo "FAIL A descendant survived the second TERM"; fails=$((fails+1)); kill -9 $(live 'sleep 48'); else echo "ok   Cleanup removed descendants after the second TERM"; fi
 }
 
 # Invoke Git with the executor hooks installed.
