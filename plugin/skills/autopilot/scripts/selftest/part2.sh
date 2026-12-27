@@ -1128,7 +1128,7 @@ EOF
   expect "Mask credentials and preserve surrounding text" 0 "" cmp -s "$output" "$sandbox/expected"
 
   expect "Redact a JSON string and preserve valid JSON" 0 "" bash -o pipefail -c '
-    jq -Rs "{message: .}" "$1" | "$2" --json | jq -j .message > "$3"
+    . "${2%/*}/jq.bash"; jq -Rs "{message: .}" "$1" | "$2" --json | jq -j .message > "$3"
   ' _ "$input" "$here/redact.sh" "$output"
   expect "Mask credentials and preserve surrounding text in JSON" 0 "" cmp -s "$output" "$sandbox/expected"
 }

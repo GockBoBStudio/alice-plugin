@@ -25,6 +25,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 die() { echo "review-check: $*" >&2; exit 2; }
 say() { echo "review-check: $*"; }
 command -v jq >/dev/null || die "jq is required"
+. "$here/jq.bash"
 
 root="."; state_dir=""; row=""
 while [ $# -gt 0 ]; do

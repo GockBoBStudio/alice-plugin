@@ -30,6 +30,7 @@ set -u
 here=$(cd "$(dirname "$0")" && pwd)
 die() { echo "verdict: $*" >&2; exit 2; }
 command -v jq >/dev/null || die "jq is required"
+. "$here/jq.bash"
 
 root="."; state_dir=""
 while [ $# -gt 0 ]; do

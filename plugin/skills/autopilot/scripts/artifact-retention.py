@@ -103,6 +103,8 @@ def worktree_uploads():
 
 
 def main():
+    # A Windows console encoding and CRLF would break the caller, which reads UTF-8 lines.
+    sys.stdout.reconfigure(encoding="utf-8", errors="surrogateescape", newline="\n")
     steps = worktree_uploads() if len(sys.argv) == 2 else revision_uploads()
     failed = False
     for path, number, step in steps:

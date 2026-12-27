@@ -171,6 +171,7 @@ qa_rotate() {
   say "Rotated alice-qa. Retained ${kept} PR folders and removed ${dropped}."
 }
 command -v jq >/dev/null || die "jq is required"
+. "$lib/jq.bash"
 
 dir="."; pr=""; head=""; base=""; base_ref=""; branch=""; title=""; body_file=""; out=""; reviewer_cmd=""; no_prep=""; merge_on_pass=0; dry=0
 platform=""; gates=""; ci_job=""; review_file=""; early=0
