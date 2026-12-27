@@ -23,3 +23,4 @@
 - [x] Release 0.9.8 with lighter hands-on QA instructions, automatic free ports and no compatibility code — plan: plan_quality-098.md
 - [x] Release 0.9.9 with fewer permission failures in agy and Codex and hands-on QA that can finish — plan: plan_executors-099.md
 - [x] Release 0.9.10 with Codex advisory requests held in the sandbox and hosted reviews on 0.9.9 — plan: plan_followups-0910.md
+- [ ] Release 0.9.11 with a Windows gate for rows that need Windows — plan: plan_windows-0911.md
