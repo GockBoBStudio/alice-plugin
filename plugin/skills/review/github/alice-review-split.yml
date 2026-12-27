@@ -1,5 +1,5 @@
 # Split-job alice review workflow template for separate runner environments. Copy it to the project's .github/workflows/ and use it as the sole alice review workflow.
-# route detects capabilities. The Linux and conditional macOS gates, the AI review and the optional ci job run in parallel before judge publishes the verdict and optionally merges.
+# route detects capabilities. The Linux gate, the conditional macOS and Windows gates, the AI review and the optional ci job run in parallel before judge publishes the verdict and optionally merges.
 # Only the gate and ci jobs run PR code, with no review credentials. Judge reads the gate artifacts and recomputes T1, scope, and capabilities from the target.
 # Those jobs can overwrite any artifact of the run, so judge accepts the AI review only if it matches the digest in the review job's output.
 # When "check runs" is configured, judge reads the authoritative CI result and the gates skip that check. See Split jobs in the README.
@@ -21,7 +21,7 @@ concurrency:
 
 jobs:
   # Runs on the review runner so that a busy gate runner does not delay the AI review.
-  # gh-review.sh route reads target-side plans and configuration, writes caps, macos and qa, and exits before the gates. It runs no PR code, and this job receives no secret or write access.
+  # gh-review.sh route reads target-side plans and configuration, writes caps, macos, windows and qa, and exits before the gates. It runs no PR code, and this job receives no secret or write access.
   route:
     if: github.event.pull_request.draft == false && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, alice-review-linux]
@@ -33,6 +33,7 @@ jobs:
     outputs:
       caps: ${{ steps.route.outputs.caps }}
       macos: ${{ steps.route.outputs.macos }}
+      windows: ${{ steps.route.outputs.windows }}
       qa: ${{ steps.route.outputs.qa }}
     steps:
       - uses: actions/checkout@v4
@@ -175,8 +176,49 @@ jobs:
           retention-days: 7
           overwrite: true
 
+  gate-windows:
+    needs: route
+    if: needs.route.outputs.windows == 'true'
+    runs-on: [self-hosted, alice-review-windows-gate]
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    env:
+      ALICE_PLUGIN_DIR: ${{ vars.ALICE_PLUGIN_DIR }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: alice gate
+        shell: bash
+        run: |
+          d="${ALICE_PLUGIN_DIR:-$HOME/.claude/skills/alice}"
+          review="$d/plugin/skills/review/github"
+          "$review/gh-review.sh" gate --platform windows --dir . --out "$RUNNER_TEMP/alice-gate"
+      # Hands-on QA is unavailable on Windows. Judge reports ERROR for a windows row with "verify".
+      - name: Redact upload artifacts
+        id: redact
+        if: always()
+        shell: bash
+        run: |
+          d="${ALICE_PLUGIN_DIR:-$HOME/.claude/skills/alice}"
+          review="$d/plugin/skills/review/github"
+          dest=$(mktemp -d "$RUNNER_TEMP/alice-upload.XXXXXX")
+          "$review/gh-review.sh" redact-upload "$RUNNER_TEMP/alice-gate/gate-windows" "$dest"
+          printf 'path=%s\n' "$dest/artifacts" >> "$GITHUB_OUTPUT"
+      - name: Upload gate results
+        if: always() && steps.redact.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: alice-gate-windows
+          path: ${{ steps.redact.outputs.path }}
+          if-no-files-found: ignore
+          retention-days: 7
+          overwrite: true
+
   judge:
-    needs: [route, review, gate-linux, gate-macos]   # With the ci job below: [route, review, gate-linux, gate-macos, ci]
+    needs: [route, review, gate-linux, gate-macos, gate-windows]   # With the ci job below: [route, review, gate-linux, gate-macos, gate-windows, ci]
     # Judge still runs and reports when a needed job failed, was canceled or was skipped. Skip runs cancelled by a newer push.
     if: "!cancelled() && github.event.pull_request.draft == false && github.event.pull_request.head.repo.full_name == github.repository"
     runs-on: [self-hosted, alice-review-linux]
@@ -218,6 +260,13 @@ jobs:
         with:
           name: alice-gate-macos
           path: ${{ runner.temp }}/alice-gates/macos
+      - name: Download Windows gate results
+        if: needs.route.outputs.windows == 'true'
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: alice-gate-windows
+          path: ${{ runner.temp }}/alice-gates/windows
       - name: Download AI review
         continue-on-error: true
         uses: actions/download-artifact@v4

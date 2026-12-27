@@ -1349,6 +1349,22 @@ SH
   unset FAKE_GH
 }
 
+# Print the job $1 of the workflow $2 without comments.
+job_of() { awk -v job="$1" '/^  [a-z-]+:/ { on = ($1 == job ":") } on && !/^ *#/ { sub(/ +#.*/, ""); print }' "$2"; }
+job_has() { job_of "$1" "$2" | grep -Fx -- "$3"; }
+# windows_jobs <workflow>: Check how route, the Windows gate and judge connect.
+windows_jobs() {
+  local n="${1##*/}"
+  expect "Route outputs windows in $n" 0 "" job_has route "$1" '      windows: ${{ steps.route.outputs.windows }}'
+  expect "The Windows gate runs only for windows rows in $n" 0 "" job_has gate-windows "$1" "    if: needs.route.outputs.windows == 'true'"
+  expect "The Windows gate runs the windows platform in $n" 0 "--platform windows" job_of gate-windows "$1"
+  expect "The Windows gate uploads its results in $n" 0 "" job_has gate-windows "$1" "          name: alice-gate-windows"
+  expect "The Windows gate gets no secrets in $n" 1 "" grep -q 'secrets\.' <<< "$(job_of gate-windows "$1")"
+  expect "Judge downloads the Windows results in $n" 0 "" job_has judge "$1" "          name: alice-gate-windows"
+  expect "Judge reads the Windows results from their platform directory in $n" 0 "" job_has judge "$1" '          path: ${{ runner.temp }}/alice-gates/windows'
+  expect "Judge downloads the Windows results only for windows rows in $n" 0 "" job_has judge "$1" "        if: needs.route.outputs.windows == 'true'"
+}
+
 # t_gh-split: Test route, gate, and judge jobs, capability checks, authoritative CI, and verdict reuse.
 t_gh-split() {
   local d="$sandbox/ghs" g="$here/../../review/github/gh-review.sh" fk="$sandbox/fake-rev-s.sh" o="$sandbox/ghs-out" fb="$sandbox/ghs-bin" pv="$sandbox/ghs-pv" gs="$sandbox/ghs-gates" base head mb patch n0
@@ -1356,16 +1372,29 @@ t_gh-split() {
   mr_box "$d" "$sandbox/ghsst" || { echo "FAIL Could not set up ghs"; fails=$((fails+1)); return; }
   echo 'echo TOKEN=plantedValue' >> "$d/check.sh"
   mkdir -p "$d/docs/plans" && printf '%s\n' '## Rows' '- [ ] L1 Linux row — accept: test -f L1.txt — depends: none — area: L1.txt' \
-    '- [ ] M1 Mac row — accept: test -f M1.txt — depends: none — area: M1.txt — caps: ios' '- [ ] X1 Invalid capability — accept: true — depends: none — area: X1.txt — caps: windows' > "$d/docs/plans/plan_s.md"
+    '- [ ] M1 Mac row — accept: test -f M1.txt — depends: none — area: M1.txt — caps: ios' '- [ ] X1 Invalid capability — accept: true — depends: none — area: X1.txt — caps: solaris' \
+    '- [ ] WG1 Windows row — accept: test -f WG1.txt — depends: none — area: WG1.txt — caps: windows' \
+    '- [ ] WG2 Windows QA row — accept: true — depends: none — area: WG2.txt — caps: windows — verify: The app opens' > "$d/docs/plans/plan_s.md"
   (cd "$d" && ./check.sh >/dev/null) && git -C "$d" add -A && git -C "$d" commit -qm "Plan S" || { echo "FAIL Could not create the split review plan"; fails=$((fails+1)); return; }
   # Read capabilities from the target plan and configuration.
   expect "Read the capability field from the plan" 0 "ios" "$here/ap-status.sh" --root "$d" --caps M1
   expect "No row capability or setting yields an empty list" 0 "" sh -c '[ -z "$("$1" row --root "$2" L1)" ]' _ "$here/caps.sh" "$d"
-  expect "Unknown capability exits 1" 1 "unknown caps: windows" "$here/caps.sh" row --root "$d" X1
+  expect "Unknown capability exits 1" 1 "unknown caps: solaris" "$here/caps.sh" row --root "$d" X1
   expect "Sort and deduplicate capabilities" 0 "gui-macos,ios" "$here/caps.sh" norm "ios, gui-macos ios"
   expect "Include macOS for GUI capabilities" 0 "linux macos" "$here/caps.sh" platforms gui-macos
   expect "Android uses Linux" 0 "linux" "$here/caps.sh" platforms android
-  expect "Reject an unknown capability in a plan" 1 "Unknown capability \"windows\"" "$here/plan-lint.sh" --root "$d"
+  expect "Reject an unknown capability in a plan" 1 "Unknown capability \"solaris\"" "$here/plan-lint.sh" --root "$d"
+  expect "Include Windows for the windows capability" 0 "linux windows" "$here/caps.sh" platforms windows
+  expect "Accept windows with android" 0 "android,windows" "$here/caps.sh" norm "windows, android"
+  local mac lint="$sandbox/ghs-lint"
+  mkdir -p "$lint"
+  for mac in ios gui-macos; do
+    expect "Reject windows with $mac" 1 "windows cannot be combined" "$here/caps.sh" norm "windows,$mac"
+    printf '%s\n' '## Rows' "- [ ] B1 Mixed row — accept: test -f B1.txt — depends: none — area: B1.txt — caps: windows, $mac" > "$lint/plan_l.md"
+    expect "Reject windows with $mac in a plan" 1 "plan_l.md:2: windows cannot be combined" "$here/plan-lint.sh" --root "$d" --dir "$lint"
+  done
+  printf '%s\n' '## Rows' '- [ ] B1 Windows row — accept: test -f B1.txt — depends: none — area: B1.txt — caps: windows' > "$lint/plan_l.md"
+  expect "Accept windows alone in a plan" 0 "Plan files passed: 1" "$here/plan-lint.sh" --root "$d" --dir "$lint"
   cat > "$fk" <<'REVIEWER'
 #!/bin/bash
 log="${0%/*}/ghs-rev-calls"
@@ -1419,10 +1448,12 @@ GHEOF
   gates() { rm -rf "$gs"; mkdir -p "$gs"; local p; for p in "$@"; do cp -R "$o/gate-$p" "$gs/$p"; done; }
   mkpr L1 || { echo "FAIL L1 PR"; fails=$((fails+1)); return; }
   expect "Route rows without capabilities to the Linux gate only" 0 "macos=false" run route
+  expect "Rows without capabilities skip the Windows gate" 0 "windows=false" run route
   mkpr M1 || { echo "FAIL M1 PR"; fails=$((fails+1)); return; }
   rm -f "$sandbox/ghs-gho"
   expect "Route iOS rows to the macOS gate as well" 0 "caps=ios" env GITHUB_OUTPUT="$sandbox/ghs-gho" "$g" route --dir "$pv" --head "$head" --base "$base" --branch srd-M1
   expect "Write macos=true to GITHUB_OUTPUT" 0 "macos=true" cat "$sandbox/ghs-gho"
+  expect "Write windows=false for an iOS row" 0 "windows=false" cat "$sandbox/ghs-gho"
   local review="$o/review.json" digest
   early_review() {
     : > "$sandbox/review-output"
@@ -1486,6 +1517,37 @@ GHEOF
   gates linux macos; jq '.gates.accept.exit = 1' "$gs/macos/draft.json" > "$gs/m.t" && mv "$gs/m.t" "$gs/macos/draft.json"
   expect "Failed acceptance overrides early PASS" 1 "Verdict FAIL" combine
   expect "Failed acceptance needs no AI call" 0 "" test ! -e "$sandbox/ghs-rev-calls"
+  mkpr WG1 || { echo "FAIL WG1 PR"; fails=$((fails+1)); return; }
+  early_review || { echo "FAIL Early Windows review"; fails=$((fails+1)); return; }
+  rm -f "$sandbox/ghs-gho"
+  expect "Route windows rows away from the macOS gate" 0 $'macos=false\nwindows=true' env GITHUB_OUTPUT="$sandbox/ghs-gho" "$g" route --dir "$pv" --head "$head" --base "$base" --branch srd-WG1
+  expect "Write windows=true to GITHUB_OUTPUT" 0 "windows=true" cat "$sandbox/ghs-gho"
+  n0=$(wc -l < "$d/.git/check-runs")
+  run gate --platform linux >/dev/null 2>&1
+  expect "The Linux gate keeps the normal check for a windows row" 0 "" test "$(wc -l < "$d/.git/check-runs")" -gt "$n0"
+  expect "Linux delegates acceptance for windows rows to the Windows gate" 0 "true null" jq -r '"\(.gates.accept.elsewhere) \(.gates.accept.exit)"' "$o/gate-linux/draft.json"
+  n0=$(wc -l < "$d/.git/check-runs")
+  expect "The Windows gate exits 0 after writing results" 0 "windows gate exit" run gate --platform windows
+  expect "The Windows gate leaves the normal check to Linux" 0 "" test "$(wc -l < "$d/.git/check-runs")" -eq "$n0"
+  expect "The Windows gate runs acceptance" 0 "0" jq -r '.gates.accept.exit' "$o/gate-windows/draft.json"
+  gates linux windows
+  expect "Judge passes with the Linux and Windows gate results" 0 "Verdict PASS" combine
+  expect "Comment shows the Windows gate result" 0 "- Gates: linux check 0 · acceptance - / windows check - · acceptance 0" cat "$o/comment.md"
+  gates linux
+  expect "Judge errors when the required Windows gate is missing" 3 "Verdict ERROR" combine
+  expect "Comment explains the missing Windows gate" 0 "Missing windows gate results" cat "$o/comment.md"
+  gates linux windows; jq '.gates.accept.exit = 1' "$gs/windows/draft.json" > "$gs/m.t" && mv "$gs/m.t" "$gs/windows/draft.json"
+  expect "Failed Windows acceptance yields FAIL" 1 "Verdict FAIL" combine
+  # The verdict must not depend on whether QA setup is configured.
+  windows_qa() {
+    mkpr WG2 && early_review || { echo "FAIL WG2 PR"; fails=$((fails+1)); return; }
+    expect "Route no QA for a windows row ($1)" 0 "" grep -qx "qa=" <<< "$(run route 2>/dev/null)"
+    run gate --platform linux >/dev/null 2>&1; run gate --platform windows >/dev/null 2>&1; gates linux windows
+    expect "A windows row with a verify field yields ERROR ($1)" 3 "Verdict ERROR" combine
+    expect "Comment explains that Windows QA is unavailable ($1)" 0 "게이트 오류: Row WG2 has a verify field, but Windows QA is unavailable" cat "$o/comment.md"
+  }
+  windows_qa "no QA setup"
+  git -C "$d" worktree remove --force "$pv"; git -C "$d" branch -qD srd-WG2
   mkpr X1 || { echo "FAIL X1 PR"; fails=$((fails+1)); return; }
   early_review || { echo "FAIL Early review"; fails=$((fails+1)); return; }
   expect "Warn about unknown capabilities and route to Linux only" 0 "macos=false" run route
@@ -1759,6 +1821,7 @@ EOF
   jq '.qa.setup = "echo TOKEN=plantedValue; exit 3"' "$o/gate-linux/gate.json" > "$o/q.t" && mv "$o/q.t" "$o/gate-linux/gate.json"
   ALICE_QA_DESKTOP_WAIT=1 qrun x >/dev/null 2>&1
   expect "qa.sh: mask a secret quoted in a QA error" 0 "TOKEN=[REDACTED]" sh -c 'jq -r ".qa.error" "$1" | grep -o "TOKEN=\[REDACTED\]"; ! grep -rl plantedValue "$2"' _ "$o/gate-linux/gate.json" "$o/gate-linux"
+  windows_qa "QA setup"
   mkpr Q2 || { echo "FAIL Q2 PR"; fails=$((fails+1)); return; }
   early_review || { echo "FAIL Early review"; fails=$((fails+1)); return; }
   expect "Route QA for macOS rows to macOS" 0 "qa=macos" run route
@@ -1805,6 +1868,9 @@ EOF
   printf '#!/bin/bash\necho "Error: still starting" >&2; exit 1\n' > "$fax/axe"
   expect "qa-screen-ios.sh: ui exits 1 when AXe fails" 1 "" sh -c 'PATH="$1:$PATH" ALICE_QA_SIM_UDID=ABC-123 "$2" ui 2>/dev/null' _ "$fax" "$here/../../review/github/qa-screen-ios.sh"
   expect "qa-screen-ios.sh: reject unknown key names" 2 "" sh -c 'ALICE_QA_SIM_UDID=ABC-123 "$1" key 99 2>/dev/null' _ "$here/../../review/github/qa-screen-ios.sh"
+  git -C "$d" worktree remove --force "$pv"; git -C "$d" branch -qD srd-WG1
+  mkpr WG1 && early_review || { echo "FAIL Early Windows review with QA setup"; fails=$((fails+1)); return; }
+  expect "The early prompt does not ask a windows row for a verify field" 1 "" grep -qxF "## Missing hands-on QA" "$sandbox/ghs-rev-calls.prompt"
   # The early review asks about a row without verify, and the judge keeps the recorded finding.
   printf '%s\n' '- [ ] N1 No verify row — accept: true — depends: none — area: N1.txt' >> "$d/docs/plans/plan_s.md"
   (cd "$d" && ./check.sh >/dev/null) && git -C "$d" commit -qam "N1 row" && mkpr N1 || { echo "FAIL N1 PR"; fails=$((fails+1)); return; }
@@ -1872,9 +1938,6 @@ PYEOF
   expect "Run the gate step without the credential" 0 "" sh -c '! awk "/- name: alice gate/ { on = 1; next } on && /^      - / { exit } on { print }" "$1" | grep -q secrets' _ "$yml"
   expect "Do not use the Linux runner label in the deployed workflow" 0 "" sh -c '! grep -q "runs-on: .*Linux" "$1"' _ "$yml"
   expect "Judge runs unless cancelled" 0 "!cancelled()" grep -F "!cancelled()" "$yml"
-  # Print the job $1 of the workflow $2 without comments.
-  job_of() { awk -v job="$1" '/^  [a-z-]+:/ { on = ($1 == job ":") } on && !/^ *#/ { sub(/ +#.*/, ""); print }' "$2"; }
-  job_has() { job_of "$1" "$2" | grep -Fx -- "$3"; }
   local flow job installed="$wf/installed" scripts="$wf/installed/plugin/skills/review/github"
   mkdir -p "$scripts"
   printf '#!/bin/bash\nexit 0\n' > "$scripts/gh-review.sh"
@@ -1895,9 +1958,15 @@ PYEOF
       git -C "$installed" checkout -q -- plugin/skills/review/github/gh-review.sh
     done
   done
+  local own="$here/../../../../.github/workflows/alice-review.yml"
+  expect "This repository's judge waits for every gate and CI" 0 "" job_has judge "$own" "    needs: [route, review, gate-linux, gate-macos, gate-windows, ci]"
+  for flow in "$yml" "$own"; do
+    windows_jobs "$flow"
+    expect "The Windows gate uses its own runner label in ${flow##*/}" 0 "" job_has gate-windows "$flow" "    runs-on: [self-hosted, alice-review-windows-gate]"
+  done
   local same_repo="github.event.pull_request.draft == false && github.event.pull_request.head.repo.full_name == github.repository"
   expect "Judge skips drafts and forks but not failed or canceled jobs" 0 "" job_has judge "$yml" "    if: \"!cancelled() && $same_repo\""
-  expect "Judge waits for the review and both gates" 0 "" job_has judge "$yml" "    needs: [route, review, gate-linux, gate-macos]"
+  expect "Judge waits for the review and every gate" 0 "" job_has judge "$yml" "    needs: [route, review, gate-linux, gate-macos, gate-windows]"
   expect "The review needs only route" 0 "" job_has review "$yml" "    needs: route"
   expect "The review runs under the account with the review credentials" 0 "" job_has review "$yml" "    runs-on: [self-hosted, alice-review-linux]"
   expect "The review job outputs the digest" 0 "" job_has review "$yml" '      digest: ${{ steps.early.outputs.review_sha256 }}'
@@ -1945,7 +2014,7 @@ t_gh-hosted() {
     jobs && /^  [a-z-]+:$/ { job = $1; sub(/:$/, "", job); print job }
     jobs && /^    (needs|runs-on):/ { sub(/^    /, ""); print }
   ' "$yml") || { fails=$((fails+1)); return; }
-  expect "Hosted judge waits for route, review and both gates" 0 "" test "$layout" = 'route
+  expect "Hosted judge waits for route, review and every gate" 0 "" test "$layout" = 'route
 runs-on: ubuntu-latest
 gate-linux
 needs: route
@@ -1953,13 +2022,17 @@ runs-on: ubuntu-latest
 gate-macos
 needs: route
 runs-on: macos-latest
+gate-windows
+needs: route
+runs-on: windows-latest
 judge
-needs: [route, review, gate-linux, gate-macos]
+needs: [route, review, gate-linux, gate-macos, gate-windows]
 runs-on: ubuntu-latest
 review
 needs: route
 runs-on: ubuntu-latest'
   expect "The hosted macOS gate runs only for macOS capabilities" 0 "" grep -Fx "    if: needs.route.outputs.macos == 'true'" "$yml"
+  windows_jobs "$yml"
   expect "Only judge can write and only review and judge receive Claude credentials" 0 "" awk '
     /^  [a-z-]+:$/ { judge = ($1 == "judge:"); review = ($1 == "review:") }
     /^[[:space:]]*#/ { next }
@@ -2001,11 +2074,11 @@ runs-on: ubuntu-latest'
       review_path = ($0 == "          path: ${{ runner.temp }}/alice-early-review/review.json")
     }
     /^      (- |  )uses: actions\/upload-artifact@/ { upload = 1; uploads++ }
-    END { finish_step(); exit (bad || uploads != 4 || reviews != 1) }
+    END { finish_step(); exit (bad || uploads != 5 || reviews != 1) }
   ' "$yml"
   expect "Pass the review digest to hosted judge" 0 "" grep -Fx '          REVIEW_SHA256: ${{ needs.review.outputs.digest }}' "$yml"
   expect "Include optional CI" 0 "" grep -Fx '  #   uses: ./.github/workflows/ci.yml' "$yml"
-  expect "Pin all five hosted plugin checkouts" 0 "" test "$(grep -Fxc '          ref: ${{ env.ALICE_PLUGIN_REF }}' "$yml")" = 5
+  expect "Pin all six hosted plugin checkouts" 0 "" test "$(grep -Fxc '          ref: ${{ env.ALICE_PLUGIN_REF }}' "$yml")" = 6
   ref=$(awk -F "'" '/^  ALICE_PLUGIN_REF:/ { print $2 }' "$yml")
   if ! [[ "$ref" =~ ^[0-9a-f]{40}$ ]]; then
     echo "FAIL The default hosted plugin ref must be a commit SHA"

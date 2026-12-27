@@ -27,11 +27,12 @@
 #   ESCALATE exits successfully in the workflow, satisfying required checks. Disable any existing auto-merge with gh pr merge --disable-auto
 #   so the human can decide. This script merges only PASS.
 # Workflow subcommands
-#   route writes caps and macos=true|false to stdout and GITHUB_OUTPUT, using caps.sh row and target-side configuration.
+#   route writes caps, macos=true|false and windows=true|false to stdout and GITHUB_OUTPUT, using caps.sh row and target-side configuration.
 #         Also write qa=linux|macos|empty according to the row's verify field and configured QA setup. No PR code runs here.
-#   gate --platform linux|macos
+#         Windows QA is unavailable. A verify field on a windows row yields ERROR in judge.
+#   gate --platform linux|macos|windows
 #         Run just the gates and write --out/gate-<platform>/ without review, comments, merge or tokens. Pass capabilities via CAPS.
-#         With "check runs", CI owns checks. For macOS rows the Linux gate leaves acceptance to macOS.
+#         With "check runs", CI owns checks. For macOS or Windows rows the Linux gate leaves acceptance to that platform.
 #         Results (alice-gate/1) include gate.json {schema, platform, head, base, rbase, merge, row, caps, exit, check("ci"|"gate"), qa, plugin},
 #         draft.json with paths relative to the artifact, and runs/. qa is null or a pending request {state, scenario, setup, url, limit} that qa.sh replaces.
 #         Exit 0 after writing results even if the gate failed. Exit 2 on write failure.
@@ -270,6 +271,7 @@ caps_err=""
 caps=$("$lib/caps.sh" row --root "$cfg_root" ${row:+"$row"} 2>"$tmp/caps.err") || { caps=""; caps_err="Could not read capabilities: $(tail -n 1 "$tmp/caps.err")"; }
 plats=$("$lib/caps.sh" platforms "$caps")
 need_macos=false; case " $plats " in *" macos "*) need_macos=true ;; esac
+need_windows=false; case " $plats " in *" windows "*) need_windows=true ;; esac
 ci_checks=$("$lib/ap-config.sh" --root "$cfg_root" --optional "check runs" 2>"$tmp/ci.err") || die "Could not read the \"check runs\" setting: $(cat "$tmp/ci.err")"
 # With "check runs", acceptance equal to the check command is not run again. The judge reuses the CI result for it.
 dedup_cmd=""
@@ -279,9 +281,11 @@ if [ -n "$ci_checks" ] && [ -n "$row" ] && [ "$("$lib/ap-status.sh" --root "$cfg
   [ -z "$acc_c" ] || [ "$acc_c" != "$chk_c" ] || dedup_cmd="$acc_c"
 fi
 # Interactive QA needs both a row verify field and QA setup. Run it on the row's gate platform.
-qa_scn=""; qa_setup=""; qa_url=""; qa_limit=""; qa_plat=""
+qa_scn=""; qa_setup=""; qa_url=""; qa_limit=""; qa_plat=""; qa_err=""
 [ -z "$row" ] || qa_scn=$("$lib/ap-status.sh" --root "$cfg_root" --qa "$row" 2>/dev/null) || qa_scn=""
-if [ -n "$qa_scn" ]; then
+if [ -n "$qa_scn" ] && [ "$need_windows" = true ]; then
+  qa_err="Row $row has a verify field, but Windows QA is unavailable"
+elif [ -n "$qa_scn" ]; then
   # macOS simulator rows use "qa setup ios". The web "qa setup" belongs to Linux.
   qkey="qa setup"; [ "$need_macos" != true ] || qkey="qa setup ios"
   qa_setup=$("$lib/ap-config.sh" --root "$cfg_root" --optional "$qkey" 2>/dev/null) || qa_setup=""
@@ -290,9 +294,9 @@ if [ -n "$qa_scn" ]; then
   if [ -n "$qa_setup" ]; then qa_plat=linux; [ "$need_macos" != true ] || qa_plat=macos
   else say "Row $row has a verify field. Skipping QA because \"$qkey\" is unset."; fi
 fi
-# A row without a verify field gets no hands-on QA. With QA configured, ask the reviewer to report visible changes.
+# A row without a verify field gets no hands-on QA. With QA configured, and except on Windows where QA is unavailable, ask the reviewer to report visible changes.
 ask_verify=""
-if [ -n "$row" ] && [ -z "$qa_scn" ]; then
+if [ -n "$row" ] && [ -z "$qa_scn" ] && [ "$need_windows" != true ]; then
   for qkey in "qa setup" "qa setup ios"; do
     [ -z "$("$lib/ap-config.sh" --root "$cfg_root" --optional "$qkey" 2>/dev/null)" ] || ask_verify=1
   done
@@ -300,22 +304,23 @@ fi
 
 if [ "$mode" = route ]; then
   [ -z "$caps_err" ] || say "$caps_err(the judge will report ERROR)"
+  [ -z "$qa_err" ] || say "$qa_err (the judge will report ERROR)"
   say "Capabilities ${caps:-none}; gates $plats${qa_plat:+, interactive QA $qa_plat}"
-  printf 'caps=%s\nmacos=%s\nqa=%s\n' "$caps" "$need_macos" "$qa_plat"
-  [ -z "${GITHUB_OUTPUT:-}" ] || printf 'caps=%s\nmacos=%s\nqa=%s\n' "$caps" "$need_macos" "$qa_plat" >> "$GITHUB_OUTPUT"
+  printf 'caps=%s\nmacos=%s\nwindows=%s\nqa=%s\n' "$caps" "$need_macos" "$need_windows" "$qa_plat"
+  [ -z "${GITHUB_OUTPUT:-}" ] || printf 'caps=%s\nmacos=%s\nwindows=%s\nqa=%s\n' "$caps" "$need_macos" "$need_windows" "$qa_plat" >> "$GITHUB_OUTPUT"
   exit 0
 fi
 
 if [ "$mode" = gate ]; then
-  case "$platform" in linux|macos) ;; *) die "gate requires --platform linux or macos" ;; esac
+  case "$platform" in linux|macos|windows) ;; *) die "gate requires --platform linux, macos or windows" ;; esac
   [ -z "$caps_err" ] || say "$caps_err"
   gout="$out/gate-$platform"
   rm -rf "$publish/gate-$platform" || die "Could not clear gate results"
   mkdir -p "$gout" || die "Could not create $gout"
   gflags=()
-  # CI-owned checks run on neither gate. Otherwise Linux runs checks and macOS covers platform-specific acceptance and QA.
+  # CI-owned checks run on no gate. Otherwise Linux runs checks, and macOS or Windows covers platform-specific acceptance. macOS also covers its QA.
   { [ -z "$ci_checks" ] && [ "$platform" = linux ]; } || gflags+=(--no-check)
-  [ "$platform" != linux ] || [ "$need_macos" != true ] || gflags+=(--no-accept)
+  [ "$platform" != linux ] || [ "$plats" = linux ] || gflags+=(--no-accept)
   [ -z "$dedup_cmd" ] || gflags+=(--no-accept)
   [ -z "$no_prep" ] || gflags+=(--no-prep)
   grc=0
@@ -351,6 +356,7 @@ if [ "$mode" = judge ]; then
   gates=$(cd "$gates" && pwd -P)
   jerr="$caps_err"
   addr() { jerr="${jerr:+$jerr; }$*"; }
+  [ -z "$qa_err" ] || addr "$qa_err"
   # Validate and consume the same private snapshot, even if the downloaded file changes.
   if [ ! -f "$review_file" ] || ! cp -- "$review_file" "$tmp/early.json"; then
     addr "Missing early review"

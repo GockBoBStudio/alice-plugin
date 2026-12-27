@@ -103,7 +103,7 @@ def review_template(content):
         if all("self-hosted" in runner for runner in runners):
             if {"route", "judge"} <= jobs:
                 return "split"
-        if {"route", "judge"} <= jobs and all(re.match(r"(ubuntu|macos)-", r) for r in runners):
+        if {"route", "judge"} <= jobs and all(re.match(r"(ubuntu|macos|windows)-", r) for r in runners):
             return "hosted"
     return "unknown"
 

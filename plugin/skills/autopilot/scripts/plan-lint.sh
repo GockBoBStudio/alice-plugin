@@ -7,7 +7,7 @@
 # Reject trivial acceptance on code or tests and warn when acceptance duplicates the project check.
 # Validate hold prefixes and row IDs using the same requirements as init.sh.
 # Detect duplicate IDs across plan files and missing accept or depends fields.
-# Check dependency IDs, caps vocabulary and optional grade (high, mid or low). dispatch.sh can supply an omitted grade.
+# Check dependency IDs, caps vocabulary and combinations, and optional grade (high, mid or low). dispatch.sh can supply an omitted grade.
 # Print file:line: reason per invalid row. Missing plan matches are allowed without --dir, or when --dir is a Git top level, for projects that keep plans outside the repository.
 # An explicit --dir falls back to plan_*.md files directly in that directory when the glob matches nothing. A non-top-level --dir with no plan file fails.
 # Exit 0 on success, 1 for format errors or 2 for configuration errors.
@@ -148,7 +148,7 @@ suspects=$(CHECK="$check" PRMODE="$prmode" awk -v vocab="$("$here/caps.sh" vocab
         if (area != "") bad("Duplicate area field")
         area = p
       }
-      else if (sub(/^caps: */, "", p)) { gsub(/ +$/, "", p); m = split(p, c, /[, ]+/); for (k = 1; k <= m; k++) if (c[k] != "" && index(" " vocab " ", " " c[k] " ") == 0) bad("Unknown capability \"" c[k] "\" (supported: " vocab ")") }
+      else if (sub(/^caps: */, "", p)) { gsub(/ +$/, "", p); m = split(p, c, /[, ]+/); for (k = 1; k <= m; k++) if (c[k] != "" && index(" " vocab " ", " " c[k] " ") == 0) bad("Unknown capability \"" c[k] "\" (supported: " vocab ")"); print "CAPS\t" FILENAME ":" FNR "\t" p }
       else if (sub(/^verify: */, "", p)) { gsub(/ +$/, "", p); if (p == "") bad("Row " raw " has an empty verify field. Describe what to observe during hands-on QA.") }
       else if (sub(/^grade: */, "", p)) { gsub(/ +$/, "", p); if (p != "high" && p != "mid" && p != "low") bad("Grade must be high, mid or low: \"" p "\" (required by dispatch.sh)") }
     }
@@ -189,6 +189,8 @@ if [ -n "$suspects" ]; then
           echo "$label acceptance does not verify behavior ($path)" >&2
           exit 1
         fi ;;
+      CAPS)
+        why=$("$here/caps.sh" norm "$path" 2>&1 >/dev/null) || { echo "$label: ${why#caps: }" >&2; bad_out=1; } ;;
       OUTSIDE)
         if { [ -d "$repo_wt/$path" ] && [ ! -L "$repo_wt/$path" ] && [ ! -e "$repo_wt/$path/.git" ]; } ||
            { [ -d "$root/$path" ] && [ ! -L "$root/$path" ] && [ ! -e "$root/$path/.git" ]; }; then
