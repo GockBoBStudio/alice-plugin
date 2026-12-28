@@ -1091,7 +1091,6 @@ JSON
   out=$("$as" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd" 2>&1)
   [ "$(printf '%s\n' "$out" | awk '/^== Executor quota/ { on = 1; next } /^==/ { on = 0 } on' | grep -cE '^(agy|grok|codex|claude) ')" = 1 ] && case "$out" in *"models.default.tsv"*) true ;; *) false ;; esac \
     && echo "ok   Default model table contains only Claude" || { echo "FAIL Default model table: $out"; fails=$((fails+1)); }
-  # Quota lists every tool with at least one enabled grade and notes grades with no tool.
   printf '%s\n' $'tool\thigh\tmid\tadvisory\tlow' \
     $'agy\t-\tGemini 4 Carbon (Medium)\t-\tGemini 4 Flash (Low)' \
     $'codex\t-\t-\tgpt-6.3-astra@low\t-' \
@@ -1596,14 +1595,12 @@ Row worktree: $(cd "$d" && pwd -P)" dp --dry-run R5 --skip agy --skip grok --ski
   expect "Fix resume rejects a recorded executor whose grade was turned off" 2 "Recorded executor agy is not enabled for grade high in $mt" dp --dry-run R5 --fix "$fx" --quota-json "$(quota codex)"
   expect "Fix handover skips the disabled executor and picks another" 0 "Executor: codex" dp --dry-run R5 --fix "$fx" --skip agy --quota-json "$(quota codex)"
   rm -rf "$st/R5.json"
-  # Only low enabled for the sole tool in the table.
   printf '%s\n' $'tool\thigh\tmid\tadvisory\tlow' $'agy\t-\t-\t-\tGemini 4 Flash (Low)' > "$mt"
   expect "Accept a table whose only tool has only low enabled" 0 "" env PATH="$dp_path" HOME="$sandbox/home" "$here/models.sh" check
   expect "outdated accepts a table whose only tool has only low enabled" 0 "" sh -c 'env PATH="$1" HOME="$2" XDG_CACHE_HOME="$3" "$4" outdated; rc=$?; [ "$rc" = 0 ] || [ "$rc" = 10 ]' _ "$dp_path" "$sandbox/home" "$sandbox/low-watch-cache" "$here/models.sh"
   expect "Dispatch a low-grade row to a low-only tool" 0 "Executor: agy  Model: Gemini 4 Flash (Low)" dp --dry-run R5b --quota-json "$(quota agy)"
   expect "Exit 2 naming grade and model table when no tool offers high" 2 "No executor is enabled for grade high in $mt" dp --dry-run R5 --quota-json "$(quota)"
   expect "Exit 2 instead of quota wait when no tool offers mid" 2 "No executor is enabled for grade mid in $mt" dp R6 --grade mid --quota-json "$(quota)"
-  # A table with no enabled executor grades still fails check and outdated.
   printf '%s\n' $'tool\thigh\tmid\tadvisory\tlow' $'agy\t-\t-\t-\t-' > "$mt"
   expect "Reject a table with no enabled executor grade in check" 2 "no enabled executor tools (high, mid or low)" env PATH="$dp_path" HOME="$sandbox/home" "$here/models.sh" check
   expect "Reject a table with no enabled executor grade in outdated" 2 "no enabled executor tools (high, mid or low)" env PATH="$dp_path" HOME="$sandbox/home" "$here/models.sh" outdated
