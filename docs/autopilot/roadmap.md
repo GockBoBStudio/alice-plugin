@@ -24,4 +24,4 @@
 - [x] Release 0.9.9 with fewer permission failures in agy and Codex and hands-on QA that can finish — plan: plan_executors-099.md
 - [x] Release 0.9.10 with Codex advisory requests held in the sandbox and hosted reviews on 0.9.9 — plan: plan_followups-0910.md
 - [x] Release 0.9.11 with a Windows gate for rows that need Windows — plan: plan_windows-0911.md
-- [ ] Release 0.9.12 with executor grades that can be turned off one at a time — plan: plan_grades-0912.md
+- [x] Release 0.9.12 with executor grades that can be turned off one at a time — plan: plan_grades-0912.md
