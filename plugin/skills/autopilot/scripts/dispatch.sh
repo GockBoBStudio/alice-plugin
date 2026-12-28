@@ -33,7 +33,7 @@
 #   A resumed attempt bypasses these eligibility checks. A configured preflight runs in the worktree (main worktree for --start), except for previews.
 # Send the full brief. On resume, add a reread notice and active cautions added since the last send. Append --fix instructions when supplied.
 #   The prompt must pass brief.sh --check before send.
-# Consider model-table tools with high and mid enabled. Prefer higher weekly_remaining_pct and pick the first eligible, unoccupied executor.
+# Consider model-table tools whose cell for the row's grade is enabled. Prefer higher weekly_remaining_pct and pick the first eligible, unoccupied executor.
 #   Break ties by model table order. Tools without a quota reading go last.
 #   With "quota unknown" hold, a tool whose reading is unmetered (no reader or no quota data) is ineligible.
 #   Skip tools whose model for the row grade is gone. Dry runs use cached model listings only.
@@ -64,7 +64,8 @@
 #      1 for executor failure (including timeout 142) or a run without the completion marker, after any resume.
 #        Report the reason and the refused commands or paths if available.
 #      2 for usage, configuration, preflight, brief, branch, lock or dispatch state errors.
-#        This includes a row already running or unable to start, or all quota-eligible models being gone.
+#        This includes a row already running or unable to start, no executor enabled for the row's grade,
+#        a recorded executor disabled for that grade, or all quota-eligible models being gone.
 #      20 for Claude. The main agent sends the prompt via Agent (or SendMessage on resume), then calls dispatch.sh <row> --sent <run directory>.
 #         Store pending and pending_sha for claude-hook.sh to compare the prompt hash, excluding trailing newline, before send.
 #         --sent clears those fields.
@@ -309,7 +310,7 @@ fi
 
 models() { "$here/models.sh" "$@"; }
 models check >&2 || die "Invalid model or executor configuration. See above. Model table: $(models file)"
-tsv_names() { models list --role high; }
+tsv_names() { models list --role "$grade"; }
 claude_stale() {
   local t lim
   t=$(rs get "$1" agent_at 2>/dev/null || rs get "$1" started_at 2>/dev/null) || return 1
@@ -335,6 +336,8 @@ busy_by() {
 }
 # Read quota and model listings outside the lock because lookup can be slow.
 if [ "$mode" = new ]; then
+  grade_tools=$(tsv_names)
+  [ -n "$grade_tools" ] || die "No executor is enabled for grade $grade in $(models file)"
   if [ -n "$quota_json" ]; then q=$(cat "$quota_json") || die "Could not read quota file $quota_json"
   else q=$(python3 -I "$here/agent-quota.py" 2>/dev/null) || q="{}"; fi
   printf '%s' "$q" | jq -e 'type == "object"' >/dev/null 2>&1 || q="{}"
@@ -388,7 +391,7 @@ if [ "$mode" = new ]; then
   ' <<< "$updates")
   any_ok=0
   # Sort by remaining weekly percentage, then table order. Missing quotas sort last with -1.
-  by_remaining=$(i=0; for n in $(tsv_names); do
+  by_remaining=$(i=0; for n in $grade_tools; do
       printf '%s\t%s\t%s\n' "$(printf '%s' "$q" | jq -r --arg n "$n" '.[$n].weekly_remaining_pct // -1 | tostring')" "$i" "$n"; i=$((i+1))
     done | sort -t$'\t' -k1,1gr -k2,2n | cut -f3)
   for n in $by_remaining; do
@@ -424,7 +427,7 @@ if [ "$mode" = new ]; then
     fi
   fi
 else
-  tsv_names | grep -qxF "$executor" || die "Recorded executor $executor is not enabled for high and mid in $(models file)"
+  tsv_names | grep -qxF "$executor" || die "Recorded executor $executor is not enabled for grade $grade in $(models file)"
   case "$skips" in *" $executor "*) die "--skip excludes recorded executor $executor" ;; esac
   if b=$(busy_by "$executor"); then
     echo "dispatch: Executor $executor is busy with row $b. Retry when it is free."; exit 31

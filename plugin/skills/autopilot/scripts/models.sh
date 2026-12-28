@@ -14,7 +14,7 @@
 # Use ${XDG_CONFIG_HOME:-~/.config}/alice/models.tsv or the plugin's models.default.tsv (Claude only).
 # Use four tab-separated columns (tool, high, mid, advisory), with optional low last. Skip comments and the "tool" header.
 # Only listed tools are enabled. Prefer more remaining weekly quota and use row order to break ties. Use - to disable a role.
-# high, mid and low are executor grades. Configure all or disable all with -. The advisory model serves consult and adversarial review.
+# high, mid and low are executor grades; each can be disabled separately with -. At least one tool must enable a grade. The advisory model serves consult and adversarial review.
 # The main agent invokes Claude via Agent, so use its model alias (such as opus, sonnet or haiku) and effort.
 # Executor overrides in ${XDG_CONFIG_HOME:-~/.config}/alice/executors.tsv replace matching bundled rows and append new tool names.
 # Seven columns define tool, start, resume, session, result, advisory command and advisory result. Definitions alone do not enable a tool.
@@ -42,8 +42,9 @@ cli_of() { local d t; d=$(def_of "$1") || return 1; t=$(printf '%s\n' "$d" | cut
 
 model_format_errors() {
   awk -F'\t' '{ if (NF != 4 && NF != 5) { print NR ": expected 4 or 5 columns, got " NF; next } for (i = 1; i <= NF; i++) if ($i == "") { print NR ": column " i " is empty"; next }
-    if (($2 == "-") != ($3 == "-") || (NF == 5 && ($2 == "-") != ($5 == "-"))) print NR ": configure all executor grades or use - for all of them" ; if (seen[$1]++) print NR ": duplicate tool " $1 }'
+    if (seen[$1]++) print NR ": duplicate tool " $1 }'
 }
+has_executor() { awk -F'\t' '$2 != "-" || $3 != "-" || (NF >= 5 && $5 != "-") { f = 1; exit } END { exit !f }'; }
 
 check() {
   local bad="" f n line i
@@ -56,7 +57,7 @@ check() {
   [ -z "$n" ] || bad="$bad$mf format error (line numbers exclude comments and header. Use tool, high, mid, advisory and optional low, separated by tabs): $n"$'\n'
   if [ -z "$bad" ]; then
     [ -n "$(model_rows)" ] || bad="$bad$mf has no enabled tools"$'\n'
-    [ -n "$(model_rows | awk -F'\t' '$2 != "-"')" ] || bad="$bad$mf has no enabled executor tools (high and mid)"$'\n'
+    model_rows | has_executor || bad="$bad$mf has no enabled executor tools (high, mid or low)"$'\n'
     while IFS=$'\t' read -r n hi mid adv low; do
       [ -n "$n" ] || continue
       [ -n "$low" ] || low="$mid"
@@ -100,7 +101,7 @@ case "$1" in
     errors=$(model_format_errors <<< "$rows")
     [ -n "$rows" ] || die "$mf has no enabled tools"
     [ -z "$errors" ] || die "$mf format error: $errors"
-    [ -n "$(awk -F'\t' '$2 != "-"' <<< "$rows")" ] || die "$mf has no enabled executor tools (high and mid)"
+    has_executor <<< "$rows" || die "$mf has no enabled executor tools (high, mid or low)"
     command -v python3 >/dev/null 2>&1 || die "outdated requires python3"
     # Include comments and headers in the cache key, using the same snapshot as the checks.
     key=$(printf '%s' "$raw" | cksum) || die "Cannot fingerprint $mf"

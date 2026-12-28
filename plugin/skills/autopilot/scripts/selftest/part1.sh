@@ -1091,6 +1091,20 @@ JSON
   out=$("$as" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd" 2>&1)
   [ "$(printf '%s\n' "$out" | awk '/^== Executor quota/ { on = 1; next } /^==/ { on = 0 } on' | grep -cE '^(agy|grok|codex|claude) ')" = 1 ] && case "$out" in *"models.default.tsv"*) true ;; *) false ;; esac \
     && echo "ok   Default model table contains only Claude" || { echo "FAIL Default model table: $out"; fails=$((fails+1)); }
+  printf '%s\n' $'tool\thigh\tmid\tadvisory\tlow' \
+    $'agy\t-\tGemini 4 Carbon (Medium)\t-\tGemini 4 Flash (Low)' \
+    $'codex\t-\t-\tgpt-6.3-astra@low\t-' \
+    $'grok\t-\t-\t-\t-' \
+    $'claude\t-\t-\topus@high\thaiku' > "$XDG_CONFIG_HOME/alice/models.tsv"
+  out=$("$as" --root "$d" --quota-json "$q" --no-sleep-guard --state-dir "$sd" 2>&1)
+  local qsec
+  qsec=$(printf '%s\n' "$out" | awk '/^== Executor quota/ { on = 1; next } /^==/ { on = 0 } on')
+  expect "Quota table lists tools with any enabled grade and skips advisory-only tools" 0 "" sh -c '
+    printf "%s\n" "$1" | grep -qE "^agy " &&
+    printf "%s\n" "$1" | grep -qE "^claude " &&
+    ! printf "%s\n" "$1" | grep -qE "^(codex|grok) "' _ "$qsec"
+  expect "Startup notes a grade with no enabled tool" 0 "No executor enabled for grade high" printf '%s\n' "$qsec"
+  expect "Startup does not flag grades that have an enabled tool" 1 "" sh -c 'printf "%s\n" "$1" | grep -qE "for grade (mid|low)"' _ "$qsec"
   mv "$XDG_CONFIG_HOME/alice/models.off" "$XDG_CONFIG_HOME/alice/models.tsv"
 
   # Stamp hook.
@@ -1565,9 +1579,32 @@ Row worktree: $(cd "$d" && pwd -P)" dp --dry-run R5 --skip agy --skip grok --ski
   awk -F'\t' -v OFS='\t' '$1 == "agy" { print $0, "Gemini 4 Flash (Low)"; next } { print }' "$sandbox/home/.config/alice/models.tsv" > "$sandbox/mt5" && cp "$sandbox/mt5" "$sandbox/home/.config/alice/models.tsv"
   expect "Use the model in the optional low column" 0 "Model: Gemini 4 Flash (Low)" dp --dry-run R5b --quota-json "$(quota agy)"
   expect "Keep the high model when a low model is set" 0 "Model: Gemini 4 Neon (Medium)" dp --dry-run R5 --quota-json "$(quota agy)"
-  awk -F'\t' -v OFS='\t' '$1 == "agy" { $5 = "-" } { print }' "$sandbox/mt5" > "$sandbox/home/.config/alice/models.tsv"
-  expect "Reject mixed disabled and enabled executor grades" 2 "configure all executor grades or use - for all of them" dp --dry-run R5b --quota-json "$(quota agy)"
-  models_fixture > "$sandbox/home/.config/alice/models.tsv"
+  # Separate per-grade disabling: only high off, only low on, unoffered grade, and resume/fix check.
+  local mt="$sandbox/home/.config/alice/models.tsv"
+  local dp_path="$sandbox/fakebin:$sandbox/toolbin:/usr/bin:/bin"
+  awk -F'\t' -v OFS='\t' '$1 == "agy" { $2 = "-" } { print }' "$sandbox/mt5" > "$mt"
+  expect "Accept a tool with only high disabled" 0 "" env PATH="$dp_path" HOME="$sandbox/home" "$here/models.sh" check
+  expect "Skip a high-disabled tool for a high-grade row" 0 "Executor: codex" dp --dry-run R5 --quota-json "$(quota agy codex)"
+  expect "Do not fall back to a high-disabled tool when others lack quota" 30 "quota gate" dp R5 --quota-json "$(quota agy)"
+  expect "Use a high-disabled tool for a mid-grade row" 0 "Executor: agy  Model: Gemini 4 Carbon (Medium)" dp --dry-run R6 --grade mid --quota-json "$(quota agy)"
+  expect "Use a high-disabled tool for a low-grade row" 0 "Executor: agy  Model: Gemini 4 Flash (Low)" dp --dry-run R5b --quota-json "$(quota agy)"
+  expect "Resume rejects a recorded executor whose grade was turned off" 2 "Recorded executor agy is not enabled for grade high in $mt" sh -c '
+    "$1" --state-dir "$2" set R5 executor=agy session=conv-1 base="$(git -C "$3" rev-parse HEAD)" worktree="$3" >/dev/null
+    env PATH="$4" HOME="$5" "$6" --root "$3" --state-dir "$2" --dry-run R5 --resume conv-1 --quota-json "$7"' \
+    _ "$here/rowstate.sh" "$st" "$d" "$dp_path" "$sandbox/home" "$here/dispatch.sh" "$(quota codex)"
+  expect "Fix resume rejects a recorded executor whose grade was turned off" 2 "Recorded executor agy is not enabled for grade high in $mt" dp --dry-run R5 --fix "$fx" --quota-json "$(quota codex)"
+  expect "Fix handover skips the disabled executor and picks another" 0 "Executor: codex" dp --dry-run R5 --fix "$fx" --skip agy --quota-json "$(quota codex)"
+  rm -rf "$st/R5.json"
+  printf '%s\n' $'tool\thigh\tmid\tadvisory\tlow' $'agy\t-\t-\t-\tGemini 4 Flash (Low)' > "$mt"
+  expect "Accept a table whose only tool has only low enabled" 0 "" env PATH="$dp_path" HOME="$sandbox/home" "$here/models.sh" check
+  expect "outdated accepts a table whose only tool has only low enabled" 0 "" sh -c 'env PATH="$1" HOME="$2" XDG_CACHE_HOME="$3" "$4" outdated; rc=$?; [ "$rc" = 0 ] || [ "$rc" = 10 ]' _ "$dp_path" "$sandbox/home" "$sandbox/low-watch-cache" "$here/models.sh"
+  expect "Dispatch a low-grade row to a low-only tool" 0 "Executor: agy  Model: Gemini 4 Flash (Low)" dp --dry-run R5b --quota-json "$(quota agy)"
+  expect "Exit 2 naming grade and model table when no tool offers high" 2 "No executor is enabled for grade high in $mt" dp --dry-run R5 --quota-json "$(quota)"
+  expect "Exit 2 instead of quota wait when no tool offers mid" 2 "No executor is enabled for grade mid in $mt" dp R6 --grade mid --quota-json "$(quota)"
+  printf '%s\n' $'tool\thigh\tmid\tadvisory\tlow' $'agy\t-\t-\t-\t-' > "$mt"
+  expect "Reject a table with no enabled executor grade in check" 2 "no enabled executor tools (high, mid or low)" env PATH="$dp_path" HOME="$sandbox/home" "$here/models.sh" check
+  expect "Reject a table with no enabled executor grade in outdated" 2 "no enabled executor tools (high, mid or low)" env PATH="$dp_path" HOME="$sandbox/home" "$here/models.sh" outdated
+  models_fixture > "$mt"
   sed -i.bak -e '/^- \[ \] R5b /s/ — grade: low$//' "$d/docs/plans/plan_a.md"; rm -f "$d/docs/plans/plan_a.md.bak"
   expect "Require a row grade" 2 "grade: high|mid" dp --dry-run R5b --quota-json "$(quota agy)"
   expect "Reject an override that disagrees with the row grade" 2 "grade high conflicts" dp --dry-run R5 --grade mid --quota-json "$(quota agy)"

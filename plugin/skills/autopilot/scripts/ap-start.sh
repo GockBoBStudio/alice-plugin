@@ -14,7 +14,7 @@
 # An already guarded session keeps its existing guard.
 # models.sh table displays models. Exit 2 if models.sh check rejects configuration or an enabled tool is missing from PATH.
 # models.sh outdated reports model updates. Gone or retiring models set exit 10.
-# Render agent-quota.py JSON as a quota table for configured executors. Tests can supply the JSON with --quota-json.
+# Render agent-quota.py JSON as a quota table for tools with at least one enabled grade, and note any grade with no tool. Tests can supply the JSON with --quota-json.
 main() {
 set -u
 die() { echo "ap-start: $*" >&2; exit 2; }
@@ -58,7 +58,7 @@ fi
 
 echo "== Model table"
 "$here/models.sh" table
-"$here/models.sh" check || { echo "Fix the model or executor table using the errors above. To disable a tool, remove its model table row." >&2; exit 2; }
+"$here/models.sh" check || { echo "Fix the model or executor table using the errors above. Use - to disable a single grade or role, or remove the row to disable a tool." >&2; exit 2; }
 
 echo "== Model updates"
 "$here/models.sh" outdated
@@ -71,9 +71,13 @@ esac
 echo "== Executor quota"
 quota_unknown=$("$here/ap-config.sh" --root "$root" --optional "quota unknown") || exit 2
 if [ -n "$quota_json" ]; then q=$(cat "$quota_json" 2>&1); qrc=$?; else q=$(python3 -I "$here/agent-quota.py" 2>&1); qrc=$?; fi
+hi_tools=$("$here/models.sh" list --role high)
+mid_tools=$("$here/models.sh" list --role mid)
+low_tools=$("$here/models.sh" list --role low)
 {
   printf 'Executor\tEligibility\tUsage\tReason\n'
-  for name in $("$here/models.sh" list --role high); do
+  for name in $("$here/models.sh" list); do
+    printf '%s\n%s\n%s\n' "$hi_tools" "$mid_tools" "$low_tools" | grep -qxF "$name" || continue
     printf '%s' "$q" | jq -r --arg n "$name" --arg quota_unknown "$quota_unknown" '
       def pct: if . == null then "?" else tostring + "%" end;
       (.[$n] // null) as $e
@@ -92,6 +96,11 @@ if [ -n "$quota_json" ]; then q=$(cat "$quota_json" 2>&1); qrc=$?; else q=$(pyth
       || printf '%s\tLookup failed\t-\tCould not read quota response (exit %s)\n' "$name" "$qrc"
   done
 } | sed $'s/\t/  /g'
+mf=$("$here/models.sh" file)
+for g in high mid low; do
+  case "$g" in high) gt="$hi_tools" ;; mid) gt="$mid_tools" ;; low) gt="$low_tools" ;; esac
+  [ -n "$gt" ] || echo "No executor enabled for grade $g (model table $mf)."
+done
 
 echo "== Sleep guard"
 cmd="caffeinate -ims"
