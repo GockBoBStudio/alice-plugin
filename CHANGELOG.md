@@ -4,6 +4,14 @@ All notable changes to this plugin are documented in this file. The format follo
 
 ## [Unreleased]
 
+## [0.9.12] - 2026-12-29
+
+### Changed
+
+- Set `high`, `mid` or `low` to `-` in `models.tsv` to disable that executor grade for a tool. A tool can still serve other grades or act as an advisor. The table must enable at least one executor grade across all tools. Omitting the `low` column still makes low use the `mid` setting.
+- Autopilot dispatch uses the row's grade to select an executor and checks that the recorded executor still supports that grade on resume or fix. If no tool supports the requested grade, dispatch exits with status 2 and identifies the grade and model table.
+- Autopilot startup shows quotas for every tool with an enabled executor grade and reports grades with no eligible tool.
+
 ## [0.9.11] - 2026-12-27
 
 ### Added
