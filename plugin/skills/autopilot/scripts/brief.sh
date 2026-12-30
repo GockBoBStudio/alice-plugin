@@ -266,16 +266,8 @@ fi
 die_if_errs
 
 row_text=$(awk -v n="$row_line" 'NR == n { print; on = 1; next } on && /^[ \t]+[^ \t]/ { print; next } on { exit }' "$root/$plan_file")
-detail=$(awk -v id="$row" '
-  /^#+ / {
-    lv = index($0, " ") - 1
-    if (cur && lv <= cur) cur = 0
-    if (!cur && lv >= 3) {
-      h = substr($0, lv + 2); c = substr(h, length(id) + 1, 1)
-      if (index(h, id) == 1 && (c == "" || c == " " || c == "." || c == ":")) cur = lv
-    }
-  }
-  cur { print }' "$root/$plan_file")
+. "$here/plan-detail.bash"
+detail=$(plan_detail "$row" < "$root/$plan_file")
 plan_dir=$(dirname "$root/$plan_file")
 docs=$(printf '%s\n%s\n' "$row_text" "$detail" | grep -o '[A-Za-z0-9_./-]*\.md' | sort -u | while IFS= read -r p; do
   if [ -f "$root/$p" ]; then printf '%s\n' "$p"
@@ -289,7 +281,7 @@ cmd_list() { printf '%s' "$1" | tr ';' '\n' | sed -e 's/^ *//' -e 's/ *$//' -e '
 
 printf '<!-- brief.sh row=%s plan=%s -->\n' "$row" "$plan_file"
 printf '<!-- source: %s sha256:%s -->\n' "$(rel "$here/brief.sh")" "$(sha "$here/brief.sh")"
-for f in "$md" ${cautions_file:+"$cautions_file"} "$root/$plan_file" "$executor_md" "$principles_tsv"; do
+for f in "$here/plan-detail.bash" "$md" ${cautions_file:+"$cautions_file"} "$root/$plan_file" "$executor_md" "$principles_tsv"; do
   printf '<!-- source: %s sha256:%s -->\n' "$(rel "$f")" "$(sha "$f")"
 done
 while IFS= read -r f; do

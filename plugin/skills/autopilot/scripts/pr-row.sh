@@ -44,8 +44,11 @@
 #   These commits have not been pushed to the target. Once the plan PR merges, equivalent patches drop out during rebase.
 # Use origin and run gh from the main worktree so it can resolve the repository.
 # submit, update, rerun and sync exit 0 on success, 2 on rejection or usage/environment errors, 3 on aborted update conflicts, or 4 if rerun needs update.
-# submit exits 32 before changes for comment findings. --audit-skip records the reason in the PR body.
-# submit exits 31 before changes if "serial prs" (default on) is active and another row is pr-pending.
+# submit runs the comment audit and code review concurrently before step ② (submit audit and submit review default on).
+# Code review skips docs-only changes and runs once per assignment, allowing 600 seconds per tool. Failed reviews warn and retry next time.
+# Exit 32 delivers both sets of findings in runs/<row>/submit-audit.json. Repeat pending code findings until --fix dispatch. Only comments are rechecked. --audit-skip records the reason in the PR body.
+# A per-row lock covers submit. Release the shared queue lock during reviews.
+# Check the serial queue before review and again under the shared lock. Return 31 if "serial prs" (default on) is active and another row is pr-pending.
 # wait exits 0 after recording a merge.
 #   1: First FAIL, return the row to in-progress and pass the reported findings file to dispatch.sh <row> --fix <file>.
 #   12: Repeated FAIL for the same finding axis and file, or consecutive failure cap (5), trips the circuit breaker (SKILL §4).
@@ -179,7 +182,7 @@ origin_open() {
   local f
   for f in $(git -C "$main_wt" ls-tree -r --name-only "refs/remotes/origin/$target"); do
     is_plan_path "$f" || continue
-    git -C "$main_wt" show "refs/remotes/origin/$target:$f" | "$here/plan-row.sh" strip "$1" >/dev/null 2>&1 && return 0
+    git -C "$main_wt" show "refs/remotes/origin/$target:$f" | "$here/plan-row.sh" show "$1" 2>/dev/null && return 0
   done
   return 1
 }
@@ -206,52 +209,78 @@ finish() {
   say "Row $r complete: PR #$(rs get "$r" pr 2>/dev/null || echo ?) merged as ${mc:0:12}"
 }
 
-submit_audit() {
-  local runs saved started reworks prompt
-  runs="$(dirname "$state_dir")/runs/$row"
-  saved="$runs/submit-audit.json"
-  started=$(rs get "$row" started_at 2>/dev/null || echo "$base")
-  reworks=$(rs get "$row" rework_count 2>/dev/null || echo 0)
-  # A handover changes started_at. A fresh dispatch resets rework_count and writes an initial prompt.
-  if [ -f "$saved" ] && ! jq -e --arg start "$started" '.started == $start' "$saved" >/dev/null; then
-    if [ "$reworks" -eq 0 ]; then
-      rm -f "$saved" || return 1
-    else
-      for prompt in "$runs"/????????T??????Z-*/prompt.md; do
-        [ "$prompt" -nt "$saved" ] || continue
-        case "$(head -1 "$prompt")" in "# Resume row "*|"# Handoff for row "*) continue ;; esac
-        rm -f "$saved" || return 1
-        break
-      done
-    fi
-  fi
-  if [ -z "$audit_skip" ] && [ -f "$saved" ]; then
-    audit_skip=$(jq -r '.skip' "$saved") || return 1
-    jq -e '.findings | length == 0' "$saved" >/dev/null && return 0
-    jq -c '.findings' "$saved" > "$tmp/previous" || return 1
-  fi
-  if [ -n "$audit_skip" ]; then
-    echo '[]' > "$tmp/open"
-  elif [ "$(cfg --optional "submit audit")" = off ]; then
-    return 0
-  else
-    review_comments || return $?
-  fi
-  mkdir -p "$runs" && jq --arg started "$started" --arg skip "$audit_skip" \
-    '{started:$started, skip:$skip, findings:.}' "$tmp/open" > "$tmp/state" &&
-    "$here/redact.sh" --json < "$tmp/state" > "$tmp/findings" &&
-    mv "$tmp/findings" "$saved" || return 1
-  jq -e '.findings | length == 0' "$saved" >/dev/null && return 0
+submit_snapshot() {
+  git -C "$wt" rev-parse HEAD && git -C "$wt" write-tree && git hash-object "$state_dir/$row.json"
+}
+
+report_findings() {
   cat "$saved"
-  say "Fix comment findings with dispatch.sh $row --fix \"$saved\""
+  say "Review findings with dispatch.sh $row --fix \"$saved\""
   exit 32
 }
 
-review_comments() {
-  local from previous="$tmp/previous" limit="${ALICE_SUBMIT_AUDIT_TIMEOUT:-300}"
-  touch "$previous" || return 1
+submit_audit() {
+  local runs saved from reworks setting reviewed=false previous="$tmp/previous" reason
+  runs="$(dirname "$state_dir")/runs/$row"
+  saved="$runs/submit-audit.json"
+  setting=$(cfg --optional "submit review") || return 1
+  reworks=$(rs get "$row" rework_count 2>/dev/null || echo 0)
+  : > "$previous"
+  if [ -f "$saved" ]; then
+    if [ "$setting" != off ] && jq -e --argjson count "$reworks" '(.code | length) > 0 and (.reworks // 0) >= $count' "$saved" >/dev/null; then
+      report_findings
+    fi
+    [ -n "$audit_skip" ] || audit_skip=$(jq -r '.skip' "$saved") || return 1
+    reviewed=$(jq -r '.reviewed // false' "$saved") || return 1
+    jq -c '.findings // empty' "$saved" > "$previous" || return 1
+  fi
   from=${pending:-$(git -C "$wt" merge-base "origin/$target" "$tip")} || return 1
   git -C "$wt" diff --cached --no-color --no-ext-diff "$from" -- > "$tmp/diff" || return 1
+  echo '[]' > "$tmp/code"
+  if [ "$reviewed" = false ] && [ "$setting" != off ]; then
+    git -C "$wt" -c core.quotePath=off diff --cached --name-only --no-renames "$from" -- |
+      "$here/change-kind.sh" --root "$main_wt" > "$tmp/kinds" || return 1
+    if grep -Eq '^(code|test)[[:space:]]' "$tmp/kinds"; then
+      printf '%s\n' "$plan_row" > "$tmp/row"
+      "$here/code-review.sh" "$wt" "$(rs get "$row" executor)" "$tmp/row" "$tmp/diff" > "$tmp/code" &
+      reviewer=$!
+    fi
+  fi
+  if [ -n "$audit_skip" ] || [ "$(cat "$previous")" = '[]' ]; then
+    echo '[]' > "$tmp/open"
+  elif [ "$(cfg --optional "submit audit")" = off ]; then
+    echo null > "$tmp/open"
+  elif review_comments; then :
+  else
+    case $? in
+      142) reason="comment audit timed out" ;;
+      127) reason="Claude CLI missing" ;;
+      *) reason="comment audit failed" ;;
+    esac
+    say "Warning: $reason. Continuing submission." >&2
+    echo null > "$tmp/open"
+  fi
+  if [ -n "$reviewer" ]; then
+    if wait "$reviewer"; then reviewed=true
+    else
+      say "Warning: No code reviewer succeeded. Retrying on the next submission." >&2
+      echo '[]' > "$tmp/code"
+    fi
+  fi
+  reviewer=""
+  check_snapshot
+  mkdir -p "$runs" && jq --argjson reworks "$reworks" --slurpfile old "$previous" --arg skip "$audit_skip" --argjson reviewed "$reviewed" --slurpfile code "$tmp/code" '
+    {reworks:$reworks, skip:$skip, findings:(. // $old[0]), reviewed:$reviewed, code:$code[0],
+     instructions:"Fix all comment findings (findings). Check each code finding against the code. Fix real issues and leave the rest. Do not record or publish reasons for leaving findings."}
+  ' "$tmp/open" > "$tmp/state" &&
+    "$here/redact.sh" --json < "$tmp/state" > "$tmp/findings" &&
+    mv "$tmp/findings" "$saved" || return 1
+  jq -es 'add | length == 0' "$tmp/open" "$tmp/code" >/dev/null && return 0
+  report_findings
+}
+
+review_comments() {
+  local previous="$tmp/previous" limit="${ALICE_SUBMIT_AUDIT_TIMEOUT:-300}"
   # Track block comments through context, but trigger only on added lines.
   perl -ne '
     if (/^diff --git /) {
@@ -286,8 +315,8 @@ review_comments() {
   fi
   printf '\nDiff follows.\n' >> "$tmp/prompt"
   cat "$tmp/diff" >> "$tmp/prompt" || return 1
-  (cd "$wt" && ALICE_REVIEW_MODE=comment-audit "$here/ap-run.sh" --out "$tmp/run" --split "$limit" -- \
-    bash -c 'exec "$1" < "$2"' _ "$here/../../review/github/claude-reviewer.sh" "$tmp/prompt") \
+  run_review "$wt" env ALICE_REVIEW_MODE=comment-audit "$here/ap-run.sh" --out "$tmp/run" --split "$limit" -- \
+    bash -c 'exec "$1" < "$2"' _ "$here/../../review/github/claude-reviewer.sh" "$tmp/prompt" \
     > "$tmp/log" 2>&1 || return $?
   jq -e --slurpfile old "$previous" '
     select(type == "array" and all(.[] | (.claim, .evidence); type == "string" and length > 0))
@@ -308,6 +337,10 @@ case "$cmd" in
     done
     need_row "$row"
     [ -n "$report" ] && [ -s "$report" ] || die "Supply --report <file> with changes, acceptance results and remaining work"
+    . "$here/aplock.sh"
+    locks=$(dirname "$state_dir")
+    trap lock_release EXIT
+    lock_take "$locks/runs/$row/submit.lock" 600 "pr-row.sh submit (row $row)" || die "Could not acquire the row submit lock"
     st=$(rs get "$row" status 2>/dev/null || true)
     wt=$(rs get "$row" worktree) || die "No recorded worktree for row $row"
     branch=$(rs get "$row" branch) || die "No recorded branch for row $row"
@@ -317,7 +350,7 @@ case "$cmd" in
     [ -d "$wt" ] || die "Row worktree $wt is missing"
     [ "$(git -C "$wt" symbolic-ref --short -q HEAD)" = "$branch" ] || die "The row worktree must be on branch $branch"
     git -C "$main_wt" fetch -q origin "refs/heads/$target:refs/remotes/origin/$target" || die "git fetch origin $target failed"
-    origin_open "$row" || die "Row $row is not open in the origin/$target plan. Submit local plan commits with pr-row.sh plan and sync after merge."
+    plan_row=$(origin_open "$row") || die "Row $row is not open in the origin/$target plan. Submit local plan commits with pr-row.sh plan and sync after merge."
     if pending=$(pending_merge); then :; else
       pending=""
       [ -z "$(git -C "$wt" status --porcelain)" ] || die "Row worktree $wt has local changes. Commit the checked tree before submitting."
@@ -331,30 +364,41 @@ case "$cmd" in
     [ "$tip" != "$(git -C "$wt" rev-parse "$base")" ] || die "The row branch has no commits after base. Commit the checked tree before submitting."
     kind=$("$here/ap-status.sh" --root "$main_wt" ${state_dir:+--state-dir "$state_dir"} --accept-kind "$row") || die "Row $row is not open in the target plan"
     [ "$kind" != none ] || die "Row $row has no accept field"
-    # With "serial prs" (default on), defer submission while another PR is pending to serialize review jobs.
-    # After it merges, use update, row-check and submit. Defer before writing the completion record or pushing.
-    # Hold the submit lock through recording pr-pending so simultaneous submissions cannot both decide the queue is empty.
-    . "$here/aplock.sh"
-    trap lock_release EXIT
-    lock_take "$(dirname "$state_dir")/submit.lock" 600 "pr-row.sh submit (row $row)" || die "Could not acquire the submit lock"
-    if [ "$(cfg --optional "serial prs")" != off ]; then
+    snapshot=$(submit_snapshot) || die "Could not read submission state"
+    check_snapshot() {
+      [ "$(submit_snapshot)" = "$snapshot" ] || die "Row $row changed during submission. Check the assignment and tree before retrying."
+    }
+    row_lock_pid=$lock_pid
+    lock_pid=""
+    release_submit_locks() {
+      lock_release
+      lock_pid=$row_lock_pid lock_release
+    }
+    trap release_submit_locks EXIT
+    take_submit_lock() {
+      local r
+      lock_take "$locks/submit.lock" 600 "pr-row.sh submit (row $row)" || die "Could not acquire the submit lock"
+      [ "$(cfg --optional "serial prs")" != off ] || return 0
       for r in $(rs rows); do
         [ "$r" != "$row" ] || continue
         [ "$(rs get "$r" status 2>/dev/null || true)" = "pr-pending" ] || continue
         echo "pr-row: Serial PR submission: row $r is pr-pending (PR #$(rs get "$r" pr 2>/dev/null || echo ?)). After wait finishes, run pr-row.sh update $row, row-check.sh $row, then submit. With \"serial prs\" off, submission can proceed immediately."
         exit 31
       done
-    fi
-    tmp=$(mktemp -d "${TMPDIR:-/tmp}/pr-row.XXXXXX") || die "Could not create a temporary directory"
-    trap 'rm -rf "$tmp"; lock_release' EXIT
-    submit_audit || {
-      case $? in
-        142) reason="comment audit timed out" ;;
-        127) reason="Claude CLI missing" ;;
-        *) reason="comment audit failed" ;;
-      esac
-      say "Warning: $reason. Continuing submission." >&2
     }
+    take_submit_lock
+    lock_release
+    tmp=$(mktemp -d "${TMPDIR:-/tmp}/pr-row.XXXXXX") || die "Could not create a temporary directory"
+    . "$here/review-child.bash"
+    reviewer=""
+    trap 'stop_review "$reviewer" "$review_child"; rm -rf "$tmp"; release_submit_locks' EXIT
+    check_snapshot
+    submit_audit || {
+      check_snapshot
+      say "Warning: Could not prepare submit reviews. Continuing submission." >&2
+    }
+    take_submit_lock
+    check_snapshot
     # Complete the staged target merge first so the commit hook sees the tree that was checked.
     if [ -n "$pending" ]; then
       merge_commit "Sync target: origin/$target" ||

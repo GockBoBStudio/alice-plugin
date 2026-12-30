@@ -6,6 +6,7 @@
 #                  Reject a different branch or detached HEAD.
 #     --state-dir  Row state directory (default rowstate.sh dir). Logs are alongside it in runs/<row>/.
 #     --wait       Seconds to wait for the recorded PID before TERM (default 5).
+#   All modes reset the submit comment audit and code review.
 #   Choose at most one mode.
 #     Default      Restore the base commit only if it is still the branch tip.
 #                  Choose a mode below when the branch contains additional commits.
@@ -152,6 +153,7 @@ fi
 commits_guard
 rs unset "$row" pid pid_start session agent_at interrupted || exit 2
 rs clear-cache "$row" || true
+rm -f "$runs_dir/submit-audit.json" || die "Could not reset submit findings"
 
 # Both modes parent the saved tree at HEAD. --keep also preserves reachability of commits after base.
 head=$(git -C "$top" rev-parse HEAD) || die "Could not read HEAD"

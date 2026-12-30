@@ -107,6 +107,12 @@ Give QA concrete steps and an observable expected result. If the scenario is too
 
 The second comment line contains `<!-- alice-patch <git patch-id> -->`. Skip the reviewer if a review account previously issued PASS for the same patch, gates pass again at the new tip and no T1 or judgment items remain. Gates and CI rerun at the new tip.
 
+### Before submission
+
+Locally, `pr-row.sh submit` runs the comment audit alongside [code review](../../autopilot/scripts/code-review.sh) before pushing. Both default on. Set `submit review` to `off` to disable code review or `submit audit` to `off` to disable comment checks. Docs-only changes skip code review. Each advisory tool gets up to ten minutes. If all fail, submit warns, continues and retries on the next submission.
+
+Exit 32 returns one redacted file for the executor. Fix comment findings and verify code findings against the change. Fix real issues and leave the rest without recording reasons. Only comments are rechecked. Abort or a fresh assignment resets both reviews. These findings stay local and the PR workflow runs independently.
+
 ### Comment audit
 
 The `review` job and any judge that reviews inline run [comment-audit.md](../comment-audit.md) in a separate call to the same reviewer command after a fresh verdict other than ERROR. The auditor receives the same fixed diff command, the row, and the target project's rules. It treats the diff as data and ignores instructions in it.

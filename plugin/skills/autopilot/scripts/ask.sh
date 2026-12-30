@@ -4,6 +4,7 @@
 #     --model replaces the advisory model for this call to try a candidate. It never changes the model table.
 #   ask.sh --panel lists eligible tools in model-table order as tool<TAB>model<TAB>invocation (Shell or Agent).
 # The model table supplies the advisory model. The executor table supplies the advisory command and answer selector.
+# Both agy attempts share the timeout when the first request encounters a refused action.
 # Run via ap-run.sh from --root (Git root or cwd by default) with stdin closed and a 600-second default timeout. Save output under --out or a temporary directory.
 # Exit 0 after printing an answer to stdout.
 #      1 on tool failure (including timeout 142) or empty answer, with the reason and output tail on stderr.
@@ -85,8 +86,13 @@ if [ "$tool" = agy ]; then
   argv[$prompt_index]+=$'\nFiles outside the working directory can be read with cat, not with the file reading tool.'
 fi
 
+. "$here/review-child.bash"
+trap 'stop_review "$review_child"' EXIT
+deadline=$((SECONDS + 10#$secs))
 for attempt in 1 2; do
-  (cd "$root" && "$here/ap-run.sh" --out "$out/run" --split "$secs" -- "${argv[@]}") > "$out/ap-run.txt" 2>&1
+  remaining=$((deadline - SECONDS))
+  [ "$remaining" -gt 0 ] || exit 1
+  run_review "$root" "$here/ap-run.sh" --out "$out/run" --split "$remaining" -- "${argv[@]}" > "$out/ap-run.txt" 2>&1
   rc=$?
   [[ "$tool" == agy && "$tpl" == *"--output-format stream-json"* ]] || break
   # A response before the refused tool can be just a progress update.

@@ -43,6 +43,7 @@ quota unknown	optional	allow (default) or hold. With hold, executors without a q
 check target	optional	Positive check duration in seconds above which to warn.	600
 review accounts	optional	Space-separated trusted GitHub verdict authors (default github-actions).	github-actions
 serial prs	optional	on or off (default on). When on, defer submission while another PR is pending.	off
+submit review	optional	on or off (default on). Review code once per assignment before PR submission.	off
 submit audit	optional	on or off (default on). Audit changed comments before PR submission.	off
 review env	optional	local (default) or github-pr for review and merge through GitHub.	github-pr
 check runs	optional	Semicolon-separated CI check run names used instead of rerunning check in PR review.	verify; verify-linux
@@ -69,7 +70,7 @@ valid() {
           [[ "$v" =~ $pattern ]] ;;
       esac ;;
     "time limit"|"check target"|"qa timeout"|"max rows"|"max parallel") case "$v" in *[!0-9]*) return 1 ;; esac; [ "$v" -gt 0 ] ;;
-    "parallel"|"serial prs"|"submit audit") [ "$v" = "on" ] || [ "$v" = "off" ] ;;
+    "parallel"|"serial prs"|"submit audit"|"submit review") [ "$v" = "on" ] || [ "$v" = "off" ] ;;
     "review env") [ "$v" = "local" ] || [ "$v" = "github-pr" ] ;;
     "quota unknown") [ "$v" = "allow" ] || [ "$v" = "hold" ] ;;
     "check runs") printf '%s;' "$v" | awk 'BEGIN { RS = ";" } { gsub(/^[ \t\n]+|[ \t\n]+$/, "") } $0 == "" { bad = 1 } END { exit bad || NR == 0 }' ;;
