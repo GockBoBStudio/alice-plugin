@@ -25,4 +25,4 @@
 - [x] Release 0.9.10 with Codex advisory requests held in the sandbox and hosted reviews on 0.9.9 — plan: plan_followups-0910.md
 - [x] Release 0.9.11 with a Windows gate for rows that need Windows — plan: plan_windows-0911.md
 - [x] Release 0.9.12 with executor grades that can be turned off one at a time — plan: plan_grades-0912.md
-- [ ] Release 0.9.13 with one code review by a different tool before each PR — plan: plan_code-review-0913.md
+- [x] Release 0.9.13 with one code review by a different tool before each PR — plan: plan_code-review-0913.md

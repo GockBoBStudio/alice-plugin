@@ -4,6 +4,17 @@ All notable changes to this plugin are documented in this file. The format follo
 
 ## [Unreleased]
 
+## [0.9.13] - 2026-12-30
+
+### Added
+
+- Autopilot reviews code in a fresh, read-only session before opening a row's first PR. It prefers advisory tools other than the executor's, ordered by remaining weekly quota, and tries the executor's tool last. If every reviewer fails, submission continues with a warning and retries the review on the next submission. Docs-only changes skip this review. Set `submit review` to `off` to disable it.
+- Code review findings and comment audit findings share one redacted report. The executor checks each code finding and fixes confirmed issues. Resubmission rechecks the comment findings and reuses the completed code review for that assignment.
+
+### Changed
+
+- The local review skill uses the same reviewer selection as Autopilot submission.
+
 ## [0.9.12] - 2026-12-29
 
 ### Changed
