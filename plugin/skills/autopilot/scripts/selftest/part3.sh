@@ -859,6 +859,9 @@ MD
 - [ ] P4 Human acceptance 긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표긴목표 — accept: human: Inspect the screen — depends: none — area: P4.txt
 - [ ] P5 Fifth — accept: test -f P5.txt — depends: none — area: P5.txt
 - [ ] P6 Sixth — accept: test -f P6.txt — depends: none — area: P6.txt
+
+### P1 Details
+Review the first row carefully.
 MD
   cat > "$d/docs/plans/plan_q.md" <<'MD'
 ## Rows
@@ -915,6 +918,21 @@ esac
 SH
   cat > "$FAKE_GH/bin/claude" <<'SH'
 #!/bin/bash
+if [ "${ALICE_REVIEW_MODE:-}" != comment-audit ]; then
+  cat > "$FAKE_GH/code-prompt"
+  if [ -f "$FAKE_GH/pause-first" ] && grep -q 'P1 First row' "$FAKE_GH/code-prompt"; then
+    echo reviewing >> "$FAKE_GH/started"
+    perl -e 'alarm 25; until (-e "$ENV{FAKE_GH}/release") { select undef, undef, undef, 0.05 }' || exit 1
+  fi
+  if [ -f "$FAKE_GH/stop-test" ]; then
+    exec perl -MPOSIX -e '
+      chdir $ENV{FAKE_GH} or die;
+      $SIG{TERM} = sub { open my $f, ">", "stopped" or die; print $f "stopped"; exit };
+      open my $f, ">", "ready" or die; print $f "ready\n"; close $f;
+      alarm 30; POSIX::pause()'
+  fi
+  exec cat "$FAKE_GH/code-reply"
+fi
 cat > "$FAKE_GH/prompt"
 [ "$ALICE_REVIEW_MODE" = comment-audit ] || exit 1
 if [ -f "$FAKE_GH/block" ]; then exec perl -MPOSIX -e 'alarm 15; POSIX::pause()'; fi
@@ -951,8 +969,19 @@ SH
   echo 6 > "$FAKE_GH/next-pr"
   jq -n '["restatement","hidden-lint","excuse","commented-out-code","other"] | to_entries |
     map({id:"C\(.key)",kind:.value,claim:"Remove redundant text",where:"P1.txt:2",evidence:"prints ok"})' > "$FAKE_GH/reply"
+  local saved="$sandbox/audit-state/runs/P1/submit-audit.json"
+  echo '[{"claim":"Check bounds","scenario":"empty input","where":"P1.txt:1","evidence":"TOKEN=plantedValue","severity":"high"}]' > "$FAKE_GH/code-reply"
   before=$(git -C "$ad-P1" rev-parse HEAD)
   expect "Stop for changed comments" 32 "Remove redundant text" "${submit[@]}" P1 --report "$rep"
+  expect "One redacted file for both reviews" 0 "" jq -e '
+    (.findings | length == 4) and .code[0].claim == "Check bounds" and
+    (.code[0].evidence | contains("plantedValue") | not) and (.instructions | contains("Fix real issues"))
+  ' "$saved"
+  expect "Send row metadata to code reviewer" 0 "fixture rationale" cat "$FAKE_GH/code-prompt"
+  expect "Send the matching detail section" 0 "Review the first row carefully." cat "$FAKE_GH/code-prompt"
+  expect "Send changed lines to code reviewer" 0 "+echo ok" cat "$FAKE_GH/code-prompt"
+  expect "Keep report out of review" 1 "" grep -F 'Changed: row file' "$FAKE_GH/code-prompt"
+  rm -f "$FAKE_GH/code-prompt"
   expect "Audit leaves head unchanged" 0 "$before" git -C "$ad-P1" rev-parse HEAD
   expect "No push on findings" 1 "" git -C "$ao" show-ref --verify --quiet refs/heads/ap-P1
   expect "No PR calls on findings" 0 "" test ! -e "$FAKE_GH/calls"
@@ -965,6 +994,9 @@ SH
     worktree="$ad-P1" base="$(git -C "$ad" rev-parse main)" executor=claude rework_count=1 started_at=2026-12-13T00:00:00Z
   rm -f "$FAKE_GH/prompt"
   expect "New opinions cannot stop rework" 0 "Opened PR" "${submit[@]}" P1 --report "$rep"
+  expect "No second code review through handover" 0 "" test ! -e "$FAKE_GH/code-prompt"
+  expect "Keep code findings out of PR" 1 "" grep -F "Check bounds" "$FAKE_GH/body"
+  echo '[]' > "$FAKE_GH/code-reply"
   expect "Recheck only the four actionable kinds" 0 "" jq -Rse '
     split("\n") | map(fromjson? | arrays | .[] | select(.where == "P1.txt:2") | .kind)
     | sort == ["commented-out-code","excuse","hidden-lint","restatement"]
@@ -975,7 +1007,11 @@ SH
   expect "Publish the reason" 0 "required by policy" cat "$FAKE_GH/body"
   echo '[]' > "$FAKE_GH/reply"
   rm -f "$FAKE_GH/prompt"
+  rm -f "$FAKE_GH/code-reply" "$FAKE_GH/code-prompt"
   expect "Submit after a clean audit" 0 "Opened PR" "${submit[@]}" P6 --report "$rep"
+  expect "Failed review attempted" 0 "P6.txt" cat "$FAKE_GH/code-prompt"
+  echo '[]' > "$FAKE_GH/code-reply"
+  rm -f "$FAKE_GH/code-prompt"
   expect "Audit P6 on its first submission" 0 "P6.txt" cat "$FAKE_GH/prompt"
   rm -f "$FAKE_GH/prompt"
   for r in P2 P6; do
@@ -985,6 +1021,7 @@ SH
     expect "Keep prior audit result for $r" 0 "" test ! -e "$FAKE_GH/prompt"
     if [ "$r" = P2 ]; then expect "Keep skip reason on edit" 0 "required by policy" cat "$FAKE_GH/body"; fi
   done
+  expect "Retry failed code review on next submission" 0 "P6.txt" cat "$FAKE_GH/code-prompt"
   rm -f "$FAKE_GH/reply"
   expect "Warn and submit after reviewer failure" 0 "Warning" "${submit[@]}" P3 --report "$rep"
   echo '[{"kind":"excuse","claim":"Fix the name","evidence":"prints ok"}]' > "$FAKE_GH/reply"
@@ -997,6 +1034,7 @@ SH
   echo '# retry' >> "$ad-P3/P3.txt"
   expect "Commit after timeout" 0 "" git -C "$ad-P3" commit -qam retry
   expect "Retry failed audit" 32 "Fix the name" "${submit[@]}" P3 --report "$rep"
+  rm -f "$FAKE_GH/code-prompt"
   expect "Abort fixture attempt" 0 "" "$here/abort-row.sh" --root "$ad-P3" --state-dir "$rows" P3 --discard-commits
   expect "Restart fixture attempt" 0 "" "${audit_state[@]}" begin P3 status=in-progress branch=ap-P3 \
     worktree="$ad-P3" base="$(git -C "$ad" rev-parse main)" executor=codex rework_count=0 started_at=2026-12-14T00:00:00Z
@@ -1006,13 +1044,80 @@ SH
   echo '[{"kind":"restatement","claim":"Fresh opinion","evidence":"fresh"}]' > "$FAKE_GH/reply"
   expect "Start a fresh audit after abort" 32 "Fresh opinion" "${submit[@]}" P3 --report "$rep"
   rm -f "$FAKE_GH/prompt"
+  expect "Review again after abort" 0 "P3.txt" cat "$FAKE_GH/code-prompt"
+  rm -f "$FAKE_GH/code-prompt"
+  expect "Start a fresh assignment without abort" 0 "" "${audit_state[@]}" begin P3 status=in-progress branch=ap-P3 \
+    worktree="$ad-P3" base="$(git -C "$ad" rev-parse main)" executor=codex rework_count=0 started_at=2026-12-15T00:00:00Z
+  expect "Resubmit fresh assignment" 32 "Fresh opinion" "${submit[@]}" P3 --report "$rep"
+  expect "Review again on fresh assignment" 0 "P3.txt" cat "$FAKE_GH/code-prompt"
+  rm -f "$FAKE_GH/prompt"
+  pr_row "$ad" "$rows" Q1
+  git -C "$ad-Q1" mv Q1.txt 안내.md
+  expect "Prepare docs-only change" 0 "" git -C "$ad-Q1" commit -qm docs
+  rm -f "$FAKE_GH/code-prompt"
+  expect "Submit docs" 0 "Opened PR" "${submit[@]}" Q1 --report "$rep"
+  expect "No review for docs" 0 "" test ! -e "$FAKE_GH/code-prompt"
+  local job
+  touch "$FAKE_GH/stop-test"
+  "${submit[@]}" P5 --report "$rep" > "$sandbox/cancel-log" 2>&1 &
+  job=$!
+  expect "Reviewer started" 0 "" wait_for_line "$FAKE_GH/ready" ready 15
+  kill -TERM "$job"
+  wait "$job"
+  expect "Stopping submit stops its model" 0 "stopped" cat "$FAKE_GH/stopped"
+  rm -f "$FAKE_GH/stop-test"
+  echo '[{"claim":"Check division","scenario":"odd","where":"math.py:1","evidence":"floor","severity":"low"}]' > "$FAKE_GH/code-reply"
+  pr_row "$ad" "$rows" Q2
+  expect "Save findings before disabling review" 32 "Check division" "${submit[@]}" Q2 --report "$rep"
+  expect "Stop for code alone" 32 "Check division" "${submit[@]}" P5 --report "$rep"
+  rm -f "$FAKE_GH/code-prompt"
+  echo '[]' > "$FAKE_GH/code-reply"
+  expect "Repeat undelivered findings" 32 "Check division" "${submit[@]}" P5 --report "$rep"
+  expect "Fix dispatch with unchanged tree" 0 "" "${audit_state[@]}" set P5 rework_count=1
   expect "Submit code without comments" 0 "Opened PR" "${submit[@]}" P5 --report "$rep"
+  expect "No repeated review before or after fix" 0 "" test ! -e "$FAKE_GH/code-prompt"
+  rm -f "$FAKE_GH/code-prompt"
   expect "Ignore floor division and shell options" 0 "" test ! -e "$FAKE_GH/prompt"
   sed -i.bak '/serial prs/a\
-- `submit audit`: `off`
+- `submit audit`: `off`\
+- `submit review`: `off`
 ' "$ad/CLAUDE.md"
+  expect "Disabling review releases pending findings" 0 "Opened PR" "${submit[@]}" Q2 --report "$rep"
   expect "Submit with audit off" 0 "Opened PR" "${submit[@]}" P4 --report "$rep"
+  expect "Disabled review makes no reviewer call" 0 "" test ! -e "$FAKE_GH/code-prompt"
   expect "Disabled audit makes no reviewer call" 0 "" test ! -e "$FAKE_GH/prompt"
+
+  local serial repo state duplicate rc
+  for serial in off on; do
+    repo="$sandbox/parallel-$serial"; state="$repo-state/rows"
+    pr_box "$repo" "$repo.git" && pr_row "$repo" "$state" P1 && pr_row "$repo" "$state" P2 || return 1
+    if [ "$serial" = on ]; then sed -i.bak '/serial prs/d' "$repo/CLAUDE.md"; fi
+    local concurrent=("$p" --root "$repo" --state-dir "$state" submit)
+    rm -f "$FAKE_GH/started" "$FAKE_GH/release"
+    touch "$FAKE_GH/pause-first"
+    "${concurrent[@]}" P1 --report "$rep" > "$sandbox/first" 2>&1 &
+    job=$!
+    expect "First reviewer ready, serial $serial" 0 "" wait_for_line "$FAKE_GH/started" reviewing 15
+    "${concurrent[@]}" P1 --report "$rep" > "$sandbox/duplicate" 2>&1 &
+    duplicate=$!
+    expect "Other row submits during review, serial $serial" 0 "Opened PR" "${concurrent[@]}" P2 --report "$rep"
+    expect "First reviewer still running" 0 "" kill -0 "$job"
+    touch "$FAKE_GH/release"
+    wait "$job"; rc=$?
+    if [ "$serial" = on ]; then
+      expect "Recheck serial queue before push" 0 "" test "$rc" = 31
+      expect "No push while another PR is pending" 1 "" git -C "$repo.git" show-ref --quiet --verify refs/heads/ap-P1
+      rm -f "$FAKE_GH/code-prompt"
+      pr_row "$repo" "$state" P3
+      expect "Already pending PR defers a fresh row" 31 "" "${concurrent[@]}" P3 --report "$rep"
+      expect "No quota spent when queue is occupied" 0 "" test ! -e "$FAKE_GH/code-prompt"
+    else
+      expect "Both rows can submit in parallel" 0 "" test "$rc" = 0
+    fi
+    wait "$duplicate"
+    expect "Same row reviewed once" 0 "" test "$(grep -c reviewing "$FAKE_GH/started")" = 1
+    rm -f "$FAKE_GH/pause-first"
+  done
 
   # Submit records completion, pushes the row branch, and creates a pending PR.
   pr_row "$d" "$sd" P1 || { echo "FAIL Could not set up P1"; fails=$((fails+1)); return; }
@@ -2198,4 +2303,107 @@ REVIEWER
   mkpr H3 || { echo "FAIL H3 PR"; fails=$((fails+1)); return; }
   expect "Approved cost acceptance passes and merges" 0 "merge merged" run --merge-on-pass
   git -C "$d" worktree remove --force "$pv"
+}
+
+t_code-review() {
+  local n XDG_CONFIG_HOME="$sandbox" PATH="$sandbox/bin:$PATH" FAKE="$sandbox"
+  export XDG_CONFIG_HOME PATH FAKE
+  mkdir -p "$sandbox/alice" "$sandbox/bin"
+  cat > "$sandbox/alice/models.tsv" <<'TSV'
+claude	opus	sonnet	sonnet@high
+slow	-	-	a
+spent	-	-	b
+fast	-	-	c
+TSV
+  for n in slow spent fast; do
+    printf '%s\tfake\t-\t-\t-\tfake %s {prompt}\tstdout\n' "$n" "$n"
+  done > "$sandbox/alice/executors.tsv"
+  cat > "$sandbox/bin/fake" <<'SH'
+#!/bin/bash
+echo "$1" >> "$FAKE/calls"
+if [ -f "$FAKE/$1.error" ]; then
+  cat "$FAKE/$1.error" >&2
+  [ -f "$FAKE/$1.zero" ] || exit 1
+fi
+if [ -f "$FAKE/large" ]; then
+  [ "${#2}" -lt 120000 ] || exit 1
+  path=${2#*patch in }
+  grep -q "last line" "${path%% with cat*}" || exit 1
+fi
+[ ! -f "$FAKE/$1.timeout" ] || exit 142
+cat "$FAKE/$1"
+SH
+  cat > "$sandbox/bin/claude" <<'SH'
+#!/bin/bash
+echo claude >> "$FAKE/calls"
+echo "$*" > "$FAKE/args"
+cat > "$FAKE/question"
+cat "$FAKE/claude"
+SH
+  chmod +x "$sandbox/bin/"*
+  echo '{"claude":{"weekly_remaining_pct":99},"slow":{"weekly_remaining_pct":10},"fast":{"weekly_remaining_pct":80,"eligible":false},"spent":{"weekly_remaining_pct":95,"five_hour_remaining_pct":0}}' > "$sandbox/quota"
+  echo 'First row' > "$sandbox/row"
+  echo '+new code' > "$sandbox/diff"
+  local review=("$here/code-review.sh" --quota-json "$sandbox/quota" "$sandbox" claude "$sandbox/row" "$sandbox/diff")
+  echo '[]' > "$sandbox/fast"
+  expect "Pacing allows review" 0 "[]" "${review[@]}"
+  printf 'fast\n' > "$sandbox/expected"
+  expect "Prefer most remaining quota outside the executor" 0 "" cmp "$sandbox/expected" "$sandbox/calls"
+  : > "$sandbox/calls"
+  echo 'unusable' > "$sandbox/fast"
+  echo '[]' > "$sandbox/slow"
+  expect "Fall back on malformed output" 0 "[]" "${review[@]}"
+  printf 'slow\n' >> "$sandbox/expected"
+  expect "Skip exhausted quota" 0 "" cmp "$sandbox/expected" "$sandbox/calls"
+  : > "$sandbox/calls"
+  touch "$sandbox/fast.timeout"
+  rm "$sandbox/slow"
+  echo '[]' > "$sandbox/claude"
+  expect "Fall back to executor after failure" 0 "[]" "${review[@]}"
+  printf 'claude\n' >> "$sandbox/expected"
+  expect "Executor last after timeout and failure" 0 "" cmp "$sandbox/expected" "$sandbox/calls"
+  expect "Use advisory model and effort" 0 "--model sonnet --effort high" cat "$sandbox/args"
+  expect "Restrict Claude tools" 0 "--tools Read,Grep,Glob" cat "$sandbox/args"
+  expect "Include plan row" 0 "First row" cat "$sandbox/question"
+  expect "Include actual diff" 0 "+new code" cat "$sandbox/question"
+  : > "$sandbox/claude"
+  expect "No usable review" 1 "" "${review[@]}"
+  rm "$sandbox/fast.timeout"
+  cat > "$sandbox/fast" <<'ANSWER'
+Review of values[0] and [] follows.
+```json
+[null,{"claim":"invalid"},{"claim":"valid issue","where":"a:1","scenario":"empty","severity":"low","evidence":"line 1"}]
+```
+ANSWER
+  expect "Keep usable findings inside fences and prose" 0 "valid issue" "${review[@]}"
+  echo '[{"claim":"case test","where":"a:1","scenario":"empty","severity":"High","evidence":"line 1"}]' > "$sandbox/slow"
+  echo 'The expected response is [] but I cannot review.' > "$sandbox/fast"
+  expect "Prose mentioning [] falls back" 0 '"severity": "high"' "${review[@]}"
+  echo '[{"claim":"broken []"' > "$sandbox/fast"
+  expect "Broken array with [] falls back" 0 "case test" "${review[@]}"
+  echo 'signed out TOKEN=fixtureValue' > "$sandbox/fast.error"
+  "${review[@]}" > "$sandbox/result" 2> "$sandbox/errors"
+  expect "One redacted reason for the failed reviewer" 0 "code-review: fast: signed out TOKEN=[REDACTED]" cat "$sandbox/errors"
+  expect "No raw credentials in failure" 1 "" grep -F fixtureValue "$sandbox/errors"
+  expect "Diagnostics stay out of findings" 0 "" jq -e '.[0].claim == "case test"' "$sandbox/result"
+  touch "$sandbox/fast.zero"
+  expect "Malformed answer preserves CLI diagnostic" 0 "signed out TOKEN=[REDACTED]" "${review[@]}"
+  rm "$sandbox/fast.error" "$sandbox/slow"
+  echo '[{"claim":"incomplete"}]' > "$sandbox/fast"
+  expect "Only malformed findings fail" 1 "" "${review[@]}"
+  echo '[]' > "$sandbox/fast"
+  touch "$sandbox/large"
+  perl -e 'print "+" x 1200000, "last line\n"' > "$sandbox/diff"
+  expect "Large patch remains readable by argument-based reviewer" 0 "[]" "${review[@]}"
+  echo '+small' > "$sandbox/diff"
+  printf 'agy\ta\ta\ta\n' > "$sandbox/alice/models.tsv"
+  cat > "$sandbox/bin/agy" <<'SH'
+#!/bin/bash
+case "$*" in
+  *"previous request was denied"*) echo '{"result":{"response":"[]"}}' ;;
+  *) echo '{"result":{"denied_actions":[{"action":"test"}]}}' ;;
+esac
+SH
+  chmod +x "$sandbox/bin/agy"
+  expect "Retry agy after a refused command" 0 "[]" "${review[@]}"
 }

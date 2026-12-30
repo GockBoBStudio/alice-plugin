@@ -40,12 +40,11 @@ An independent reviewer provides a [verdict](verdict.md) and evidence without ch
 2. **Fresh read-only reviewer**. Provide original diff, row and submission report file without summarizing.
    - Spec checks each acceptance and completion condition against gate output or direct execution and flags scope creep and extra features.
    - Standards checks CLAUDE.md guardrails and cautions. Suggest a unified form for duplicate mechanisms. Record smells as `block: false`.
-3. **Adversarial review on the first full review only**. Append the absolute row worktree path, diff range base..head and original row to [adversarial.md](adversarial.md) verbatim in a question file.
-   Use another model family. Select the first shell tool (labeled `Shell`) from `../autopilot/scripts/ask.sh --panel` and run `ask.sh --root <row-worktree> <tool> <question-file>`.
-   If unavailable or unsuccessful (1 or 2), give the same file to a fresh Claude subagent.
+3. **Adversarial review on the first full review only**. Save the original row with its details using `../autopilot/scripts/plan-row.sh show <row> < <plan-file>`. Save the patch for diff range base..head separately. Pass the absolute row worktree path. Use the tool recorded by `rowstate.sh get <row> executor`. Run `../autopilot/scripts/code-review.sh <row-worktree> <executor> <row-file> <diff-file>` without the report or conversation.
+   The script sends [adversarial.md](adversarial.md) to the advisory tools listed by `ask.sh --panel`, preferring more weekly quota and trying the executor last. It returns a JSON array. If all tools fail, disclose the skipped review and continue.
    Record accepted findings under axis `adversarial`. Only evidenced high or medium findings qualify for `block: true`. Mark others `block: false`.
    After rework revisit only earlier findings and gates.
-4. **Comment audit on the first full review only**. Append the same materials to [comment-audit.md](comment-audit.md) verbatim for a fresh read-only subagent. Record accepted findings as `block: false`.
+4. **Comment audit on the first full review only**. Append the worktree path, diff range and original row to [comment-audit.md](comment-audit.md) verbatim for a fresh read-only subagent. Record accepted findings as `block: false`.
    - In [GitHub PR review](github/README.md), the `review` job calls the reviewer command separately with the audit prompt, the same diff command, and the target row and rules. `judge` runs the audit only when it reviews inline. The audit runs after a reviewer verdict other than ERROR, provided the verdict is fresh and review accounts have posted no earlier PASS, FAIL or ESCALATE for the PR. Audit findings use `standards`, `block: false` and IDs starting with `C`. A failed audit is disclosed in the PR comment and leaves the verdict intact.
 5. **Finalize**. Save the unmodified reviewer response. Run `verdict.sh finalize <draft> <value> --review <reviewer-json> [--findings <extra-findings-array>] [--note <text>] [--t1-approved]`. Supply only additions from steps 3 and 4 separately. Omit `--review` if skipped.
    - Local PASS requires a reviewer PASS with `reversible` and `evidence`.

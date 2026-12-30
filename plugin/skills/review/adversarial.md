@@ -7,11 +7,11 @@ Tasks
 - Investigate each suspicion by tracing relevant code and gathering evidence with read-only commands where possible (test listings, git show, grep).
 - Skip taste, naming and comments (audited separately). Mark pre-existing issues explicitly.
 
-Return one block per finding.
+Return a JSON array with one object per finding. Use these string fields.
 - claim: one sentence describing the problem
 - where: file:line
 - scenario: input or state and incorrect result
 - evidence: commands and output or traced lines, marked unverified if necessary
 - severity: high | medium | low
 
-If none, report no findings and the scope reviewed in one line. Use the user's language or, if unknown, the language of the plan rows. Preserve code, commands and paths.
+Return only JSON, with [] for no findings. Use the user's language or, if unknown, the language of the plan rows. Preserve code, commands and paths.

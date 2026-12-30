@@ -2,18 +2,19 @@
 # plan-row.sh operates on a plan row's block and dependency references from stdin, using the same row syntax as ap-status.sh.
 #   Look in the "## Rows" section (or the whole file if absent), outside fenced code, for "- [ ] [hold-<kind>(<reason>) ]<ID> …".
 #   The block includes the row and its indented metadata (why, decision, approved, etc.), as in brief.sh.
+#   plan-row.sh show <row> prints the open row, its indented metadata and detail sections.
 #   plan-row.sh strip <row> prints the plan with that row block removed.
 #   plan-row.sh dropdep <row> removes that ID from every dependency list. Empty lists become "none".
 #   plan-row.sh record <row> checks the row and drops open dependencies. Exit 4 means delete the finished plan.
 #   plan-row.sh roadmap <path> checks the matching roadmap item. Use "-" to list open links.
 #   plan-row.sh roadmap --items lists all items as checkbox, normalized plan path and title (TSV).
 #   plan-row.sh approval <row> prints the "approved:" line for the human or cost acceptance. Only users write that line.
-# Exit 0 on success, 1 for no approval line, 3 for a missing row (strip or approval), or 2 for invalid usage.
+# Exit 0 on success, 1 for no approval line, 3 for a missing row (show, strip or approval), or 2 for invalid usage.
 main() {
 set -u
-[ $# -eq 2 ] || { echo "Usage: plan-row.sh strip|dropdep|record|roadmap|approval <row> < plan-file" >&2; exit 2; }
+[ $# -eq 2 ] || { echo "Usage: plan-row.sh show|strip|dropdep|record|roadmap|approval <row> < plan-file" >&2; exit 2; }
 cmd="$1"; row="$2"
-case "$cmd" in strip|dropdep|record|roadmap|approval) ;; *) echo "plan-row: Unknown command $cmd" >&2; exit 2 ;; esac
+case "$cmd" in show|strip|dropdep|record|roadmap|approval) ;; *) echo "plan-row: Unknown command $cmd" >&2; exit 2 ;; esac
 [ -n "$row" ] || { echo "plan-row: Row ID is empty" >&2; exit 2; }
 tmp=$(mktemp "${TMPDIR:-/tmp}/plan-row.XXXXXX") || exit 2
 trap 'rm -f "$tmp"' EXIT
@@ -47,12 +48,13 @@ awk -v newlines="$newlines" -v id="$row" -v cmd="$cmd" '
     line = $0
     if (inblk) {
       if (line ~ /^[ \t]+[^ \t]/) {
+        if (cmd == "show") print line
         if (cmd == "approval" && line ~ /^[ \t]+(- )?approved:/) { print line; ap = 1 }
         next
       }
       inblk = 0
     }
-    if (line ~ /^```/) { fence = !fence; if (cmd != "approval" && !list_roadmap) print line; next }
+    if (line ~ /^```/) { fence = !fence; if (cmd != "approval" && cmd != "show" && !list_roadmap) print line; next }
     if (cmd == "roadmap") {
       if (!fence && match(line, /^- \[[ x]\] .* — plan:/) && (id == "--items" || substr(line, 4, 1) == " ")) {
         path = substr(line, RLENGTH + 1); sub(/^ */, "", path); sub(/[[:space:]]+$/, "", path)
@@ -71,6 +73,7 @@ awk -v newlines="$newlines" -v id="$row" -v cmd="$cmd" '
       split(s, w, " "); x = w[1]; gsub(/\*/, "", x); sub(/[:.]$/, "", x)
       if (cmd != "dropdep" && x "" == id "") {
         found = 1
+        if (cmd == "show") print line
         if (cmd != "record") { inblk = 1; next }
         sub(/^- \[ \]/, "- [x]", line)
         print line; next
@@ -78,9 +81,13 @@ awk -v newlines="$newlines" -v id="$row" -v cmd="$cmd" '
       openrows++
       if ((cmd == "record" || cmd == "dropdep") && x ~ /^[A-Za-z0-9]+([.-][A-Za-z0-9]+)*$/) line = dropdep(line, x)
     }
-    if (cmd != "approval") print line
+    if (cmd != "approval" && cmd != "show") print line
   }
-  END { if (cmd == "record" && found && !openrows) exit 4; if (!found && (cmd == "strip" || cmd == "approval")) exit 3; if (cmd == "approval" && !ap) exit 1 }' "$tmp" "$tmp"
+  END { if (cmd == "record" && found && !openrows) exit 4; if (!found && (cmd == "show" || cmd == "strip" || cmd == "approval")) exit 3; if (cmd == "approval" && !ap) exit 1 }' "$tmp" "$tmp" || return $?
+if [ "$cmd" = show ]; then
+  . "$(dirname "$0")/plan-detail.bash"
+  plan_detail "$row" < "$tmp"
+fi
 }
 
 main "$@"; exit

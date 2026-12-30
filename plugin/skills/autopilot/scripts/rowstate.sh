@@ -11,6 +11,7 @@
 #                                 Setting reviews also records the current worktree tree as reviewed_tree, including uncommitted
 #                                 and untracked changes except ignored files. merge-row.sh checks that tree against the head.
 #     begin <row> <field=value>... Use the supplied fields for a new dispatch attempt (start, delegation or handoff). Keep row and folded.
+#                                 Clear submit findings on a fresh assignment (zero or omitted rework_count).
 #                                 Prior head, reviews, check_fails, session, pending and other attempt fields are cleared.
 #     unset <row> <field>...       Remove fields such as a finished pid or old session. Keep row and folded.
 #     fold <row> <from> <to>       Append stdin lines of folded commits to .folded (changeset.sh).
@@ -155,7 +156,7 @@ case "$cmd" in
     row="$1"; shift; f=$(file_of "$row")
     if [ -f "$f" ]; then jq -e 'type == "object"' "$f" >/dev/null 2>&1 || die "Expected a JSON object in $f"; fi
     if [ "$cmd" = begin ]; then expr='{row: .row} + (if .folded then {folded: .folded} else {} end)'; else expr='.'; fi
-    args=(); n=0; wt_rec=""; reviewing=0
+    args=(); n=0; wt_rec=""; reviewing=0; reworks=0
     [ ! -f "$f" ] || wt_rec=$(jq -r '.worktree // empty' "$f")
     for kv in "$@"; do
       k="${kv%%=*}"; v="${kv#*=}"
@@ -166,11 +167,14 @@ case "$cmd" in
       [ "$k" != reviewed_tree ] || die "Set reviews to compute reviewed_tree from the row worktree. Direct writes are forbidden."
       [ "$k" != grade ] || t=grade
       valid_value "$t" "$v" || die "Field $k value '$v' does not match type $t"
-      case "$k" in reviews) reviewing=1 ;; worktree) wt_rec="$v" ;; esac
+      case "$k" in rework_count) reworks="$v" ;; reviews) reviewing=1 ;; worktree) wt_rec="$v" ;; esac
       n=$((n+1))
       if [ "$t" = int ]; then args+=(--argjson "v$n" "$v"); else args+=(--arg "v$n" "$v"); fi
       expr="$expr | .[\"$k\"] = \$v$n"
     done
+    if [ "$cmd" = begin ] && [ "$reworks" -eq 0 ]; then
+      rm -f "$(dirname "$state_dir")/runs/$row/submit-audit.json" || die "Could not reset submit findings"
+    fi
     if [ "$reviewing" = 1 ]; then
       [ -n "$wt_rec" ] && [ -d "$wt_rec" ] || die "Setting reviews requires a recorded worktree to compute the reviewed tree"
       tree=$(worktree_tree "$wt_rec") || die "Could not read the tree of worktree $wt_rec"
