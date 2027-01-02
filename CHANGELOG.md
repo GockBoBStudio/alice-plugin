@@ -4,6 +4,8 @@ All notable changes to this plugin are documented in this file. The format follo
 
 ## [Unreleased]
 
+## [0.9.14] - 2027-01-02
+
 ### Added
 
 - The `clarify` skill matches a vague request about a look, motion or effect to the closest expert terms and asks which one is meant. Autopilot uses it for vague rows before the unattended run starts.
