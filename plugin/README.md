@@ -14,6 +14,7 @@ See the [repository README](https://github.com/GockBoBStudio/alice-plugin#quicks
 - **review** inspects a branch, commit range, PR, or autopilot row in a fresh context. Row review checks acceptance and records a verdict.
 - **autopilot** coordinates implementation and review in row worktrees, tracks progress, and advances eligible rows through the configured local or GitHub PR workflow.
 - **consult** sends a self-contained question to enabled advisory models and summarizes their independent answers.
+- **clarify** matches a vague request about a look, motion or effect to the closest expert terms and asks which one is meant before work starts.
 - **init** configures a repository for autopilot and review, including project checks, Git verification hooks, and optional model and PR workflow settings.
 
 ## Hooks and local state
