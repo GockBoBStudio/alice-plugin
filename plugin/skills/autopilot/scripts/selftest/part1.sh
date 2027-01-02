@@ -582,6 +582,8 @@ t_skill-text() {
     expect "$name description $([ "$expected" = 0 ] && echo includes || echo excludes) '$phrase'" \
       "$expected" "" grep -qiF -- "$phrase" <<< "$description"
   done <<'PHRASES'
+clarify|0|/alice:clarify
+clarify|0|Skip when the meaning is already clear
 consult|0|/alice:consult
 consult|0|ask several models
 consult|1|get advice
@@ -596,6 +598,7 @@ review|1|review my changes
 PHRASES
   local verify_rule='When the project has `qa setup`, every row that changes what users see must include `— verify: <scenario>` with concrete steps and an observable expected result.'
   expect "Autopilot links to the review skill" 0 "" grep -qF '../review/SKILL.md' "$ap"
+  expect "Autopilot links to the clarify skill" 0 "" grep -qF '../clarify/SKILL.md' "$ap"
   expect "Autopilot links to the work skill" 0 "" grep -qF '../work/SKILL.md' "$ap"
   expect "Autopilot tells planners when and how to write a verify scenario" 0 "" grep -qF "$verify_rule" "$ap"
   expect "Work tells executors when and how to write a verify scenario" 0 "" grep -qF "$verify_rule" "$work"
@@ -675,7 +678,7 @@ t_manifests() {
     "$smoke_home"/.claude/plugins/cache/*) ;;
     *) echo "FAIL alice@alice-plugin is missing from the isolated plugin cache"; fails=$((fails+1)); return ;;
   esac
-  for skill in autopilot consult init review work; do
+  for skill in autopilot clarify consult init review work; do
     expect "Installed skill $skill" 0 "" test -s "$installed/skills/$skill/SKILL.md"
   done
   expect "Installed hooks.json registers hooks/register.tsx" 0 "" \
